@@ -1,0 +1,88 @@
+name: P2K personal points delta
+on:
+  workflow_dispatch:
+  push:
+    branches: [release/v2.16.2]
+    paths: ['.github/workflows/p2k-ximoon-points-delta.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: p2k-ximoon-player-points-audit
+          run-id: 46193600737
+          github-token: ${{ github.token }}
+          path: reference
+      - name: Compare existing Chess.com game reference against public P2K data
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, urllib.error, datetime, collections, time, pathlib
+          root='https://www.promotetoking.org/server/team-points/public/'
+          out=pathlib.Path('delta'); out.mkdir(exist_ok=True)
+          def get(url):
+              req=urllib.request.Request(url,headers={'User-Agent':'P2K independent audit (promotetoking.org)','Accept':'application/json','Cache-Control':'no-cache'})
+              with urllib.request.urlopen(req,timeout=25) as r: return json.load(r)
+          def stat(rows):
+              c=collections.Counter(x['points_x2'] for x in rows)
+              return dict(points=sum(x['points_x2'] for x in rows)/2,games=len(rows),wins=c[2],draws=c[1],losses=c[0])
+          def normalize(x):
+              return {k:float(x.get(k,0) or 0) for k in ('points','games','wins','draws','losses')}
+          def diff(a,b):
+              return {k:a[k]-b[k] for k in a}
+          games=json.load(open('reference/games.json'))
+          print('REFERENCE',stat(games),flush=True)
+          profile=get(root+'player-profile.php?username=ximoon&mode=full')
+          assert profile.get('ok'),str(profile)[:500]
+          p=profile['player']
+          print('P2K_PROFILE',json.dumps({k:p.get(k) for k in ('points','games','wins','draws','losses','matches')}),flush=True)
+          (out/'p2k-profile.json').write_text(json.dumps(profile,indent=2))
+          months=collections.defaultdict(list); matches=collections.defaultdict(list)
+          for g in games:
+              matches[str(g['match'])].append(g)
+              if g.get('end_time'): months[datetime.datetime.fromtimestamp(g['end_time'],datetime.timezone.utc).strftime('%Y-%m')].append(g)
+          local={m['month']:normalize(m) for m in p['monthly']}
+          changes=[]
+          for m in sorted(set(months)|set(local)):
+              a=normalize(stat(months[m])); b=local.get(m,normalize({}))
+              if a!=b: changes.append(dict(month=m,chess=a,p2k=b,delta=diff(a,b)))
+          print('MONTH_DELTAS',json.dumps(changes),flush=True)
+          recent=[]
+          for m in p.get('recent_matches',[]):
+              mid=str(m['match_id'])
+              if mid not in matches and not m.get('player_games'): continue
+              a=stat(matches[mid]); b={'points':m['player_points'],'games':m['player_games']}
+              if any(a[k]!=b[k] for k in b): recent.append(dict(match=mid,name=m['name'],chess=a,p2k=b,games=matches[mid]))
+          print('RECENT_DELTAS',json.dumps(recent),flush=True)
+          targets=set()
+          for m in changes:
+              targets.update(str(g['match']) for g in months[m['month']])
+          targets.update(x['match'] for x in recent)
+          # No large scan of the shared host: only candidate matches, capped at 60 sequential requests.
+          errors=[]; results=[]; checked=[]
+          for mid in sorted(targets,key=int)[:60]:
+              try:
+                  d=get(root+'match-detail.php?match_id='+mid)
+                  if not d.get('ok'): raise ValueError(str(d)[:300])
+                  m=d['match']; players=[x for x in m['players'] if x['username'].lower()=='ximoon']
+                  b=normalize(players[0] if players else {}); a=normalize(stat(matches[mid]))
+                  checked.append(mid)
+                  if a!=b:
+                      row=dict(match=mid,name=m.get('name'),status=m.get('status'),chess=a,p2k=b,delta=diff(a,b),chess_games=matches[mid])
+                      results.append(row); print('MATCH_DELTA',json.dumps(row),flush=True)
+              except Exception as e: errors.append([mid,str(e)])
+              time.sleep(.35)
+          r=dict(month_deltas=changes,recent_deltas=recent,match_deltas=results,checked=checked,errors=errors,candidate_count=len(targets),reference=stat(games),p2k=normalize(p))
+          print('DELTA_RESULT',json.dumps(r),flush=True)
+          (out/'delta.json').write_text(json.dumps(r,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: personal-points-delta
+          path: delta/
+          retention-days: 7
