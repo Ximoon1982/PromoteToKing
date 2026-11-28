@@ -40,6 +40,10 @@ jobs:
                   if isinstance(v,list):
                       for e in v:
                           if '1986228' in json.dumps(e): print('PLAYER_ENTRY',k,json.dumps(e),flush=True)
+          c=get('CLUB_INDEX','https://api.chess.com/pub/club/promote-to-king/matches')
+          if isinstance(c,dict):
+              found=[(k,e) for k,v in c.items() if isinstance(v,list) for e in v if str(e.get('@id','')).rstrip('/').endswith('/1986228')]
+              print('CLUB_ENTRY',json.dumps(found),flush=True)
           time.sleep(2)
           get('MATCH_REPEAT','https://api.chess.com/pub/match/1986228')
           PY
