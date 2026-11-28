@@ -103,9 +103,9 @@ final class GreenWorker
         if($status===200&&is_array($r['json'])){
             if($deepProbe&&!$this->containsClub($r['json']))return ['status'=>'other_club','changed'=>false];
             if($deepProbe)$this->repo->deepDiscovered($id);
-            $x=$this->repo->storeMatch($id,$r['json'],$status);$this->repo->completeGfflMatch($id);if(!empty($x['changed'])){$this->repo->changed($this->cycle);$this->inc('matches_changed');}if(($x['status']??'')==='cancelled')$this->inc('matches_cancelled');if(($x['status']??'')==='not_club')$this->inc('matches_not_club');try{$c=new GreenCompatibility($this->repo);$c->projectMatch($id,false);$this->inc('compat_matches_projected');}catch(\Throwable $e){$this->inc('compat_projection_errors');}return $x;
+            $x=$this->repo->storeMatch($id,$r['json'],$status);if(!empty($x['retry_pending']))return $x;$this->repo->completeGfflMatch($id);if(!empty($x['changed'])){$this->repo->changed($this->cycle);$this->inc('matches_changed');}if(($x['status']??'')==='cancelled')$this->inc('matches_cancelled');if(($x['status']??'')==='not_club')$this->inc('matches_not_club');try{$c=new GreenCompatibility($this->repo);$c->projectMatch($id,false);$this->inc('compat_matches_projected');}catch(\Throwable $e){$this->inc('compat_projection_errors');}return $x;
         }
-        if(!$deepProbe){$this->repo->markMatchHttp($id,$status,(string)$r['error']);if(in_array($status,[404,410],true)){$this->repo->completeGfflMatch($id);try{(new GreenCompatibility($this->repo))->projectMatch($id,false);$this->inc('compat_matches_projected');}catch(\Throwable $e){$this->inc('compat_projection_errors');}}}
+        if(!$deepProbe){$this->repo->markMatchHttp($id,$status,(string)$r['error']);if(in_array($status,[404,410],true)&&!$this->repo->matchRetryPending($id)){$this->repo->completeGfflMatch($id);try{(new GreenCompatibility($this->repo))->projectMatch($id,false);$this->inc('compat_matches_projected');}catch(\Throwable $e){$this->inc('compat_projection_errors');}}}
         return ['status'=>'http_'.$status,'changed'=>false];
     }
 
