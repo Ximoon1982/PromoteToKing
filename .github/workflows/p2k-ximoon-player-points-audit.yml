@@ -57,17 +57,25 @@ jobs:
                           p=pts(v)
                           if p is None: issues.append(['unknown_finished_result',mid,color,v])
                           else: rows.append(dict(match=mid,board=board,color=color,result=v,points_x2=p,status=status))
+          print('INDEX_ISSUES',json.dumps(issues),flush=True)
           print('FINISHED_SUMMARY',json.dumps(summarize(rows)), 'SELECTED',collections.Counter(s for s,e in selected.values()),'EXCLUDED_NON_DAILY',len(excluded),flush=True)
           board_rows=[]; board_issues=[]; adjustments=[]; comparison=[]
-          for mid,(status,e) in selected.items():
+          ongoing_printed=False
+          for mid,(status,e) in sorted(selected.items(),key=lambda x:x[1][0]!='in_progress'):
+              if status!='in_progress' and not ongoing_printed:
+                  print('INDEX_PLUS_ONGOING',json.dumps(summarize(rows)),flush=True); ongoing_printed=True
               if status=='registered': continue
               board=e.get('board')
               if not board or not re.fullmatch(r'https://api\.chess\.com/pub/match/\d+/\d+/?',board):
                   board_issues.append([mid,'missing or invalid board',board]); continue
               try: b=get(board)
               except Exception as err: board_issues.append([mid,str(err)]); continue
+              if not isinstance(b,dict): board_issues.append([mid,'non-object board',str(b)[:200]]); continue
               local=[]; seen=set()
-              for g in b.get('games',[]):
+              games=b.get('games',[])
+              if not isinstance(games,list): board_issues.append([mid,'non-list games',str(games)[:250]]); continue
+              for g in games:
+                  if not isinstance(g,dict) or not all(isinstance(g.get(k),dict) for k in ('white','black')): board_issues.append([mid,'invalid game',str(g)[:250]]); continue
                   me=[(k,g.get(k,{})) for k in ('white','black') if str(g.get(k,{}).get('username','')).lower()==U]
                   if len(me)!=1: board_issues.append([mid,'identity',g.get('url')]); continue
                   color,side=me[0]
@@ -86,7 +94,7 @@ jobs:
                   index=[x for x in rows if x['match']==mid]
                   if sorted((x['color'],x['points_x2']) for x in index)!=sorted((x['color'],x['points_x2']) for x in local):
                       comparison.append(dict(match=mid,name=e.get('name'),index=index,board=local))
-              score=b.get('board_scores',{}); adjusted=next((v for k,v in score.items() if k.lower()==U),None)
+              score=b.get('board_scores',{}); adjusted=next((v for k,v in score.items() if k.lower()==U),None) if isinstance(score,dict) else None
               if isinstance(adjusted,(float,int)) and adjusted!=sum(x['points_x2'] for x in local)/2:
                   adjustments.append(dict(match=mid,raw=sum(x['points_x2'] for x in local)/2,adjusted=adjusted))
               if len(board_rows)%50==0: print('BOARD_PROGRESS',len(board_rows),flush=True)
