@@ -1,0 +1,30 @@
+name: P2K match 1986228 regression evidence
+on:
+  workflow_dispatch:
+  push:
+    branches: [release/v2.16.2]
+    paths: ['.github/workflows/p2k-1986228-regression.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Compare exact affected match and board
+        run: |
+          python3 - <<'PY'
+          import json,urllib.request
+          def get(url):
+              with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'P2K targeted regression audit (promotetoking.org)','Accept':'application/json'}),timeout=15) as r: return json.load(r)
+          m=get('https://api.chess.com/pub/match/1986228')
+          print('MATCH',json.dumps({k:v for k,v in m.items() if k!='teams'}),flush=True)
+          for k,t in m['teams'].items():
+              players=t.get('players',[])
+              print('TEAM',k,json.dumps({a:b for a,b in t.items() if a!='players'}),'COUNT',len(players),'LINEUP',json.dumps(players),flush=True)
+          b=get('https://api.chess.com/pub/match/1986228/6')
+          print('BOARD',json.dumps({k:v for k,v in b.items() if k!='games'}),flush=True)
+          for g in b.get('games',[]): print('GAME',json.dumps({k:v for k,v in g.items() if k!='pgn'}),flush=True)
+          p=get('https://www.promotetoking.org/server/team-points/public/match-detail.php?match_id=1986228')
+          print('P2K',json.dumps(p),flush=True)
+          PY
