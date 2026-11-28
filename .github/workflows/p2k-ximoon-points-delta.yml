@@ -36,7 +36,23 @@ jobs:
               return {k:a[k]-b[k] for k in a}
           games=json.load(open('reference/games.json'))
           print('REFERENCE',stat(games),flush=True)
-          profile=get(root+'player-profile.php?username=ximoon&mode=full')
+          profile=None
+          for base in (root,'https://www.promotetoking.org/PromoteToKing/server/team-points/public/'):
+              for mode in ('modal','full'):
+                  try:
+                      x=get(base+'player-profile.php?username=ximoon&mode='+mode)
+                      if x.get('ok') and x.get('player',{}).get('monthly'):
+                          profile=x; root=base; print('PROFILE_ROUTE',base,mode,flush=True); break
+                  except Exception as e: print('PROFILE_ERROR',base,mode,str(e),flush=True)
+              if profile: break
+          if not profile:
+              for base in (root,'https://www.promotetoking.org/PromoteToKing/server/team-points/public/'):
+                  try:
+                      x=get(base+'public.php?action=player&username=ximoon'); print('SUMMARY_PROBE',base,json.dumps(x)[:2000],flush=True)
+                  except Exception as e: print('SUMMARY_ERROR',base,str(e),flush=True)
+              # Make the compact reference available in logs for a direct SQL comparison.
+              print('REFERENCE_GAMES',json.dumps([[g['match'],g['board'].rstrip('/').split('/')[-1],g['url'],g['points_x2'],g.get('end_time')] for g in games],separators=(',',':')),flush=True)
+              raise SystemExit('P2K public monthly endpoint unavailable')
           assert profile.get('ok'),str(profile)[:500]
           p=profile['player']
           print('P2K_PROFILE',json.dumps({k:p.get(k) for k in ('points','games','wins','draws','losses','matches')}),flush=True)
