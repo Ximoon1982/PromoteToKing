@@ -259,9 +259,16 @@ final class GreenRepository
     public static function protectsStartedMatch(array $m): bool
     {
         if((int)($m['club_verified']??0)!==1)return false;
-        if((int)($m['is_void']??0)===0 && (string)($m['time_class']??'')==='daily'
-            && in_array((string)($m['status']??''),['in_progress','finished'],true))return true;
-        return (string)($m['index_time_class']??'')==='daily' && (string)($m['index_bucket']??'')==='in_progress';
+        return self::verifiedStartedMatch($m)||
+            ((string)($m['index_time_class']??'')==='daily' && (string)($m['index_bucket']??'')==='in_progress');
+    }
+
+    private static function verifiedStartedMatch(array $m): bool
+    {
+        return (int)($m['club_verified']??0)===1&&(int)($m['is_void']??0)===0
+            && (string)($m['time_class']??'')==='daily'
+            && in_array((string)($m['status']??''),['in_progress','finished'],true)
+            && (string)($m['fact_source']??'')!=='index_revival';
     }
 
     public function matchRetryPending(int $matchId): bool
@@ -272,7 +279,7 @@ final class GreenRepository
 
     private function startedMatchFact(int $matchId): bool
     {
-        $q=$this->core->prepare('SELECT club_verified,time_class,status,is_void,index_time_class,index_bucket FROM p2k_g_matches WHERE match_id=?');
+        $q=$this->core->prepare('SELECT club_verified,time_class,status,is_void,index_time_class,index_bucket,fact_source FROM p2k_g_matches WHERE match_id=?');
         $q->execute([$matchId]);$m=$q->fetch();
         return is_array($m)&&(self::protectsStartedMatch($m)||$this->hasStoredMatchPoints($matchId,$m));
     }
@@ -448,6 +455,10 @@ final class GreenRepository
 
     public function upsertIndex(array $payload): array
     {
+        foreach(['registered','in_progress','finished'] as $requiredBucket){
+            if(!isset($payload[$requiredBucket])||!is_array($payload[$requiredBucket]))
+                throw new RuntimeException('Incomplete authoritative club match index');
+        }
         $before=$this->state();$previousWatermark=(int)($before['discovery_high_watermark']??0);$seenIds=[];
         $added=0;$highest=0;$anchor=0;
         // The club-index endpoint itself is scoped to the exact configured club slug, so an
@@ -473,6 +484,7 @@ final class GreenRepository
                     AND exclusion_reason IN ('http_404','http_410')),
                 UTC_TIMESTAMP(),updated_at),
             retry_after=CASE WHEN trusted_legacy=0 AND last_http_status IN (404,410) AND exclusion_reason IN ('http_404','http_410') AND VALUES(index_bucket) IN ('in_progress','finished') THEN UTC_TIMESTAMP() ELSE retry_after END,
+            fact_source=CASE WHEN trusted_legacy=0 AND last_http_status IN (404,410) AND exclusion_reason IN ('http_404','http_410') THEN 'index_revival' ELSE fact_source END,
             status=CASE WHEN trusted_legacy=0 AND last_http_status IN (404,410) AND exclusion_reason IN ('http_404','http_410') THEN CASE VALUES(index_bucket) WHEN 'registered' THEN 'registered' WHEN 'in_progress' THEN 'in_progress' WHEN 'finished' THEN 'finished' ELSE status END ELSE status END,is_void=CASE WHEN trusted_legacy=0 AND last_http_status IN (404,410) AND exclusion_reason IN ('http_404','http_410') THEN 0 ELSE is_void END,exclusion_reason=CASE WHEN trusted_legacy=0 AND last_http_status IN (404,410) AND exclusion_reason IN ('http_404','http_410') THEN NULL ELSE exclusion_reason END,index_bucket=CASE WHEN status IN ('in_progress','finished') AND VALUES(index_bucket)='registered' THEN index_bucket ELSE VALUES(index_bucket) END,index_time_class=VALUES(index_time_class),index_result=VALUES(index_result),club_verified=1,verified_club_slug=VALUES(verified_club_slug),discovery_index=1,last_http_status=CASE WHEN last_http_status IN (404,410) AND retry_after IS NULL THEN NULL ELSE last_http_status END,retry_after=CASE WHEN retry_after IS NOT NULL AND status IN ('registered','in_progress','finished','unknown') THEN retry_after ELSE NULL END");
         foreach(['registered','in_progress','finished'] as $bucket){
             foreach(is_array($payload[$bucket]??null)?$payload[$bucket]:[] as $m){
@@ -493,10 +505,12 @@ final class GreenRepository
         // This also remains safe for a transient index omission because a successful
         // detail fetch simply preserves the live match facts.
         $missingCurrent=0;
-        $current=$this->core->query("SELECT match_id FROM p2k_g_matches WHERE discovery_index=1 AND trusted_legacy=0 AND club_verified=1 AND time_class='daily' AND is_void=0 AND status IN ('registered','in_progress')");
-        foreach($current->fetchAll(PDO::FETCH_COLUMN)?:[] as $currentId){
-            $currentId=(int)$currentId;
+        $current=$this->core->query("SELECT match_id,status,index_bucket FROM p2k_g_matches WHERE discovery_index=1 AND trusted_legacy=0 AND club_verified=1 AND is_void=0 AND ((time_class='daily' AND status IN ('registered','in_progress')) OR (index_time_class='daily' AND status='unknown' AND index_bucket='registered'))");
+        $absent=$this->core->prepare("UPDATE p2k_g_matches SET index_bucket='absent' WHERE match_id=? AND status IN ('registered','unknown') AND index_bucket='registered'");
+        foreach($current->fetchAll(PDO::FETCH_ASSOC)?:[] as $currentRow){
+            $currentId=(int)$currentRow['match_id'];
             if($currentId<=0||isset($seenIds[$currentId]))continue;
+            if(in_array((string)$currentRow['status'],['registered','unknown'],true))$absent->execute([$currentId]);
             $this->armGfflMatch($currentId,'club_index_absent',100,true);
             $missingCurrent++;
         }
@@ -1124,7 +1138,7 @@ final class GreenRepository
     public function storeMatch(int $id,array $payload,int $httpStatus=200): array
     {
         $oldQ=$this->core->prepare('SELECT payload_hash,trusted_legacy,status,time_class,board_count,p2k_score,opponent_score,result,competition_points,is_void,scoring_eligible,exclusion_reason,fact_source,max_rating,max_rating_state,club_verified,index_time_class,index_bucket FROM p2k_g_matches WHERE match_id=?');
-        $oldQ->execute([$id]);$old=$oldQ->fetch()?:[];$oldHash=$old['payload_hash']??null;$trusted=(int)($old['trusted_legacy']??0)===1;$protected=self::protectsStartedMatch($old)||$this->hasStoredMatchPoints($id,$old);
+        $oldQ->execute([$id]);$old=$oldQ->fetch()?:[];$oldHash=$old['payload_hash']??null;$trusted=(int)($old['trusted_legacy']??0)===1;$historical=self::verifiedStartedMatch($old)||$this->hasStoredMatchPoints($id,$old);$protected=$historical||self::protectsStartedMatch($old);
         $teams=array_values(is_array($payload['teams']??null)?$payload['teams']:[]);$hits=[];
         foreach($teams as $idx=>$team){
             if(!is_array($team))continue;$hit=false;
@@ -1194,8 +1208,8 @@ final class GreenRepository
         $exclusion=$eligible?null:($timeClass!==''&&$timeClass!=='daily'?'non_daily':($void?'finished_0_0':($rawStatus!=='finished'?'not_finished':'incomplete_fact')));
         if($protected&&!$trusted && (
             $timeClass!=='daily'||$void||!in_array($status,['in_progress','finished'],true)
-            || ((string)($old['status']??'')==='finished'&&$status!=='finished')
-            || $boards<max(1,(int)($old['board_count']??0))
+            || ($historical&&(string)($old['status']??'')==='finished'&&$status!=='finished')
+            || ($historical&&$boards<max(1,(int)($old['board_count']??0)))||$boards<1
             || ($old['p2k_score']!==null&&$score===null)
             || ($old['opponent_score']!==null&&$oppScore===null)
         )){
@@ -1221,11 +1235,15 @@ final class GreenRepository
             return ['status'=>$status,'changed'=>$changed,'boards'=>$boards,'void'=>$void,'points'=>$points,'time_class'=>$timeClass,'scoring_eligible'=>$eligible,'trusted_legacy'=>$trusted];
         }
 
-        $this->retireQuickBoardItemsForMatch($id,204,$boards);
-        $this->core->prepare('DELETE FROM p2k_g_point_events WHERE match_id=? AND board_no>?')->execute([$id,$boards]);
-        $this->core->prepare('DELETE FROM p2k_g_games WHERE match_id=? AND board_no>?')->execute([$id,$boards]);
-        $this->core->prepare('DELETE FROM p2k_g_boards WHERE match_id=? AND board_no>?')->execute([$id,$boards]);
-        $this->core->prepare('DELETE FROM p2k_g_match_players WHERE match_id=? AND board_no>?')->execute([$id,$boards]);
+        // Registration placeholders may shrink at the verified start. Once actual
+        // games/history exist, never trim physical boards from a parent count alone.
+        if(!$historical&&!$trusted){
+            $this->retireQuickBoardItemsForMatch($id,204,$boards);
+            $this->core->prepare('DELETE FROM p2k_g_point_events WHERE match_id=? AND board_no>?')->execute([$id,$boards]);
+            $this->core->prepare('DELETE FROM p2k_g_games WHERE match_id=? AND board_no>?')->execute([$id,$boards]);
+            $this->core->prepare('DELETE FROM p2k_g_boards WHERE match_id=? AND board_no>?')->execute([$id,$boards]);
+            $this->core->prepare('DELETE FROM p2k_g_match_players WHERE match_id=? AND board_no>?')->execute([$id,$boards]);
+        }
 
         $clubPlayers=is_array($club['players']??null)?$club['players']:[];$oppPlayers=is_array($opp['players']??null)?$opp['players']:[];$byBoard=[];
         // v2.10.6.18: match players are the CURRENT authoritative lineup snapshot, not
@@ -1234,7 +1252,7 @@ final class GreenRepository
         // longer present on a side before upserting the latest snapshot. Games/point
         // events remain untouched historical evidence. If Chess.com returns an empty
         // side, preserve the prior snapshot defensively rather than deleting it.
-        foreach([[1,$clubPlayers],[0,$oppPlayers]] as $pair){$isP2k=$pair[0];$players=$pair[1];$currentKeys=[];foreach($players as $p){if(!is_array($p))continue;$u=trim((string)($p['username']??''));if($u!=='')$currentKeys[strtolower($u)]=true;}if($currentKeys&&!$protected){$marks=implode(',',array_fill(0,count($currentKeys),'?'));$args=array_merge([$id,$isP2k],array_keys($currentKeys));$this->core->prepare("DELETE FROM p2k_g_match_players WHERE match_id=? AND is_p2k=? AND username_key NOT IN ({$marks})")->execute($args);}foreach($players as $idx=>$p){if(!is_array($p))continue;$u=trim((string)($p['username']??''));if($u==='')continue;$k=strtolower($u);$url=trim((string)($p['board']??''));$b=$idx+1;if($url!==''&&preg_match('/\/(\d+)\/?$/',$url,$mm))$b=(int)$mm[1];if($b<1||$b>$boards)continue;$hint=hash('sha256',json_encode([$p['played_as_white']??null,$p['played_as_black']??null,$p['rating']??$p['start_rating']??null,$p['status']??null,$p['result']??null],JSON_UNESCAPED_SLASHES));$this->core->prepare('INSERT INTO p2k_g_match_players(match_id,username_key,username,is_p2k,board_no,board_url,played_as_white,played_as_black,start_rating,hint_hash,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE username=VALUES(username),is_p2k=VALUES(is_p2k),board_no=VALUES(board_no),board_url=VALUES(board_url),played_as_white=VALUES(played_as_white),played_as_black=VALUES(played_as_black),start_rating=VALUES(start_rating),hint_hash=VALUES(hint_hash),updated_at=UTC_TIMESTAMP()')->execute([$id,$k,$u,$isP2k,$b,$url?:null,$p['played_as_white']??null,$p['played_as_black']??null,is_numeric($p['rating']??$p['start_rating']??null)?(int)($p['rating']??$p['start_rating']):null,$hint]);if($isP2k){$this->core->prepare('INSERT INTO p2k_g_players(username,username_key,current_member,created_at,updated_at) VALUES(?,?,0,UTC_TIMESTAMP(),UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE username=VALUES(username),updated_at=UTC_TIMESTAMP()')->execute([$u,$k]);}}}
+        foreach([[1,$clubPlayers],[0,$oppPlayers]] as $pair){$isP2k=$pair[0];$players=$pair[1];$currentKeys=[];foreach($players as $p){if(!is_array($p))continue;$u=trim((string)($p['username']??''));if($u!=='')$currentKeys[strtolower($u)]=true;}if($currentKeys&&!$historical){$marks=implode(',',array_fill(0,count($currentKeys),'?'));$args=array_merge([$id,$isP2k],array_keys($currentKeys));$this->core->prepare("DELETE FROM p2k_g_match_players WHERE match_id=? AND is_p2k=? AND username_key NOT IN ({$marks})")->execute($args);}foreach($players as $idx=>$p){if(!is_array($p))continue;$u=trim((string)($p['username']??''));if($u==='')continue;$k=strtolower($u);$url=trim((string)($p['board']??''));$b=$idx+1;if($url!==''&&preg_match('/\/(\d+)\/?$/',$url,$mm))$b=(int)$mm[1];if($b<1||$b>$boards)continue;$hint=hash('sha256',json_encode([$p['played_as_white']??null,$p['played_as_black']??null,$p['rating']??$p['start_rating']??null,$p['status']??null,$p['result']??null],JSON_UNESCAPED_SLASHES));$this->core->prepare('INSERT INTO p2k_g_match_players(match_id,username_key,username,is_p2k,board_no,board_url,played_as_white,played_as_black,start_rating,hint_hash,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE username=VALUES(username),is_p2k=VALUES(is_p2k),board_no=VALUES(board_no),board_url=VALUES(board_url),played_as_white=VALUES(played_as_white),played_as_black=VALUES(played_as_black),start_rating=VALUES(start_rating),hint_hash=VALUES(hint_hash),updated_at=UTC_TIMESTAMP()')->execute([$id,$k,$u,$isP2k,$b,$url?:null,$p['played_as_white']??null,$p['played_as_black']??null,is_numeric($p['rating']??$p['start_rating']??null)?(int)($p['rating']??$p['start_rating']):null,$hint]);if($isP2k){$this->core->prepare('INSERT INTO p2k_g_players(username,username_key,current_member,created_at,updated_at) VALUES(?,?,0,UTC_TIMESTAMP(),UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE username=VALUES(username),updated_at=UTC_TIMESTAMP()')->execute([$u,$k]);}}}
         foreach([['p2k',$clubPlayers],['opp',$oppPlayers]] as $pair){$side=$pair[0];$players=$pair[1];foreach($players as $idx=>$p){if(!is_array($p))continue;$url=trim((string)($p['board']??''));$b=$idx+1;if($url!==''&&preg_match('/\/(\d+)\/?$/',$url,$mm))$b=(int)$mm[1];if($b<1||$b>$boards)continue;$byBoard[$b][$side]=$p;$byBoard[$b]['url']=$url?:('https://api.chess.com/pub/match/'.$id.'/'.$b);}}
         for($b=1;$b<=$boards;$b++){$a=$byBoard[$b]['p2k']??[];$o=$byBoard[$b]['opp']??[];$url=(string)($byBoard[$b]['url']??('https://api.chess.com/pub/match/'.$id.'/'.$b));$hint=hash('sha256',json_encode([$a['played_as_white']??null,$a['played_as_black']??null,$a['status']??null,$a['result']??null,$o['played_as_white']??null,$o['played_as_black']??null,$o['status']??null,$o['result']??null],JSON_UNESCAPED_SLASHES));$existing=$this->core->prepare('SELECT hint_hash,state,finished_game_count FROM p2k_g_boards WHERE match_id=? AND board_no=?');$existing->execute([$id,$b]);$oldBoard=$existing->fetch();$oldHint=is_array($oldBoard)?($oldBoard['hint_hash']??null):false;$terminal=is_array($oldBoard)&&strtolower((string)($oldBoard['state']??''))==='finished'&&(int)($oldBoard['finished_game_count']??0)>=2;$needs=$terminal?0:(($oldHint===false||$oldHint!==$hint)?1:0);$this->core->prepare("INSERT INTO p2k_g_boards(match_id,board_no,board_url,state,hint_hash,needs_refresh,updated_at) VALUES(?,?,?,'unknown',?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE updated_at=IF(NOT (board_url <=> VALUES(board_url)) OR NOT (hint_hash <=> VALUES(hint_hash)),UTC_TIMESTAMP(),updated_at),board_url=VALUES(board_url),hint_hash=VALUES(hint_hash),needs_refresh=GREATEST(needs_refresh,VALUES(needs_refresh))")->execute([$id,$b,$url,$hint,$needs]);}
         // GICL: when the parent match crosses into finished, incomplete boards get one
@@ -1328,8 +1346,12 @@ final class GreenRepository
 
     public function markMatchHttp(int $id,int $status,string $error=''): void
     {
-        $q=$this->core->prepare('SELECT trusted_legacy FROM p2k_g_matches WHERE match_id=?');$q->execute([$id]);$trusted=(int)($q->fetchColumn()?:0)===1;
-        if(!$trusted&&in_array($status,[404,410],true)&&$this->startedMatchFact($id)){$this->deferStartedMatch($id,$status,'started_match_http_'.$status);return;}
+        $q=$this->core->prepare('SELECT * FROM p2k_g_matches WHERE match_id=?');$q->execute([$id]);$m=$q->fetch()?:[];$trusted=(int)($m['trusted_legacy']??0)===1;
+        if(!$trusted&&in_array($status,[404,410],true)){
+            $started=self::protectsStartedMatch($m)||$this->hasStoredMatchPoints($id,$m);
+            $listed=(int)($m['discovery_index']??0)===1&&in_array((string)($m['index_bucket']??''),['registered','in_progress','finished'],true);
+            if($started||$listed){$this->deferStartedMatch($id,$status,$started?'started_match_http_'.$status:'listed_match_http_'.$status);return;}
+        }
         if($trusted){$this->core->prepare('UPDATE p2k_g_matches SET last_http_status=?,last_verified_at=UTC_TIMESTAMP(),retry_after=NULL WHERE match_id=?')->execute([$status,$id]);if(in_array($status,[404,410],true))$this->completeGfflMatch($id);$this->releaseMatchClaim($id);return;}
         if($status===404){$this->core->prepare("UPDATE p2k_g_matches SET status='cancelled',is_void=1,result='none',club_verified=1,verified_club_slug=?,scoring_eligible=0,exclusion_reason='http_404',fact_source='api_404',competition_points=0,last_http_status=404,last_verified_at=UTC_TIMESTAMP(),retry_after=NULL WHERE match_id=?")->execute([$this->clubSlug,$id]);$this->purgeMatchDerivedData($id);$this->completeGfflMatch($id);$this->releaseMatchClaim($id);return;}
         if($status===410){$this->core->prepare("UPDATE p2k_g_matches SET status='unavailable',scoring_eligible=0,exclusion_reason='http_410',competition_points=0,last_http_status=410,last_verified_at=UTC_TIMESTAMP(),retry_after=NULL WHERE match_id=?")->execute([$id]);$this->purgeMatchDerivedData($id);$this->completeGfflMatch($id);$this->releaseMatchClaim($id);return;}
