@@ -14,17 +14,32 @@ jobs:
       - name: Compare exact affected match and board
         run: |
           python3 - <<'PY'
-          import json,urllib.request
-          def get(url):
-              with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'P2K targeted regression audit (promotetoking.org)','Accept':'application/json'}),timeout=15) as r: return json.load(r)
-          m=get('https://api.chess.com/pub/match/1986228')
-          print('MATCH',json.dumps({k:v for k,v in m.items() if k!='teams'}),flush=True)
-          for k,t in m['teams'].items():
-              players=t.get('players',[])
-              print('TEAM',k,json.dumps({a:b for a,b in t.items() if a!='players'}),'COUNT',len(players),'LINEUP',json.dumps(players),flush=True)
-          b=get('https://api.chess.com/pub/match/1986228/6')
-          print('BOARD',json.dumps({k:v for k,v in b.items() if k!='games'}),flush=True)
-          for g in b.get('games',[]): print('GAME',json.dumps({k:v for k,v in g.items() if k!='pgn'}),flush=True)
-          p=get('https://www.promotetoking.org/server/team-points/public/match-detail.php?match_id=1986228')
-          print('P2K',json.dumps(p),flush=True)
+          import json,urllib.request,urllib.error,time
+          def get(label,url):
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'P2K targeted regression audit (promotetoking.org)','Accept':'application/json'}),timeout=15) as r:
+                      x=json.load(r); print(label,'HTTP',r.status,flush=True);return x
+              except urllib.error.HTTPError as e:
+                  print(label,'HTTP',e.code,e.read(1000).decode('utf-8','replace'),flush=True);return None
+              except Exception as e: print(label,'ERROR',str(e),flush=True);return None
+          m=get('MATCH','https://api.chess.com/pub/match/1986228')
+          if isinstance(m,dict):
+              print('MATCH_DATA',json.dumps({k:v for k,v in m.items() if k!='teams'}),flush=True)
+              teams=m.get('teams',{})
+              for k,t in (teams.items() if isinstance(teams,dict) else enumerate(teams)):
+                  print('TEAM',k,json.dumps({a:b for a,b in t.items() if a!='players'}),'COUNT',len(t.get('players',[])),'LINEUP',json.dumps(t.get('players',[])),flush=True)
+          b=get('BOARD','https://api.chess.com/pub/match/1986228/6')
+          if isinstance(b,dict):
+              print('BOARD_DATA',json.dumps({k:v for k,v in b.items() if k!='games'}),flush=True)
+              for g in b.get('games',[]): print('GAME',json.dumps({k:v for k,v in g.items() if k!='pgn'}),flush=True)
+          p=get('P2K','https://www.promotetoking.org/server/team-points/public/match-detail.php?match_id=1986228')
+          if isinstance(p,dict): print('P2K_DATA',json.dumps(p),flush=True)
+          i=get('PLAYER_INDEX','https://api.chess.com/pub/player/ximoon/matches')
+          if isinstance(i,dict):
+              for k,v in i.items():
+                  if isinstance(v,list):
+                      for e in v:
+                          if '1986228' in json.dumps(e): print('PLAYER_ENTRY',k,json.dumps(e),flush=True)
+          time.sleep(2)
+          get('MATCH_REPEAT','https://api.chess.com/pub/match/1986228')
           PY
