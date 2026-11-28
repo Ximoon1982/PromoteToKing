@@ -67,6 +67,53 @@ jobs:
               print('MARKERS',{k:body.lower().count(k) for k in ['votechess','vote-chess','__next_data__','__nuxt__','graphql','pagination','data-game','data-match']})
               for m in list(re.finditer(r'(?i)(?:data-[\w-]*(?:vote|game|match)[\w-]*|/votechess/|/vote-chess/)',body))[:2]: print('HTML_CONTEXT',re.sub(r'\s+',' ',body[max(0,m.start()-70):m.start()+160]))
           PY
+      - name: Trace public club events browser requests
+        run: |
+          python3 -m pip install --quiet playwright
+          python3 -m playwright install chromium >/tmp/vote-browser-install.log 2>&1 || (tail -30 /tmp/vote-browser-install.log; exit 1)
+          python3 - <<'PY'
+          import asyncio,json,re
+          from urllib.parse import urlsplit
+          from playwright.async_api import async_playwright
+          async def main():
+              async with async_playwright() as p:
+                  browser=await p.chromium.launch(headless=True)
+                  page=await browser.new_page(locale='en-US')
+                  for kind in ['past','current','upcoming']:
+                      pending=[]
+                      async def inspect(r):
+                          try:
+                              u=urlsplit(r.url)
+                              if not (u.hostname or '').endswith('chess.com') or r.request.resource_type not in ('xhr','fetch'): return
+                              body=await r.text()
+                              try: data=json.loads(body)
+                              except Exception: data=None
+                              print('NETWORK',kind,r.request.method,u.path,r.status,'bytes',len(body),'keys',list(data)[:15] if isinstance(data,dict) else type(data).__name__)
+                              if any(w in u.path.lower() for w in ['event','vote','match','tournament','club']):
+                                  post=r.request.post_data or ''
+                                  try:
+                                      obj=json.loads(post)
+                                      print('REQUEST_FIELDS',u.path, [k for k in obj] if isinstance(obj,dict) else [])
+                                  except Exception: pass
+                                  if data is not None:
+                                      print('DATA_SAMPLE',u.path,json.dumps(data,ensure_ascii=False)[:5000])
+                                      open('probe/browser-'+kind+'-'+str(len(pending))+'.json','w').write(json.dumps(data))
+                          except Exception as e: print('TRACE_ERROR',str(e)[:200])
+                      def cb(r): pending.append(asyncio.create_task(inspect(r)))
+                      page.on('response',cb)
+                      try:
+                          r=await page.goto('https://www.chess.com/clubs/'+kind+'events/promote-to-king?type=vote',wait_until='domcontentloaded',timeout=30000)
+                          await page.wait_for_timeout(6500)
+                          print('BROWSER',kind,r.status if r else None,page.url,(await page.locator('body').inner_text())[:9000])
+                          links=await page.locator('a[href]').evaluate_all('(es)=>es.map(e=>[e.getAttribute("href"),e.innerText])')
+                          print('BROWSER_GAMES',kind,[x for x in links if 'votechess/game' in x[0]][:30])
+                          open('probe/browser-'+kind+'.html','w').write(await page.content())
+                      except Exception as e: print('BROWSER_ERROR',kind,str(e))
+                      await asyncio.gather(*pending,return_exceptions=True)
+                      page.remove_listener('response',cb)
+                  await browser.close()
+          asyncio.run(main())
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
