@@ -11,118 +11,89 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-      - name: Recompute ximoon Daily Match points from public Chess.com API
-        shell: bash
+      - name: Audit player-specific match index and boards
         run: |
           python3 - <<'PY'
-          import json, re, time, urllib.request, urllib.error, collections, pathlib, datetime
-          BASE='https://api.chess.com/pub/'
-          USER='ximoon'
-          CLUB='promote-to-king'
-          OUT=pathlib.Path('audit'); OUT.mkdir(exist_ok=True)
+          import json, re, time, urllib.request, collections, pathlib
+          U='ximoon'; C='promote-to-king'; API='https://api.chess.com/pub/'
+          out=pathlib.Path('audit'); out.mkdir(exist_ok=True)
           def get(url):
-              for attempt in range(4):
+              for i in range(3):
                   try:
-                      req=urllib.request.Request(url,headers={'User-Agent':'P2K independent player-points audit (promotetoking.org)','Accept':'application/json'})
-                      with urllib.request.urlopen(req,timeout=25) as r:
-                          data=json.load(r)
-                      time.sleep(.15)
-                      return data
-                  except (urllib.error.URLError,TimeoutError,ValueError) as e:
-                      if isinstance(e,urllib.error.HTTPError) and e.code in (404,410): raise
-                      if attempt==3: raise
-                      time.sleep(2**attempt)
-          def matchid(value):
-              m=re.search(r'/match/(\d+)(?:[/?#]|$)',str(value or ''))
-              return int(m.group(1)) if m else None
-          def gameid(value):
-              m=re.search(r'/(?:daily|live)/(\d+)(?:[/?#]|$)',str(value or ''))
-              return m.group(1) if m else str(value or '')
-          def sideclub(t):
-              return any(str(t.get(k,'')).rstrip('/').lower().endswith('/'+CLUB) for k in ('url','@id'))
-          draw={'agreed','repetition','stalemate','insufficient','50move','timevsinsufficient'}
-          loss={'checkmated','timeout','resigned','lose','abandoned','kingofthehill','threecheck','bughousepartnerlose'}
-          def points(r):
-              if r=='win': return 2
-              if r in draw: return 1
-              if r in loss: return 0
+                      with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'P2K player audit (promotetoking.org)','Accept':'application/json'}),timeout=15) as r:
+                          return json.load(r)
+                  except Exception:
+                      if i==2: raise
+                      time.sleep(2**i)
+          def slug(url): return str(url or '').rstrip('/').lower().split('/')[-1]
+          def pts(v):
+              if v=='win': return 2
+              if v in ('agreed','repetition','stalemate','insufficient','50move','timevsinsufficient'): return 1
+              if v in ('checkmated','timeout','resigned','lose','abandoned','kingofthehill','threecheck','bughousepartnerlose'): return 0
               return None
-          def summary(rows):
-              c=collections.Counter(g['points_x2'] for g in rows)
-              return dict(points=sum(g['points_x2'] for g in rows)/2,games=len(rows),wins=c[2],draws=c[1],losses=c[0],matches=len({g['match_id'] for g in rows}))
-          profile=get(BASE+'player/'+USER)
-          archives=get(BASE+'player/'+USER+'/games/archives')['archives']
-          idx=get(BASE+'club/'+CLUB+'/matches')
-          clubmatches={}
-          for status, entries in idx.items():
-              if isinstance(entries,list):
-                  for e in entries:
-                      if not isinstance(e,dict): continue
-                      mid=matchid(e.get('@id') or e.get('url'))
-                      if mid: clubmatches[mid]=(status,e)
-          print('PROFILE',json.dumps({'username':profile.get('username'),'player_id':profile.get('player_id'),'joined':profile.get('joined'),'archive_count':len(archives)}),flush=True)
-          print('CLUB_INDEX',len(clubmatches),{k:len(v) for k,v in idx.items() if isinstance(v,list)},flush=True)
-          allgames={}; errors=[]; duplicates=[]; noid=[]; unknown=[]
-          for url in archives:
-              try: data=get(url)
-              except Exception as e: errors.append([url,str(e)]); continue
-              for g in data.get('games',[]):
-                  if g.get('time_class')!='daily': continue
-                  me=next((g[k] for k in ('white','black') if g.get(k,{}).get('username','').lower()==USER),None)
-                  if me is None: unknown.append([g.get('url'),'username mismatch']); continue
-                  mid=matchid(g.get('match'))
-                  if not mid:
-                      # Do not infer team membership from an event title alone.
-                      event=re.search(r'\[Event "([^"]+)"\]',g.get('pgn',''))
-                      noid.append({'url':g.get('url'),'event':event.group(1) if event else '', 'match':g.get('match'),'keys':sorted(g)})
+          def summarize(rows):
+              c=collections.Counter(x['points_x2'] for x in rows)
+              return dict(points=sum(x['points_x2'] for x in rows)/2,games=len(rows),wins=c[2],draws=c[1],losses=c[0],matches=len({x['match'] for x in rows}))
+          data=get(API+'player/'+U+'/matches')
+          (out/'player-matches.json').write_text(json.dumps(data))
+          print('INDEX_COUNTS', {k:len(v) for k,v in data.items() if isinstance(v,list)},flush=True)
+          rows=[]; issues=[]; selected={}; excluded=[]
+          for status in ('finished','in_progress','registered'):
+              for e in data.get(status,[]):
+                  if slug(e.get('club'))!=C: continue
+                  board=e.get('board') or ''
+                  match=e.get('@id') or e.get('url') or ''
+                  m=re.search(r'/match/(\d+)(?:/|$)',board or match)
+                  if not m:
+                      excluded.append([status,match,board]); continue
+                  mid=m.group(1)
+                  if mid in selected:
+                      issues.append(['duplicate_match',mid,status]); continue
+                  selected[mid]=(status,e)
+                  if status=='registered': continue
+                  if status=='finished':
+                      for color in ('white','black'):
+                          v=(e.get('results') or {}).get('played_as_'+color)
+                          p=pts(v)
+                          if p is None: issues.append(['unknown_finished_result',mid,color,v])
+                          else: rows.append(dict(match=mid,board=board,color=color,result=v,points_x2=p,status=status))
+          print('FINISHED_SUMMARY',json.dumps(summarize(rows)), 'SELECTED',collections.Counter(s for s,e in selected.values()),'EXCLUDED_NON_DAILY',len(excluded),flush=True)
+          board_rows=[]; board_issues=[]; adjustments=[]; comparison=[]
+          for mid,(status,e) in selected.items():
+              if status=='registered': continue
+              board=e.get('board')
+              if not board or not re.fullmatch(r'https://api\.chess\.com/pub/match/\d+/\d+/?',board):
+                  board_issues.append([mid,'missing or invalid board',board]); continue
+              try: b=get(board)
+              except Exception as err: board_issues.append([mid,str(err)]); continue
+              local=[]; seen=set()
+              for g in b.get('games',[]):
+                  me=[(k,g.get(k,{})) for k in ('white','black') if str(g.get(k,{}).get('username','')).lower()==U]
+                  if len(me)!=1: board_issues.append([mid,'identity',g.get('url')]); continue
+                  color,side=me[0]
+                  if side.get('team') and slug(side['team'])!=C: board_issues.append([mid,'wrong team',g.get('url')]); continue
+                  p=pts(side.get('result')); other=pts(g['black' if color=='white' else 'white'].get('result'))
+                  if p is None or other is None:
+                      if g.get('end_time'): board_issues.append([mid,'unknown result',g.get('url'),side.get('result')])
                       continue
-                  pts=points(me.get('result'))
-                  if pts is None: unknown.append([g.get('url'),me.get('result'),mid]); continue
-                  key=gameid(g.get('url'))
-                  if not key: unknown.append([g.get('url'),'missing game id',mid]); continue
-                  row=dict(game_id=key,url=g.get('url'),match_id=mid,match_ref=g.get('match'),result=me.get('result'),points_x2=pts,end_time=g.get('end_time'),opponent=next((g[k].get('username') for k in ('white','black') if g.get(k,{}).get('username','').lower()!=USER),None))
-                  if key in allgames:
-                      if allgames[key]!=row: duplicates.append([allgames[key],row])
-                  else: allgames[key]=row
-          print('ARCHIVES_FETCHED',len(archives)-len(errors),'MATCH_LINKED_DAILY_GAMES',len(allgames),'NO_MATCH_LINK',len(noid),flush=True)
-          # Index absence does not prove a game belongs to another club. Check each distinct
-          # unindexed match through its public detail endpoint.
-          details={}; unresolved={}; excluded={}
-          for mid in sorted({g['match_id'] for g in allgames.values()}):
-              if mid in clubmatches: continue
-              try:
-                  d=get(BASE+'match/'+str(mid))
-                  teams=d.get('teams',{})
-                  values=list(teams.values()) if isinstance(teams,dict) else teams
-                  values=[x for x in values if isinstance(x,dict)] if isinstance(values,list) else []
-                  if not values: unresolved[mid]='no recognizable team data'; continue
-                  if any(sideclub(t) for t in values): details[mid]=d
-                  else: excluded[mid]=[t.get('url') or t.get('@id') for t in values]
-              except Exception as e: unresolved[mid]=str(e)
-          rows=[]; other=[]; pending=[]
-          for g in allgames.values():
-              mid=g['match_id']
-              if mid in clubmatches or mid in details:
-                  status,meta=clubmatches.get(mid,('',details.get(mid,{})))
-                  g['match_name']=meta.get('name')
-                  g['match_status']=meta.get('status') or status
-                  if str(g['match_status']).lower() in ('cancelled','canceled','unavailable','aborted'): pending.append(g)
-                  else: rows.append(g)
-              elif mid in unresolved: pending.append(g)
-              else: other.append(g)
-          rows.sort(key=lambda g:(g['end_time'] or 0,g['game_id']))
-          by_year=collections.defaultdict(list); by_month=collections.defaultdict(list)
-          for g in rows:
-              t=datetime.datetime.fromtimestamp(g['end_time'],datetime.timezone.utc)
-              by_year[t.strftime('%Y')].append(g); by_month[t.strftime('%Y-%m')].append(g)
-          suspect=[g for g in noid if re.search(r'promote\s+to\s+king|\bp2k\b',g['event'],re.I)]
-          result={'total':summary(rows),'db_reference':{'points':286.5,'games':483,'wins':225,'draws':123,'losses':135},'by_year':{k:summary(v) for k,v in sorted(by_year.items())},'by_month':{k:summary(v) for k,v in sorted(by_month.items())},'archive_errors':errors,'unresolved_matches':unresolved,'pending_games':pending,'other_club_games':len(other),'unindexed_p2k_matches':list(details),'no_match_link_count':len(noid),'suspect_unlinked_games':suspect,'conflicting_duplicates':duplicates,'unknown_results':unknown,'latest_games':rows[-15:]}
-          print('AUDIT_RESULT',json.dumps(result,ensure_ascii=False),flush=True)
-          (OUT/'summary.json').write_text(json.dumps(result,indent=2,ensure_ascii=False))
-          (OUT/'p2k-games.json').write_text(json.dumps(rows,indent=2,ensure_ascii=False))
-          (OUT/'unlinked-daily-games.json').write_text(json.dumps(noid,indent=2,ensure_ascii=False))
-          (OUT/'other-team-games.json').write_text(json.dumps(other,indent=2,ensure_ascii=False))
-          if errors or unresolved or duplicates or unknown: print('WARNING incomplete evidence; see report',flush=True)
+                  gid=g.get('url')
+                  if not gid or gid in seen: board_issues.append([mid,'duplicate or missing game URL',gid]); continue
+                  seen.add(gid)
+                  local.append(dict(match=mid,board=board,color=color,result=side['result'],points_x2=p,status=status,url=gid,end_time=g.get('end_time')))
+              board_rows.extend(local)
+              if status=='in_progress': rows.extend(local)
+              if status=='finished':
+                  index=[x for x in rows if x['match']==mid]
+                  if sorted((x['color'],x['points_x2']) for x in index)!=sorted((x['color'],x['points_x2']) for x in local):
+                      comparison.append(dict(match=mid,name=e.get('name'),index=index,board=local))
+              score=b.get('board_scores',{}); adjusted=next((v for k,v in score.items() if k.lower()==U),None)
+              if isinstance(adjusted,(float,int)) and adjusted!=sum(x['points_x2'] for x in local)/2:
+                  adjustments.append(dict(match=mid,raw=sum(x['points_x2'] for x in local)/2,adjusted=adjusted))
+              if len(board_rows)%50==0: print('BOARD_PROGRESS',len(board_rows),flush=True)
+          result=dict(index_plus_ongoing=summarize(rows),board_raw=summarize(board_rows),index_issues=issues,board_issues=board_issues,index_board_differences=comparison,fair_play_adjustments=adjustments,excluded_non_daily=excluded,selected_counts=dict(collections.Counter(s for s,e in selected.values())))
+          print('FINAL_RESULT',json.dumps(result),flush=True)
+          (out/'summary.json').write_text(json.dumps(result,indent=2))
+          (out/'games.json').write_text(json.dumps(board_rows,indent=2))
           PY
       - uses: actions/upload-artifact@v4
         if: always()
