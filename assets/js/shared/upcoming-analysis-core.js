@@ -73,6 +73,7 @@
     matches: [],
     failedCount: 0,
     failedReferences: [],
+    pendingReferences: [],
     failedDetails: [],
     playerSortMode: "registrations-desc",
     visibleCount: PAGE_SIZE,
@@ -153,8 +154,8 @@
     processingActions.style.display = "flex";
     cancelButton.disabled = false;
     cancelButton.dataset.p2kAction = "retry-failed";
-    cancelButton.textContent = "Retry failed";
-    cancelButton.title = "Retry only match detail requests that failed";
+    cancelButton.textContent = state.pendingReferences.length ? "Resume pending / retry" : "Retry failed";
+    cancelButton.title = "Resume pending or failed match detail requests only";
   }
 
   function hideCancelButton() {
@@ -3019,6 +3020,18 @@ ${MODE.includeCopy ? `            <button
     window.P2K_MATCH_HISTORY_UI?.hydrate?.(resultsBox);
   }
 
+  function uniqueRegistrationReferences(references) {
+    const seen = new Set();
+    return references.filter(reference => {
+      const key = String(reference?.["@id"] || "");
+      // Keep invalid references visible to the normal error path.
+      if (!key) return true;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
   async function analyzeUpcomingMatches(options = {}) {
     const synchronized = options?.synchronized === true;
     if (state.processing) return;
@@ -3032,6 +3045,7 @@ ${MODE.includeCopy ? `            <button
     state.matches = [];
     state.failedCount = 0;
     state.failedReferences = [];
+    state.pendingReferences = [];
     state.failedDetails = [];
     state.visibleCount = PAGE_SIZE;
     state.expandedDetails.clear();
@@ -3058,9 +3072,8 @@ ${MODE.includeCopy ? `            <button
         window.P2K_MATCH_PRIORITY?.prioritizeMatchReferences ||
         window.P2K_API_CLIENT?.prioritizeMatchReferences ||
         (values => [...(Array.isArray(values) ? values : [])]);
-      const registrationMatches = prioritizeMatchReferences(
-        Array.isArray(listData?.registered) ? listData.registered : []
-      );
+      if (!Array.isArray(listData?.registered)) throw new Error("Incomplete registration index.");
+      const registrationMatches = prioritizeMatchReferences(uniqueRegistrationReferences(listData.registered));
       const total = registrationMatches.length;
 
       if (total === 0) {
@@ -3074,19 +3087,14 @@ ${MODE.includeCopy ? `            <button
       // Feed the shared scheduler with the full detail reservoir. Public/fake OAuth
       // remains serial; real OAuth lets the server-side adaptive gateway determine
       // the safe concurrency instead of hard-coding one match at a time.
-      let startedMatchAnalyses = 0;
+      let lastPaint = -Infinity;
       const detailBatch = await window.P2K_API_CLIENT.processPriority(
         registrationMatches,
         async reference => {
           if (signal.aborted) throw new CancellationError();
           const matchData = await loadJSON(reference["@id"], signal);
-          startedMatchAnalyses += 1;
-          setStatus(
-            `Processing match ${Math.min(startedMatchAnalyses, total)} of ${total}`,
-            "working",
-            total ? ((startedMatchAnalyses - 1) / total) * 100 : 100
-          );
-          await allowScreenUpdate();
+          // Keep the feeder independent of animation-frame scheduling.
+          if (signal.aborted) throw new CancellationError();
           return analyzeMatch(matchData);
         },
         {
@@ -3094,8 +3102,10 @@ ${MODE.includeCopy ? `            <button
           getKey: reference => String(reference?.["@id"] || ""),
           onProgress: progressState => {
             const done = progressState.settled;
+            const now = performance.now();
+            if (done !== total && now - lastPaint < 100) return;
+            lastPaint = now;
             setStatus(`Processing match ${Math.min(done + 1, total)} of ${total}`, "working", total ? (done / total) * 100 : 100);
-            progressBar.style.width = `${total ? (done / total) * 100 : 100}%`;
           }
         }
       );
@@ -3108,6 +3118,7 @@ ${MODE.includeCopy ? `            <button
         state.failedDetails.push({ reference: failure.item, error: failure.error, phase: "Match detail" });
         console.warn("P2K Upcoming Matches Analyzer: skipped match", failure.item, failure.error);
       });
+      state.pendingReferences = detailBatch.pending.map(entry => entry.item);
       state.failedCount = state.failedReferences.length;
       if (detailBatch.cancelled || signal.aborted) throw new CancellationError();
       progressBar.style.width = "100%";
@@ -3121,8 +3132,9 @@ ${MODE.includeCopy ? `            <button
       let matchesRemovedAfterRefresh = 0;
       try {
         const finalListData = await loadJSON(MATCH_LIST_URL, signal, { networkOnly: true });
+        if (!Array.isArray(finalListData?.registered)) throw new Error("Incomplete final registration index.");
         const currentRegisteredIDs = new Set(
-          (Array.isArray(finalListData?.registered) ? finalListData.registered : [])
+          finalListData.registered
             .map(reference => String(reference?.["@id"] || ""))
             .filter(Boolean)
         );
@@ -3133,6 +3145,7 @@ ${MODE.includeCopy ? `            <button
         state.failedReferences = state.failedReferences.filter(reference =>
           currentRegisteredIDs.has(String(reference?.["@id"] || ""))
         );
+        state.pendingReferences = state.pendingReferences.filter(reference => currentRegisteredIDs.has(String(reference?.["@id"] || "")));
         state.failedDetails = state.failedDetails.filter(detail =>
           currentRegisteredIDs.has(String(detail?.reference?.["@id"] || detail?.url || ""))
         );
@@ -3153,16 +3166,17 @@ ${MODE.includeCopy ? `            <button
       const removalNote = matchesRemovedAfterRefresh > 0
         ? ` ${matchesRemovedAfterRefresh} match${matchesRemovedAfterRefresh === 1 ? "" : "es"} that left registration during processing ${matchesRemovedAfterRefresh === 1 ? "was" : "were"} removed.`
         : "";
+      const pendingCount = state.pendingReferences.length;
       const requestFailureCount = state.failedDetails.length;
       const nonDetailFailureCount = Math.max(0, requestFailureCount - state.failedCount);
       setStatus(
-        `Analysis complete: ${state.matches.length} current registration match${state.matches.length === 1 ? "" : "es"} processed.${state.failedCount ? ` ${state.failedCount} match detail request${state.failedCount === 1 ? "" : "s"} failed.` : ""}${nonDetailFailureCount ? ` ${nonDetailFailureCount} additional API request${nonDetailFailureCount === 1 ? "" : "s"} failed.` : ""}${removalNote}`,
-        requestFailureCount ? "error" : "success",
-        100
+        `Analysis ${pendingCount ? "paused" : "complete"}: ${state.matches.length} current registration match${state.matches.length === 1 ? "" : "es"} processed.${state.failedCount ? ` ${state.failedCount} match detail request${state.failedCount === 1 ? "" : "s"} failed.` : ""}${nonDetailFailureCount ? ` ${nonDetailFailureCount} additional API request${nonDetailFailureCount === 1 ? "" : "s"} failed.` : ""}${removalNote}${pendingCount ? ` ${pendingCount} match details remain pending; resume to continue.` : ""}`,
+        requestFailureCount ? "error" : pendingCount ? "working" : "success",
+        pendingCount ? Math.max(0, (total - pendingCount) / total * 100) : 100
       );
       window.CLUB_ANALYSIS_FAILURE_UI?.attach?.(statusText, state.failedDetails, { title: "Upcoming Matches analysis failures" });
       renderResults();
-      window.P2K_ANALYSIS_COORDINATOR?.complete?.("upcoming", {
+      if (!pendingCount) window.P2K_ANALYSIS_COORDINATOR?.complete?.("upcoming", {
         synchronized,
         failedCount: state.failedCount,
         processedAt: Date.now()
@@ -3184,7 +3198,7 @@ ${MODE.includeCopy ? `            <button
     } finally {
       if (activeAnalysis === controller) activeAnalysis = null;
       state.processing = false;
-      if (state.failedReferences.length) showRetryFailedButton();
+      if (state.failedReferences.length || state.pendingReferences.length) showRetryFailedButton();
       else hideCancelButton();
       analyzeButton.disabled = false;
       analyzeButton.textContent = MODE.embeddedSingleMatch ? (state.processed ? "Refresh upcoming matches" : "Analyze upcoming matches") : "Analyze";
@@ -3192,101 +3206,70 @@ ${MODE.includeCopy ? `            <button
   }
 
   async function retryFailedMatches() {
-    if (state.processing || !state.failedReferences.length) return;
-
+    if (state.processing || !(state.failedReferences.length || state.pendingReferences.length)) return;
     const controller = new AbortController();
     activeAnalysis = controller;
     const signal = controller.signal;
-    const retryReferences = [...state.failedReferences];
-    const remainingFailures = [];
-    const remainingFailureDetails = [];
-    let completedRetries = 0;
-
+    let retryReferences = uniqueRegistrationReferences([...state.failedReferences, ...state.pendingReferences]);
     state.processing = true;
-    state.failedReferences = [];
-    state.failedCount = 0;
-    state.failedDetails = [];
     analyzeButton.disabled = true;
     showCancelButton();
-
+    let lastPaint = -Infinity;
     try {
-      const retryBatch = await window.P2K_API_CLIENT.processPriority(
+      // Do not retry matches that have already left registration.
+      const list = await loadJSON(MATCH_LIST_URL, signal, { networkOnly: true });
+      if (!Array.isArray(list?.registered)) throw new Error("Incomplete registration index.");
+      const current = new Set(list.registered.map(reference => String(reference?.["@id"] || "")));
+      retryReferences = retryReferences.filter(reference => current.has(String(reference?.["@id"] || "")));
+      state.matches = state.matches.filter(match => current.has(String(match.raw?.["@id"] || match.cacheKey || "")));
+      const batch = await window.P2K_API_CLIENT.processPriority(
         retryReferences,
         async reference => {
           const matchData = await loadJSON(reference["@id"], signal, { networkOnly: true });
-          await allowScreenUpdate();
+          if (signal.aborted) throw new CancellationError();
           return analyzeMatch(matchData);
         },
         {
           signal,
           getKey: (reference, index) => String(reference?.["@id"] || index),
           onProgress: progress => {
-            completedRetries = progress.settled;
-            setStatus(
-              `Retrying failed matches ${progress.settled} of ${progress.total}`,
-              "working",
-              progress.total ? (progress.settled / progress.total) * 100 : 100
-            );
+            const now = performance.now();
+            if (progress.settled !== progress.total && now - lastPaint < 100) return;
+            lastPaint = now;
+            setStatus(`Retrying match details ${progress.settled} of ${progress.total}`, "working", progress.total ? progress.settled / progress.total * 100 : 100);
           }
         }
       );
-      if (retryBatch.cancelled || signal.aborted) throw new CancellationError();
-      for (const entry of retryBatch.succeeded) {
-        const analyzedMatch = entry.value;
-        if (!analyzedMatch) continue;
-        const key = String(analyzedMatch.raw?.["@id"] || analyzedMatch.cacheKey || "");
-        const existingIndex = state.matches.findIndex(match =>
-          String(match.raw?.["@id"] || match.cacheKey || "") === key
-        );
-        if (existingIndex >= 0) state.matches[existingIndex] = analyzedMatch;
-        else state.matches.push(analyzedMatch);
+      // Commit the actual settled identities, including when cancelled.
+      const byKey = new Map(state.matches.map(match => [String(match.raw?.["@id"] || match.cacheKey || ""), match]));
+      for (const entry of batch.succeeded) {
+        const match = entry.value;
+        if (match) byKey.set(String(match.raw?.["@id"] || match.cacheKey || ""), match);
       }
-      for (const entry of retryBatch.failures) {
-        remainingFailures.push(entry.item);
-        remainingFailureDetails.push({ reference: entry.item, error: entry.error, phase: "Retry match detail" });
-        console.warn("P2K Upcoming Matches Analyzer: retry failed", entry.item, entry.error);
-      }
-
-      state.failedReferences = remainingFailures;
-      state.failedDetails = remainingFailureDetails;
-      state.failedCount = remainingFailures.length;
+      state.matches = [...byKey.values()];
+      state.failedReferences = batch.failures.map(entry => entry.item);
+      state.failedDetails = batch.failures.map(entry => ({ reference: entry.item, error: entry.error, phase: "Retry match detail" }));
+      state.pendingReferences = batch.pending.map(entry => entry.item);
+      state.failedCount = state.failedReferences.length;
       state.processed = true;
       renderResults();
+      const incomplete = state.failedCount + state.pendingReferences.length;
       setStatus(
-        remainingFailures.length
-          ? `Retry complete: ${remainingFailures.length} match detail request${remainingFailures.length === 1 ? "" : "s"} still failed.`
-          : "All failed match detail requests were loaded successfully.",
-        remainingFailures.length ? "error" : "success",
-        100
+        `Retry ${batch.cancelled || signal.aborted ? "cancelled" : incomplete ? "paused" : "complete"}: ${state.failedCount} failed, ${state.pendingReferences.length} pending. Loaded results retained.`,
+        state.failedCount ? "error" : incomplete ? "working" : "success",
+        incomplete ? null : 100
       );
       window.CLUB_ANALYSIS_FAILURE_UI?.attach?.(statusText, state.failedDetails, { title: "Retry failures" });
     } catch (error) {
-      if (error instanceof CancellationError || signal.aborted) {
-        state.failedReferences = [
-          ...remainingFailures,
-          ...retryReferences.slice(completedRetries)
-        ];
-        state.failedCount = state.failedReferences.length;
-        renderResults();
-        setStatus("Retry cancelled. Previously loaded results were retained.", "working", null);
-      } else {
-        console.error(error);
-        state.failedReferences = [...remainingFailures, ...retryReferences];
-        state.failedCount = state.failedReferences.length;
-        state.failedDetails = [
-          ...remainingFailureDetails,
-          { error, apiUrl: error?.url || "", phase: "Retry failed matches", matchName: "Retry operation" }
-        ];
-        renderResults();
-        setStatus(`Unable to retry failed matches: ${error.message || error}`, "error", null);
-        window.CLUB_ANALYSIS_FAILURE_UI?.attach?.(statusText, state.failedDetails, { title: "Retry failures" });
-      }
+      // Original obligations remain intact if the authoritative refresh fails.
+      renderResults();
+      setStatus(signal.aborted ? "Retry cancelled. Previously loaded results were retained." : `Unable to retry match details: ${error.message || error}`, signal.aborted ? "working" : "error", null);
     } finally {
       if (activeAnalysis === controller) activeAnalysis = null;
       state.processing = false;
       analyzeButton.disabled = false;
       analyzeButton.textContent = MODE.embeddedSingleMatch ? (state.processed ? "Refresh upcoming matches" : "Analyze upcoming matches") : "Analyze";
-      if (state.failedReferences.length) showRetryFailedButton();
+      if (state.failedReferences.length || state.pendingReferences.length) showRetryFailedButton();
       else hideCancelButton();
     }
   }

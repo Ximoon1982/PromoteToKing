@@ -1,0 +1,44 @@
+name: P2K 2.16.2 OAuth Increment 5B.1
+on:
+  push:
+    branches: ['release/v2.16.2']
+    paths:
+      - 'assets/js/shared/upcoming-analysis-core.js'
+      - 'assets/js/pages/match-creation-analyzer.js'
+      - 'AnalyzeMatches.htm'
+      - 'MatchCreationAnalyzer.htm'
+      - 'tests/oauth_increment5b1_v2162.js'
+      - 'tools/build-p2k-v2162-oauth-inc5b1.py'
+      - '.github/workflows/p2k-v2162-oauth-inc5b1.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Syntax and regression
+        run: |
+          node --check assets/js/shared/upcoming-analysis-core.js
+          node --check assets/js/pages/match-creation-analyzer.js
+          bash -n tools/install-p2k-v2162-oauth-standalone-inc5a.sh
+          node tests/oauth_increment5b1_v2162.js
+          node tests/oauth_application_integration_v2162.js
+          node tests/oauth_transport_scheduler_v2162.js
+          node tests/oauth_recruitment_increment5a_v2162.js
+      - name: Build and verify overlay
+        run: |
+          python3 tools/build-p2k-v2162-oauth-inc5b1.py
+          php -r 'require "server/release-control/src/ReleaseSlotPolicy.php"; require "server/release-control/src/ReleaseCandidatePackage.php"; $m=(new \P2K\ReleaseControl\ReleaseCandidatePackage($argv[1]))->validate(); if($m["version"]!=="2.16.2" || $m["overlay_file_count"]!==6)exit(2); echo "PASS ".$m["release_id"].PHP_EOL;' dist/P2K_2.16.2_OAuth_Inc5B1_RC
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p2k-v2162-oauth-inc5b1-rc
+          path: |
+            dist/P2K_2.16.2_OAuth_Inc5B1_RC_*.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14

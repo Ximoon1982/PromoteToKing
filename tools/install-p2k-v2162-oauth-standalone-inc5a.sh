@@ -2,7 +2,7 @@
 # Apply only the physical-root standalone files after promoting the matching RC.
 set -euo pipefail
 ROOT="${1:-/kunden/homepages/43/d141198007/htdocs/PromoteToKing}"
-ROOT="$(cd "$ROOT" && pwd -P)"
+ROOT="$(realpath -e -- "$ROOT")"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 cd "$HERE"
 PHP_CLI="${PHP_CLI:-/usr/bin/php8.5-cli}"

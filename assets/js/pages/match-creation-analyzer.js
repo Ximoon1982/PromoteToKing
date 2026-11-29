@@ -31,6 +31,7 @@
       let activeController = null;
       let cancelRequested = false;
       let isDetailedAnalysisRunning = false;
+      let isTargetedAnalysisRunning = false;
       let isDetailedAnalysisPaused = false;
       let hasDetailedAnalysisCompleted = false;
 
@@ -52,8 +53,7 @@
 
       function throwIfCancelled(runId = null) {
         if (
-          cancelRequested ||
-          (runId !== null && runId !== activeRunId)
+          runId !== null && (cancelRequested || runId !== activeRunId)
         ) {
           throw new CancelledError();
         }
@@ -727,7 +727,7 @@
                 activeController?.signal || null
               );
             } catch (caughtError) {
-              if (caughtError instanceof CancelledError) throw caughtError;
+              if (caughtError instanceof CancelledError || caughtError?.deferred === true) throw caughtError;
               console.error(caughtError);
               error = caughtError;
               records.failed += 1;
@@ -762,6 +762,8 @@
         );
         records.processed = Math.min(records.requested, baseProcessed + detailBatch.succeeded.length + detailBatch.failures.length);
         if (detailBatch.cancelled || activeController?.signal?.aborted) throw new CancelledError();
+        // Deferred work remains pending, not failed or falsely complete.
+        if (detailBatch.pending.length) throw new CancelledError();
 
         return records;
       }
@@ -2225,10 +2227,12 @@
       }
 
       async function loadTargetedChartDetails(scope, dateKey, onProgress = null) {
-        if (isDetailedAnalysisRunning) return { ok: false, busy: true, requested: 0, loaded: 0, failed: 0 };
+        if (isDetailedAnalysisRunning || isTargetedAnalysisRunning) return { ok: false, busy: true, requested: 0, loaded: 0, failed: 0 };
         const bucket = chartBucketSourceRecords(scope, dateKey);
         const missing = bucket.filter(record => record.detailState !== "loaded" || record.boards === null);
         if (!missing.length) return { ok: true, requested: 0, loaded: 0, failed: 0, cached: bucket.length };
+        isTargetedAnalysisRunning = true;
+        try {
         let loaded = 0, failed = 0;
         const total = missing.length;
         onProgress?.({ current: 0, total, message: `Loading board detail 0 / ${total}` });
@@ -2255,7 +2259,9 @@
         }
         currentRecords.failed = [...currentRecords.registered, ...currentRecords.inProgress, ...currentRecords.finished].filter(record => record.detailState === "failed").length;
         renderAnalysis(currentRecords, { phase: "targeted", targetedScope: scope, targetedDate: dateKey });
-        return { ok: failed === 0, requested: total, loaded, failed, cached: bucket.length - total };
+        const pending = detailBatch.pending.length;
+        return { ok: failed === 0 && pending === 0, requested: total, loaded, failed, pending, cached: bucket.length - total };
+        } finally { isTargetedAnalysisRunning = false; }
       }
 
       window.P2K_MATCH_CREATION_TARGETED_DETAIL = Object.freeze({
@@ -2290,7 +2296,7 @@
 
       async function runDetailedAnalysis(targetStage = "all", options = {}) {
         const synchronized = options?.synchronized === true;
-        if (isDetailedAnalysisRunning) return;
+        if (isDetailedAnalysisRunning || isTargetedAnalysisRunning) return;
 
         if (!basicData || !currentRecords) {
           await loadBasicStatistics();
@@ -2307,8 +2313,9 @@
         analyzeButton.disabled = true;
         analyzeButton.textContent = resume ? "Resuming..." : "Analyzing...";
 
-        if (!resume) {
-          // A new analysis starts from clean basic records.
+        if (!resume && hasDetailedAnalysisCompleted) {
+          // Explicit refresh after a complete run starts fresh. The first detailed
+          // run reuses any details already loaded by chart drill-down.
           currentRecords = buildBasicRecords(basicData);
         }
 
