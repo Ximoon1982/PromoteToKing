@@ -78,7 +78,7 @@
 
       const dashboardCacheKey = username => `p2k-dashboard-match-cache:${normalizeUsername(username)}`;
       function persistDashboardCache(username) {
-        if (!dashboardRecommendationMode || !processedCache) return;
+        if (!dashboardRecommendationMode || !processedCache || processedCache.cancelled || processedCache.pendingItems?.length || processedCache.failedCount) return;
         const snapshot = {
           version: 1,
           savedAt: Date.now(),
@@ -241,11 +241,11 @@
         cancelButton.textContent = "Cancel";
       }
       function hideCancelButton() {
-        if (processedCache?.failedItems?.length && !activeSearch) {
+        if ((processedCache?.failedItems?.length || processedCache?.pendingItems?.length) && !activeSearch && processedCache.playerClubMemberships?.size) {
           processingActions.style.display = "flex";
           cancelButton.disabled = false;
           cancelButton.dataset.p2kAction = "retry-failed";
-          cancelButton.textContent = "Retry failed";
+          cancelButton.textContent = processedCache.pendingItems?.length ? "Resume pending / retry" : "Retry failed";
           cancelButton.title = "Retry only the match requests that failed and merge successful results into the current analysis.";
           return;
         }
@@ -368,10 +368,10 @@
 
         return searchableText.includes(query);
       }
-      async function loadJSON(url, signal = null) {
+      async function loadJSON(url, signal = null, options = {}) {
         if (!window.P2K_API_CLIENT) throw new Error("P2K_API_CLIENT is not loaded.");
         try {
-          return await window.P2K_API_CLIENT.json(url, { signal, attempts: REQUEST_ATTEMPTS });
+          return await window.P2K_API_CLIENT.json(url, { signal, attempts: REQUEST_ATTEMPTS, cacheMode: options.networkOnly ? "network-only" : "default" });
         } catch (error) {
           if (error?.category === "cancelled" || signal?.aborted) throw new CancellationError();
           throw error;
@@ -1228,12 +1228,13 @@
 
       function postDashboardRecommendations(matches, username, failedCount, error = "") {
         if (!dashboardRecommendationFromCache) persistDashboardCache(username);
+        if (processedCache?.pendingItems?.length || processedCache?.cancelled) dashboardRecommendationWarning = `Partial recommendation analysis: ${processedCache.pendingItems?.length || 0} pending. Open Match Assistant to resume or refresh.`;
         if (!dashboardRecommendationMode || window.parent === window) return;
         dashboardProgress(error || "Recommendation analysis finished", 100, error ? "error" : "success");
         window.parent.postMessage({
           type: "p2k-dashboard-recommendations",
           username: String(username || dashboardRecommendationUsername || ""),
-          failedCount: Number(failedCount || 0),
+          failedCount: Number(failedCount || 0) + Number(processedCache?.pendingItems?.length || 0),
           error: String(error || ""),
           warning: String(dashboardRecommendationWarning || ""),
           cached: Boolean(dashboardRecommendationFromCache),
@@ -1363,24 +1364,13 @@
         hideUserAvatar();
 
         try {
-          setStatus(`Loading ratings for ${username}...`);
-          const statsUrl = `server/team-points/public/player-stats.php?username=${encodeURIComponent(usernameKey)}`;
-          const statsResponse = await fetch(statsUrl, { signal: run.controller.signal, credentials: "same-origin", cache: "no-store" });
-          const stats = await statsResponse.json();
-          if (!statsResponse.ok || stats?.ok === false) throw new Error(stats?.error?.message || `HTTP ${statsResponse.status}`);
-          const ratings = {
-            classical: getLastRating(stats, "chess_daily"),
-            chess960: getLastRating(stats, "chess960_daily")
-          };
-
-          showRatings(username, ratings);
-          setStatus(`Loading profile for ${username}...`);
-          const profileUrl = `https://api.chess.com/pub/player/${encodeURIComponent(usernameKey)}`;
-          const profile = await loadJSON(profileUrl, run.controller.signal);
-          showUserAvatar(profile, username);
+          // Check membership first: non-members need no ratings, profile or
+          // registration index. Once verified, the independent reads overlap.
           setStatus(`Loading club memberships for ${username}...`);
-          const clubsUrl = `https://api.chess.com/pub/player/${encodeURIComponent(usernameKey)}/clubs`;
-          const clubsResponse = await loadJSON(clubsUrl, run.controller.signal);
+          const profileUrl = `https://api.chess.com/pub/player/${encodeURIComponent(usernameKey)}`;
+          const clubsUrl = `${profileUrl}/clubs`;
+          const clubsResponse = await loadJSON(clubsUrl, run.controller.signal, { networkOnly: true });
+          if (!Array.isArray(clubsResponse?.clubs)) throw new Error("Incomplete player club membership response.");
           const playerClubMemberships = buildPlayerClubMembershipSet(clubsResponse);
           const promoteToKingClubId = normalizeClubReference(
             `https://www.chess.com/club/${CLUB_ID}`
@@ -1395,17 +1385,33 @@
             );
             return;
           }
-          setStatus("Loading the registration match list...");
-          const clubMatches = await loadJSON(CLUB_MATCHES_URL, run.controller.signal);
+          setStatus("Loading ratings, profile and registration match list...");
+          const statsUrl = `server/team-points/public/player-stats.php?username=${encodeURIComponent(usernameKey)}`;
+          const statsTask = async () => {
+            const response = await fetch(statsUrl, { signal: run.controller.signal, credentials: "same-origin", cache: "no-store" });
+            const stats = await response.json();
+            if (!response.ok || stats?.ok === false) throw new Error(stats?.error?.message || `HTTP ${response.status}`);
+            return {classical:getLastRating(stats,"chess_daily"),chess960:getLastRating(stats,"chess960_daily")};
+          };
+          const [ratings, profile, clubMatches] = await Promise.all([
+            statsTask(), loadJSON(profileUrl, run.controller.signal), loadJSON(CLUB_MATCHES_URL, run.controller.signal, { networkOnly: true })
+          ]);
+          showRatings(username, ratings);
+          showUserAvatar(profile, username);
+          if (!Array.isArray(clubMatches?.registered)) throw new Error("Incomplete registration match index.");
           const prioritizeMatchReferences =
             window.P2K_MATCH_PRIORITY?.prioritizeMatchReferences ||
             window.P2K_API_CLIENT?.prioritizeMatchReferences ||
             (values => [...(Array.isArray(values) ? values : [])]);
-          const registrationMatches = prioritizeMatchReferences(
-            Array.isArray(clubMatches.registered)
-              ? clubMatches.registered.filter(item => String(item?.time_class || "").toLowerCase() === "daily")
-              : []
-          );
+          const seenMatchURLs = new Set();
+          const registrationMatches = prioritizeMatchReferences(clubMatches.registered.filter(item => {
+            if (String(item?.time_class || "").toLowerCase() !== "daily") return false;
+            const key = String(item?.["@id"] || "");
+            if (!key) return true;
+            if (seenMatchURLs.has(key)) return false;
+            seenMatchURLs.add(key);
+            return true;
+          }));
           const totalMatches = registrationMatches.length;
           const processedEntries = [];
           let failedCount = 0;
@@ -1475,6 +1481,7 @@
             }};
           };
 
+          let lastPaint = -Infinity;
           const batch = await window.P2K_API_CLIENT.processPriority(
             registrationMatches,
             analyzeRegistrationMatch,
@@ -1483,6 +1490,9 @@
               getKey: item => item?.["@id"] || "",
               onProgress: progressState => {
                 processedCount = progressState.settled;
+                const now = performance.now();
+                if (processedCount !== totalMatches && now - lastPaint < 100) return;
+                lastPaint = now;
                 setStatus(
                   `Processing match ${Math.min(progressState.settled + 1, totalMatches)} of ${totalMatches}`,
                   "working",
@@ -1496,6 +1506,7 @@
             if (result.value?.entry) processedEntries.push(result.value.entry);
           });
           failedItems.push(...batch.failures.map(failure => failure.item));
+          const pendingItems = batch.pending.map(entry => entry.item);
           failedCount = failedItems.length;
           processedCount = batch.succeeded.length + batch.failures.length;
           if (batch.cancelled || run.controller.signal.aborted) run.cancelled = true;
@@ -1507,6 +1518,7 @@
             avatarUrl: String(profile?.avatar || ""),
             entries: processedEntries,
               failedItems,
+              pendingItems,
               playerClubMemberships,
               failedCount,
             opponentClubExcludedCount,
@@ -1528,6 +1540,8 @@
               "success",
               cancelledProgress
             );
+          } else if (pendingItems.length) {
+            setStatus(`Processing paused: ${processedCount} of ${totalMatches} checked; ${pendingItems.length} pending. Resume to continue.`, "working", Math.round(processedCount / totalMatches * 100));
           } else {
             setStatus(
               `Processing completed: ${totalMatches - failedCount} of ${totalMatches} matches loaded.${opponentClubMessage}`,
@@ -1539,10 +1553,10 @@
           const matchesFound = applyFiltersFromCache();
           searchButton.textContent = "Refresh matches";
           searchButton.title = "Refresh ratings, clubs, and open match recommendations.";
-          if (!run.cancelled && matchesFound !== null) {
+          if (!run.cancelled && !pendingItems.length && matchesFound !== null) {
             logCompletedAnalysis(profile?.username || username, matchesFound, synchronized);
           }
-          window.P2K_ANALYSIS_COORDINATOR?.complete?.("find", {
+          if (!run.cancelled && !pendingItems.length) window.P2K_ANALYSIS_COORDINATOR?.complete?.("find", {
             synchronized,
             username: usernameKey,
             failedCount,
@@ -1579,17 +1593,18 @@
             }
           }
         } finally {
+          if (activeSearch === run) activeSearch = null;
+          run.controller.abort();
           hideCancelButton();
           searchButton.disabled = false;
-          if (activeSearch === run) activeSearch = null;
         }
       }
 
       async function retryFailedMatches() {
-        if (activeSearch || !processedCache?.failedItems?.length) return;
+        if (activeSearch || !(processedCache?.failedItems?.length || processedCache?.pendingItems?.length) || !processedCache.playerClubMemberships?.size) return;
         const run = { cancelled: false, controller: new AbortController() };
         activeSearch = run;
-        const retryItems = [...processedCache.failedItems];
+        let retryItems = [...(processedCache.failedItems || []), ...(processedCache.pendingItems || [])];
         cancelButton.dataset.p2kAction = "cancel";
         showCancelButton();
         searchButton.disabled = true;
@@ -1623,6 +1638,14 @@
         };
 
         try {
+          const index = await loadJSON(CLUB_MATCHES_URL, run.controller.signal, { networkOnly: true });
+          if (!Array.isArray(index?.registered)) throw new Error("Incomplete registration match index.");
+          const current = new Set(index.registered.map(item=>String(item?.["@id"] || "")));
+          const previousRetryCount = retryItems.length;
+          retryItems = retryItems.filter(item=>current.has(String(item?.["@id"] || "")));
+          const removedEntries = processedCache.entries.filter(entry=>!current.has(String(entry.match?.["@id"] || entry.match?.url || ""))).length;
+          const retainedEntries = processedCache.entries.filter(entry=>current.has(String(entry.match?.["@id"] || entry.match?.url || "")));
+          const retainedTotal = Math.max(0, processedCache.totalMatches - removedEntries - (previousRetryCount - retryItems.length));
           const batch = await window.P2K_API_CLIENT.processPriority(
             retryItems,
             analyzeItem,
@@ -1636,6 +1659,8 @@
               )
             }
           );
+          processedCache.entries = retainedEntries;
+          processedCache.totalMatches = retainedTotal;
           const existing = new Set(processedCache.entries.map(entry => entry.match?.["@id"] || entry.match?.url));
           batch.succeeded.forEach(result => {
             const entry = result.value;
@@ -1646,16 +1671,20 @@
             }
           });
           processedCache.failedItems = batch.failures.map(failure => failure.item);
+          processedCache.pendingItems = batch.pending.map(entry => entry.item);
           processedCache.failedCount = processedCache.failedItems.length;
-          processedCache.processedCount = processedCache.totalMatches - processedCache.failedCount;
+          processedCache.processedCount = processedCache.totalMatches - processedCache.pendingItems.length;
           processedCache.cancelled = batch.cancelled;
+          if (!processedCache.pendingItems.length && !batch.cancelled) dashboardRecommendationWarning = "";
           applyFiltersFromCache();
           setStatus(
-            processedCache.failedCount
+            processedCache.pendingItems.length
+              ? `Retry paused: ${processedCache.pendingItems.length} pending, ${processedCache.failedCount} failed. Loaded results retained.`
+              : processedCache.failedCount
               ? `Retry complete: ${processedCache.failedCount} match request${processedCache.failedCount === 1 ? "" : "s"} still failed.`
               : "All failed match requests were loaded successfully.",
-            processedCache.failedCount ? "error" : "success",
-            100
+            processedCache.failedCount ? "error" : processedCache.pendingItems.length ? "working" : "success",
+            processedCache.pendingItems.length && processedCache.totalMatches ? Math.round(processedCache.processedCount / processedCache.totalMatches * 100) : 100
           );
         } catch (error) {
           if (error?.category !== "cancelled") console.error(error);

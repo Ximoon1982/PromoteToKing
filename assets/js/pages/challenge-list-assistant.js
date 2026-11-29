@@ -332,8 +332,8 @@
         state.invalidInputs = parsedInput.invalid;
         state.invalidInputs.forEach(value => state.detailRows.push(`INVALID INPUT: ${value}`));
       } else {
-        state.temporaryFailures = [];
-        state.detailRows = state.detailRows.filter(line => !line.startsWith("TEMPORARY FAILURE:"));
+        // Retain prior obligations until the preflight succeeds.
+        state.detailRows = state.detailRows.filter(line => !line.startsWith("TEMPORARY FAILURE:") && !line.startsWith("PENDING:"));
       }
       total.textContent = String(runSlugs.length);
       invalid.textContent = String(state.invalidInputs.length);
@@ -363,6 +363,7 @@
         setStatus("Checking Chess.com API availability…");
         current.textContent = apiURL(PREFLIGHT_SLUG);
         await fetchJSON(apiURL(PREFLIGHT_SLUG), controller.signal);
+        let lastPaint = -Infinity;
 
         const classificationBatch = await window.P2K_API_CLIENT.processPriority(
           runSlugs,
@@ -374,6 +375,9 @@
             signal: controller.signal,
             getKey: slug => slug,
             onProgress: progressState => {
+              const now = performance.now();
+              if (progressState.settled !== runSlugs.length && now - lastPaint < 100) return;
+              lastPaint = now;
               checked.textContent = String(progressState.settled);
               progress.style.width = `${Math.round((progressState.settled / runSlugs.length) * 100)}%`;
               current.textContent = `${progressState.settled} / ${runSlugs.length} checked`;
@@ -381,13 +385,14 @@
             }
           }
         );
+        state.temporaryFailures = [];
         classificationBatch.succeeded.sort((a,b)=>a.index-b.index).forEach(entry => {
           const { slug, result } = entry.value;
           const normalURL = clubURL(slug);
           if (result.temporary) state.temporaryFailures.push({ slug, url: normalURL, ...result });
           else if (result.match) {
             const existingIndex = state.results.findIndex(item => item.slug === slug);
-            const value = { slug, url: normalURL, sourceIndex: entry.index, ...result };
+            const value = { slug, url: normalURL, sourceIndex: Math.max(0, parsedInput.slugs.indexOf(slug)), ...result };
             if (existingIndex >= 0) state.results[existingIndex] = value;
             else state.results.push(value);
           } else if (retryTemporary) state.results = state.results.filter(item => item.slug !== slug);
@@ -399,18 +404,27 @@
           state.temporaryFailures.push({ slug, url: normalURL, reason: described.message, category: described.category });
           state.detailRows.push(`TEMPORARY FAILURE: ${normalURL} — ${described.message}`);
         });
+        classificationBatch.pending.forEach(entry => {
+          state.temporaryFailures.push({slug:entry.item, url:clubURL(entry.item), pending:true});
+          state.detailRows.push(`PENDING: ${clubURL(entry.item)} — not yet classified`);
+        });
+        checked.textContent = String(classificationBatch.settled);
         state.results.sort((a,b)=>(Number(a.sourceIndex)||0)-(Number(b.sourceIndex)||0));
         renderOutput();
+        if (state.temporaryFailures.length) {
+          start.dataset.p2kAction = "retry-temporary";
+          start.textContent = "Resume pending / retry";
+        }
         if (classificationBatch.cancelled || controller.signal.aborted) throw new StopError();
 
         current.textContent = "Complete.";
         if (state.temporaryFailures.length) {
           setStatus(
-            `Complete: ${state.results.length} confirmed result${state.results.length === 1 ? "" : "s"}; ${state.temporaryFailures.length} temporary failure${state.temporaryFailures.length === 1 ? "" : "s"} can be retried.`,
+            `Partial: ${state.results.length} confirmed result${state.results.length === 1 ? "" : "s"}; ${state.temporaryFailures.filter(item=>item.pending).length} pending, ${state.temporaryFailures.filter(item=>!item.pending).length} temporary failures can be retried.`,
             "success"
           );
           start.dataset.p2kAction = "retry-temporary";
-          start.textContent = "Retry temporary failures";
+          start.textContent = "Resume pending / retry";
         } else {
           setStatus(`Complete: ${state.results.length} matching club${state.results.length === 1 ? "" : "s"}.`, "success");
           start.dataset.p2kAction = "start";
@@ -435,7 +449,7 @@
     }
 
     input.addEventListener("input", event => {
-      if (event.isTrusted) markServerListDirty(input);
+      if (event.isTrusted) { markServerListDirty(input); resetResults(); }
       updateStartAvailability();
     });
     file.addEventListener("change", async () => {
@@ -448,6 +462,7 @@
       try {
         input.value = await selected.text();
         markServerListDirty(input);
+        resetResults();
         updateStartAvailability();
       } catch (error) {
         setStatus(`Unable to read the file: ${error.message || error}`, "error");
@@ -503,7 +518,7 @@
       }
       return { match: false };
     } catch (error) {
-      if (error instanceof StopError) throw error;
+      if (error instanceof StopError || error?.deferred === true) throw error;
       const described = window.P2K_API_CLIENT?.describeError?.(error) || {
         category: "unknown",
         status: Number(error?.status) || 0,
@@ -647,30 +662,43 @@
     };
   }
 
+  async function loadHistoryBoardRows(recent, signal, beforeRequest = async () => {}) {
+    const rows = new Array(recent.length);
+    const missing = [];
+    recent.forEach((summary, index) => {
+      const boards = matchBoards(summary);
+      if (boards === null) missing.push({ summary, index });
+      else rows[index] = { started: matchStartTimestamp(summary), boards };
+    });
+    if (missing.length) {
+      const batch = await window.P2K_API_CLIENT.processPriority(
+        missing,
+        async item => {
+          await beforeRequest();
+          const detailURL = String(item.summary?.["@id"] || "").trim();
+          if (!detailURL) throw new Error("A recent match has no @id, so its board count cannot be loaded");
+          const boards = matchBoards(await fetchJSON(detailURL, signal));
+          if (boards === null) throw new Error("A recent match has no usable board count");
+          return { index: item.index, started: matchStartTimestamp(item.summary), boards };
+        },
+        { signal, getKey: item => String(item.summary?.["@id"] || item.summary?.url || "") }
+      );
+      if (batch.cancelled || signal.aborted) throw new StopError();
+      if (batch.pending.length) throw Object.assign(new Error("Board history acquisition deferred; resume after the shared cooldown."), { deferred: true, retryable: true, category: "deferred" });
+      if (batch.failures.length) throw batch.failures[0].error;
+      batch.succeeded.forEach(({value}) => { rows[value.index] = {started: value.started, boards: value.boards}; });
+    }
+    if (signal.aborted) throw new StopError();
+    return rows;
+  }
+
   async function activityBoardRows(index, cutoffSeconds, signal) {
     const started = [...matchesArray(index, "in_progress"), ...matchesArray(index, "finished")];
     const recent = started.filter(match => {
       const timestamp = matchStartTimestamp(match);
       return timestamp !== null && timestamp >= cutoffSeconds;
     });
-    if (!recent.length) return [];
-    const batch = await window.P2K_API_CLIENT.processPriority(
-      recent,
-      async summary => {
-        let boards = matchBoards(summary);
-        if (boards === null) {
-          const detailURL = String(summary?.["@id"] || "").trim();
-          if (!detailURL) throw new Error("A recent match has no @id, so its board count cannot be loaded");
-          boards = matchBoards(await fetchJSON(detailURL, signal));
-        }
-        if (boards === null) throw new Error("A recent match has no usable board count");
-        return { started: matchStartTimestamp(summary), boards };
-      },
-      { signal, getKey: summary => String(summary?.["@id"] || summary?.url || "") }
-    );
-    if (batch.cancelled || signal.aborted) throw new StopError();
-    if (batch.failures.length) throw batch.failures[0].error;
-    return batch.succeeded.map(entry => entry.value);
+    return loadHistoryBoardRows(recent, signal);
   }
 
   buildRunner("p2kActivity", async (slug, signal, context) => {
@@ -680,7 +708,7 @@
     try {
       profile = await fetchJSON(apiURL(slug), signal, { networkOnly: true });
     } catch (error) {
-      if (error instanceof StopError) throw error;
+      if (error instanceof StopError || error?.deferred === true) throw error;
       const issue = activityDescribeError(slug, "club", error);
       return { match:false, ...issue };
     }
@@ -693,12 +721,16 @@
     try {
       data = await fetchJSON(apiURL(slug, "/matches"), signal, { networkOnly: true });
     } catch (error) {
-      if (error instanceof StopError) throw error;
+      if (error instanceof StopError || error?.deferred === true) throw error;
       const issue = activityDescribeError(slug, "matches", error);
       issue.apiStatus = "200";
       return { match:false, ...issue };
     }
 
+    if (!Array.isArray(data?.registered) || !Array.isArray(data?.finished) ||
+        !(Array.isArray(data?.in_progress) || Array.isArray(data?.on_going))) {
+      return {match:false, temporary:true, reason:"Incomplete club match index", detail:`TEMPORARY FAILURE: ${clubURL(slug)} — incomplete club match index`};
+    }
     const registered = matchesArray(data, "registered");
     const inProgress = matchesArray(data, "in_progress");
     const finished = matchesArray(data, "finished");
@@ -733,6 +765,12 @@
         text:`started ${startedCount} ${activityOperatorSymbol(settings.started.operator)} ${settings.started.value} in ${settings.started.window} ${settings.started.unit}` });
     }
 
+    // In ALL mode a failed cheap criterion is decisive. No board acquisition
+    // is required for a club that cannot appear in the matching-club export.
+    if (settings.combine !== "any" && outcomes.some(item => !item.pass)) {
+      return { match:false, reason:"Activity filters not matched", apiStatus:"200", matchesStatus:"200",
+        registered:registered.length, inProgress:inProgress.length, startedCount };
+    }
     let boardRows = [];
     if (settings.average.enabled || settings.boardSize.enabled) {
       const cutoffs = [];
@@ -741,7 +779,8 @@
       try {
         boardRows = await activityBoardRows(data, Math.min(...cutoffs), signal);
       } catch (error) {
-        if (error instanceof StopError) throw error;
+        if (error instanceof StopError || error?.deferred === true) throw error;
+        if (window.P2K_API_CLIENT?.describeError?.(error)?.retryable === true) return {match:false, ...activityDescribeError(slug, "board history", error)};
         return {
           match:false, apiStatus:"200", matchesStatus:"200",
           reason:"Unable to load board history",
@@ -1058,7 +1097,9 @@
   }
 
   function matchBoards(match) {
-    const value = Number(match?.boards ?? match?.settings?.boards);
+    const raw = match?.boards ?? match?.settings?.boards;
+    if (raw === null || raw === undefined || (typeof raw !== "number" && (typeof raw !== "string" || !raw.trim()))) return null;
+    const value = Number(raw);
     return Number.isFinite(value) && value >= 0 ? value : null;
   }
 
@@ -1069,29 +1110,11 @@
     const recent = records.filter(match => matchStartTimestamp(match) >= cutoffSeconds);
     if (!recent.length) return { count: 0, totalBoards: 0, averageBoards: null, latestStart: null, boardCounts: [] };
     let totalBoards = 0; let latestStart = null; const boardCounts = [];
-    const boardBatch = await window.P2K_API_CLIENT.processPriority(
-      recent,
-      async summary => {
-        await waitRecommendation(run);
-        let boards = matchBoards(summary);
-        if (boards === null) {
-          const detailURL = String(summary?.["@id"] || "").trim();
-          if (!detailURL) throw new Error("A recent match has no @id, so its board count cannot be loaded");
-          boards = matchBoards(await fetchJSON(detailURL, run.controller.signal));
-        }
-        if (boards === null) throw new Error("A recent match has no usable board count");
-        return { boards, started: matchStartTimestamp(summary) };
-      },
-      { signal: run.controller.signal, getKey: summary => String(summary?.["@id"] || summary?.url || "") }
-    );
-    if (boardBatch.cancelled || run.controller.signal.aborted) throw new StopError();
-    if (boardBatch.failures.length) throw boardBatch.failures[0].error;
-    boardBatch.succeeded.forEach(entry => {
-      const boards = Number(entry.value?.boards || 0);
-      boardCounts.push(boards);
-      totalBoards += boards;
-      const started = entry.value?.started;
-      if (started !== null && started !== undefined && (latestStart === null || started > latestStart)) latestStart = started;
+    const rows = await loadHistoryBoardRows(recent, run.controller.signal, () => waitRecommendation(run));
+    rows.forEach(row => {
+      boardCounts.push(row.boards);
+      totalBoards += row.boards;
+      if (row.started !== null && (latestStart === null || row.started > latestStart)) latestStart = row.started;
     });
     return { count: recent.length, totalBoards, averageBoards: totalBoards / recent.length, latestStart, boardCounts };
   }
@@ -1103,10 +1126,9 @@
     if (relationships.recentStarted.has(entry.slug)) return { eligible: false, reason: `A match with Promote to King started during the last ${settings.exclusionDays} days` };
 
     await waitRecommendation(run);
-    const [profile, matchIndex] = await Promise.all([
-      fetchJSON(apiURL(entry.slug), run.controller.signal),
-      fetchJSON(apiURL(entry.slug, "/matches"), run.controller.signal, { networkOnly: true })
-    ]);
+    const matchIndex = await fetchJSON(apiURL(entry.slug, "/matches"), run.controller.signal, { networkOnly: true });
+    if (!Array.isArray(matchIndex?.registered) || !Array.isArray(matchIndex?.finished) ||
+        !(Array.isArray(matchIndex?.in_progress) || Array.isArray(matchIndex?.on_going))) throw new Error("Incomplete club match index.");
     if (candidateHasP2KMatch(matchIndex, "registered")) return { eligible: false, reason: "A match with Promote to King is currently in registration" };
     if (candidateHasP2KMatch(matchIndex, "in_progress", settings.exclusionCutoffSeconds) || candidateHasP2KMatch(matchIndex, "finished", settings.exclusionCutoffSeconds)) {
       return { eligible: false, reason: `A match with Promote to King started during the last ${settings.exclusionDays} days` };
@@ -1121,6 +1143,9 @@
     } else if (history.averageBoards < settings.minimumBoards) {
       return { eligible: false, reason: `Average ${history.averageBoards.toFixed(1)} boards is below the ${settings.minimumBoards} threshold` };
     }
+    // Profile is presentation data; acquire it only for qualifying candidates.
+    await waitRecommendation(run);
+    const profile = await fetchJSON(apiURL(entry.slug), run.controller.signal);
     return { eligible: true, recommendation: {
       slug: entry.slug, url: String(profile?.url || entry.url), name: String(profile?.name || entry.fallbackName),
       criterionMode: settings.criterionMode, minimumBoards: settings.minimumBoards, minimumMatchCount: settings.minimumMatchCount,
@@ -1332,6 +1357,13 @@
         recommendationElement("p2kRecommendationDetails").value = data.detailRows.join("\n");
         recommendationProgress(data.evaluated.size, data.entries.length, `Checked ${data.evaluated.size} of ${data.entries.length} candidates.`);
         renderRecommendations();
+        if (evaluationBatch.pending.length) {
+          data.cursor = evaluationBatch.pending[0].item.currentIndex;
+          if (!evaluationBatch.cancelled && !run.controller.signal.aborted) {
+            recommendationStatus(`Paused: ${evaluationBatch.pending.length} candidates deferred by the shared acquisition controller. Find more resumes them without repeating completed candidates.`);
+            return;
+          }
+        }
         if (evaluationBatch.cancelled || run.controller.signal.aborted) throw new StopError();
       }
       const remaining = data.entries.length - data.evaluated.size;
