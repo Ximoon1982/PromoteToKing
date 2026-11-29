@@ -1,0 +1,54 @@
+name: P2K 2.16.2 OAuth Increment 5B.3
+on:
+  push:
+    branches: ['release/v2.16.2']
+    paths:
+      - 'assets/js/pages/analyze-match.js'
+      - 'assets/js/shared/match-history-ui.js'
+      - 'assets/js/shared/upcoming-analysis-core.js'
+      - 'TeamFrance/MatchAnalyzer/**'
+      - 'TGP/MatchAnalyzer/**'
+      - 'tools/build-p2k-v2162-oauth-inc5b3.py'
+      - 'tests/oauth_increment5b3_v2162.js'
+      - '.github/workflows/p2k-v2162-oauth-inc5b3.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Syntax and regression
+        run: |
+          node --check assets/js/pages/analyze-match.js
+          node --check TeamFrance/MatchAnalyzer/assets/analyze-match.js
+          node --check TGP/MatchAnalyzer/assets/analyze-match.js
+          node --check assets/js/shared/match-history-ui.js
+          node --check TeamFrance/MatchAnalyzer/assets/match-history-ui.js
+          node --check TGP/MatchAnalyzer/assets/match-history-ui.js
+          node --check assets/js/shared/upcoming-analysis-core.js
+          php -l server/team-points/public/detailed-match-analysis.php
+          bash -n tools/install-p2k-v2162-oauth-standalone-inc5b3.sh
+          node tests/oauth_increment5b3_v2162.js
+          node tests/oauth_increment5b1_v2162.js
+          node tests/oauth_increment5b2_v2162.js
+          node tests/oauth_application_integration_v2162.js
+          node tests/oauth_transport_scheduler_v2162.js
+          node tests/oauth_recruitment_increment5a_v2162.js
+      - name: Build and verify both installers
+        run: |
+          python3 tools/build-p2k-v2162-oauth-inc5b3.py
+          php -r 'require "server/release-control/src/ReleaseSlotPolicy.php"; require "server/release-control/src/ReleaseCandidatePackage.php"; $m=(new \P2K\ReleaseControl\ReleaseCandidatePackage($argv[1]))->validate(); if($m["version"]!=="2.16.2" || $m["overlay_file_count"]!==11)exit(2); echo "PASS ".$m["release_id"].PHP_EOL;' dist/P2K_2.16.2_OAuth_Inc5B3_RC
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p2k-v2162-oauth-inc5b3-rc
+          path: |
+            dist/P2K_2.16.2_OAuth_Inc5B3_RC_*.zip
+            dist/P2K_2.16.2_OAuth_Standalone_Inc5B3_*.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14

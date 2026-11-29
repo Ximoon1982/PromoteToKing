@@ -11,6 +11,8 @@
   const PROBABILITY_COLOR = "#9fd8ff";
   const MINIMUM_COLOR = "#ffd078";
   const hostsInFlight = new WeakSet();
+  const rootContexts = new WeakMap();
+  const pendingRefreshes = new WeakMap();
   const detailsPanels = new WeakMap();
   let openDetailsPanel = null;
   let detailsPanelSequence = 0;
@@ -489,7 +491,34 @@
     });
   }
 
-  async function hydrateHost(host) {
+  // Context lifetime is one explicit match acquisition, never a global live cache.
+  function createContext(id, result) {
+    return {
+      id: matchId(id),
+      liveMatch: ["MISS", "REFRESH"].includes(result?.cacheState) ? result.data : null,
+      observedAt: new Date().toISOString(),
+      archivePromise: null
+    };
+  }
+
+  async function loadArchive(url, context) {
+    if (context?.archivePromise) return context.archivePromise;
+    const promise = (async () => {
+      const response = await fetch(url.href, { cache: "no-store", credentials: "same-origin" });
+      if (!response.ok) throw new Error("History unavailable");
+      const payload = await response.json();
+      if (!Array.isArray(payload?.snapshots)) throw new Error("Incomplete history response");
+      return payload.snapshots;
+    })();
+    if (context) context.archivePromise = promise;
+    try { return await promise; }
+    catch (_) {
+      if (context?.archivePromise === promise) context.archivePromise = null;
+      return [];
+    }
+  }
+
+  async function hydrateHost(host, context = null) {
     if (!host || host.dataset.p2kHistoryLoaded === "true" || hostsInFlight.has(host)) return;
     const id = matchId(host.dataset.p2kMatchHistory);
     const summarize = window.P2K_MATCH_HISTORY_SUMMARIZER;
@@ -499,21 +528,24 @@
       const endpoint = window.P2K_MATCH_HISTORY_HOME ? "/api/match-history/" : (window.P2K_SITE_CONFIG?.serverStorage?.matchHistoryEndpoint || "api/match-history/");
       const url = new URL(endpoint, window.location.href);
       url.searchParams.set("match", id);
-      let snapshots = [];
-      try {
-        const response = await fetch(url.href, { cache: "no-store", credentials: "same-origin" });
-        if (response.ok) {
-          const payload = await response.json();
-          snapshots = Array.isArray(payload?.snapshots) ? payload.snapshots : [];
-        }
-      } catch (_) { /* Stored tracking history is optional. */ }
-
-      let liveMatch = null;
-      try {
-        liveMatch = await window.P2K_API_CLIENT?.json?.(`https://api.chess.com/pub/match/${id}`, { cacheMode: "network-only", attempts: 2 });
-      } catch (_) { /* The archived graph remains usable when live refresh is unavailable. */ }
-      const definitionSource = snapshots.length ? snapshots : liveMatch ? [{ match: liveMatch }] : [];
-      if (!definitionSource.length) return;
+      const matchingContext = context?.id === id ? context : null;
+      const snapshots = await loadArchive(url, matchingContext);
+      // A graph cannot be shown without an archived point. Never acquire a live
+      // match solely to discover that there is no tracking history.
+      if (!snapshots.length || host.isConnected === false) return;
+      let liveMatch = matchingContext?.liveMatch || null;
+      let observedAt = matchingContext?.observedAt || "";
+      if (!matchingContext) {
+        try {
+          const result = await window.P2K_API_CLIENT?.jsonDetailed?.(`https://api.chess.com/pub/match/${id}`, { cacheMode: "network-only", attempts: 2 });
+          if (["MISS", "REFRESH"].includes(result?.cacheState)) {
+            liveMatch = result.data;
+            observedAt = new Date().toISOString();
+          }
+        } catch (_) { /* Archived history remains usable. */ }
+      }
+      if (host.isConnected === false) return;
+      const definitionSource = snapshots;
       const definitions = buildTeamDefinitions(definitionSource);
       const points = [];
       const addPoint = (match, trackedAt, isLive = false) => {
@@ -536,7 +568,9 @@
       snapshots.forEach(snapshot => addPoint(snapshot.match, snapshot.trackedAt, false));
       const historicalPointCount = points.length;
       if (!historicalPointCount) return;
-      if (liveMatch) addPoint(liveMatch, new Date().toISOString(), true);
+      // A newly stored archive may be later than our original match response.
+      // Never append the older response as the graph's "current" point.
+      if (liveMatch && observedAt && Date.parse(observedAt) >= points.reduce((latest, point) => Math.max(latest, pointTimestamp(point)), 0)) addPoint(liveMatch, observedAt, true);
       points.sort((a, b) => pointTimestamp(a) - pointTimestamp(b) || Number(a.isLive) - Number(b.isLive));
       const graphPoints = omitUnchangedLineups(points);
       if (!graphPoints.length) return;
@@ -547,6 +581,12 @@
       /* Tracking is optional; absence or server errors must not affect analysis. */
     } finally {
       hostsInFlight.delete(host);
+      if (pendingRefreshes.has(host)) {
+        const next = pendingRefreshes.get(host);
+        pendingRefreshes.delete(host);
+        delete host.dataset.p2kHistoryLoaded;
+        if (host.isConnected !== false) void hydrateHost(host, next);
+      }
     }
   }
 
@@ -564,9 +604,18 @@
     openChanges(host, points, next, null);
   });
 
-  function hydrate(root = document) {
-    root.querySelectorAll?.("[data-p2k-match-history]").forEach(host => { void hydrateHost(host); });
+  function hydrate(root = document, context = null) {
+    const refresh = !context && rootContexts.has(root);
+    if (context) rootContexts.set(root, context);
+    else context = rootContexts.get(root) || null;
+    // Existing tracking controls call hydrate(root) after saving a snapshot.
+    // Reload only the archive, and keep the original acquisition timestamp.
+    if (refresh && context) context.archivePromise = null;
+    root.querySelectorAll?.("[data-p2k-match-history]").forEach(host => {
+      if (refresh && hostsInFlight.has(host)) pendingRefreshes.set(host, context);
+      else void hydrateHost(host, context);
+    });
   }
 
-  window.P2K_MATCH_HISTORY_UI = Object.freeze({ placeholderHTML, hydrate });
+  window.P2K_MATCH_HISTORY_UI = Object.freeze({ placeholderHTML, hydrate, createContext });
 })();

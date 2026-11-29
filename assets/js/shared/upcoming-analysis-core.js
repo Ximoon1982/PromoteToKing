@@ -74,6 +74,7 @@
     failedCount: 0,
     failedReferences: [],
     pendingReferences: [],
+    historyContext: null,
     failedDetails: [],
     playerSortMode: "registrations-desc",
     visibleCount: PAGE_SIZE,
@@ -3017,7 +3018,7 @@ ${MODE.includeCopy ? `            <button
       });
     });
 
-    window.P2K_MATCH_HISTORY_UI?.hydrate?.(resultsBox);
+    window.P2K_MATCH_HISTORY_UI?.hydrate?.(resultsBox, MODE.embeddedSingleMatch ? state.historyContext : null);
   }
 
   function uniqueRegistrationReferences(references) {
@@ -3364,11 +3365,12 @@ ${MODE.includeCopy ? `            <button
     state.expandedDetails.clear();
     try {
       setStatus("Loading detailed match analysis…", "working", 12);
-      await allowScreenUpdate();
-      const matchData = await loadJSON(`https://api.chess.com/pub/match/${encodeURIComponent(matchId)}`, controller.signal);
-      await allowScreenUpdate();
-      const analyzedMatch = analyzeMatch(matchData);
+      const acquired = await window.P2K_API_CLIENT.jsonDetailed(`https://api.chess.com/pub/match/${encodeURIComponent(matchId)}`, {
+        signal: controller.signal, cacheMode: "network-only", attempts: REQUEST_ATTEMPTS
+      });
+      const analyzedMatch = analyzeMatch(acquired.data);
       if (!analyzedMatch) throw new Error("The two match teams could not be identified.");
+      state.historyContext = window.P2K_MATCH_HISTORY_UI?.createContext?.(matchId, acquired) || null;
       state.matches = [analyzedMatch];
       state.expandedDetails.add(analyzedMatch.cacheKey);
       state.processed = true;
@@ -3376,9 +3378,10 @@ ${MODE.includeCopy ? `            <button
       if (includeLocked) includeLocked.checked = true;
       const showAll = root.querySelector('input[name="p2kLockableFilter"][value="all"]');
       if (showAll) showAll.checked = true;
-      setStatus("Detailed match analysis loaded.", "success", 100);
+      const stale = acquired.cacheState === "STALE_IF_ERROR";
+      setStatus(stale ? "Showing cached match data because the live refresh failed." : "Detailed match analysis loaded.", stale ? "working" : "success", 100);
       renderResults();
-      window.setTimeout(() => { if (statusBox) statusBox.style.display = "none"; }, 250);
+      if (!stale) window.setTimeout(() => { if (statusBox) statusBox.style.display = "none"; }, 250);
     } catch (error) {
       console.error("P2K embedded detailed match analysis", error);
       state.processed = true;

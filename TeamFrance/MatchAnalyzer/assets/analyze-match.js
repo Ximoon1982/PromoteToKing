@@ -34,6 +34,8 @@
     startedMatchData: null,
     analysis: null,
     clubProfiles: new Map(),
+    clubProfileRequests: new Map(),
+    historyContext: null,
     logoRequestToken: 0,
     lastChartTrigger: null
   };
@@ -171,15 +173,20 @@
     if (state.clubProfiles.has(clubSlug)) {
       clubProfile = state.clubProfiles.get(clubSlug);
     } else {
-      try {
-        clubProfile = await loadJSON(
-          `https://api.chess.com/pub/club/${encodeURIComponent(clubSlug)}`
-        );
-      } catch (error) {
+      let pending = state.clubProfileRequests.get(clubSlug);
+      if (!pending) {
+        pending = loadJSON(`https://api.chess.com/pub/club/${encodeURIComponent(clubSlug)}`, null, { priority: -100 })
+          .then(profile => {
+            if (profile) state.clubProfiles.set(clubSlug, profile);
+            return profile;
+          }).finally(() => state.clubProfileRequests.delete(clubSlug));
+        state.clubProfileRequests.set(clubSlug, pending);
+      }
+      try { clubProfile = await pending; }
+      catch (error) {
         console.warn(`Unable to load the ${selectedName} club logo.`, error);
         clubProfile = null;
       }
-      state.clubProfiles.set(clubSlug, clubProfile);
     }
 
     if (requestToken !== state.logoRequestToken) return;
@@ -1901,7 +1908,7 @@
         </div>
       </section>
       ${detailedInfoHTML(analysis)}`;
-    window.P2K_MATCH_HISTORY_UI?.hydrate?.(resultsBox);
+    window.P2K_MATCH_HISTORY_UI?.hydrate?.(resultsBox, state.historyContext);
   }
 
 
@@ -2006,6 +2013,7 @@
     state.matchId = matchId;
     state.preferredClubSlug = parseClubReference(preferredClubReference) || state.preferredClubSlug;
     state.startedMatchData = null;
+    state.historyContext = null;
     state.logoRequestToken += 1;
     hideSelectedTeamLogo();
     analyzeButton.disabled = true;
@@ -2016,7 +2024,9 @@
     setStatus(`Loading match ${matchId}…`, "working", 25);
 
     try {
-      const initialMatch = await loadJSON(matchApiUrl, null, { networkOnly: true });
+      const acquired = await window.P2K_API_CLIENT.jsonDetailed(matchApiUrl, { cacheMode: "network-only", attempts: REQUEST_ATTEMPTS });
+      const initialMatch = acquired.data;
+      const historyContext = window.P2K_MATCH_HISTORY_UI?.createContext?.(matchId, acquired) || null;
       let rawMatch = initialMatch;
 
       if (isMatchInProgress(initialMatch)) {
@@ -2047,6 +2057,7 @@
       state.preferredClubSlug = teamClubSlug(
         entries.find(([key]) => key === state.selectedTeamKey)?.[1]
       );
+      state.historyContext = historyContext;
       state.analysis = analyzePerspective(rawMatch, state.selectedTeamKey);
       matchInput.value = matchId;
       updateAddressBar();
@@ -2057,10 +2068,11 @@
       const missingClubText = preferredClubReference && !preferredKey
         ? ` The requested club was not one of the two match teams, so ${state.analysis.selectedName} was selected.`
         : "";
+      const freshnessNote = acquired.cacheState === "STALE_IF_ERROR" ? " Showing previously cached match data because the live refresh failed." : "";
       const boardText = state.startedMatchData
         ? ` ${state.startedMatchData.boards.length} boards projected from the match response; no board endpoints requested.`
         : "";
-      setStatus(`Match ${matchId} loaded.${boardText}${TEAM_FRANCE ? " Analysis from Team France perspective." : missingClubText + " Select either team to change the analysis perspective."}`, "success", 100);
+      setStatus(`Match ${matchId} loaded.${boardText}${TEAM_FRANCE ? " Analysis from Team France perspective." : missingClubText + " Select either team to change the analysis perspective."}${freshnessNote}`, freshnessNote ? "working" : "success", 100);
       if (TEAM_FRANCE) void window.P2K_TEAM_FRANCE_TRACKING?.refresh?.(matchId, rawMatch);
       document.title = `${rawMatch?.name || `Match ${matchId}`} — Open Match Analyzer`;
     } catch (error) {
@@ -2080,6 +2092,7 @@
       teamSelector.hidden = true;
       state.rawMatch = null;
       state.startedMatchData = null;
+      state.historyContext = null;
       state.analysis = null;
       state.logoRequestToken += 1;
       hideSelectedTeamLogo();
