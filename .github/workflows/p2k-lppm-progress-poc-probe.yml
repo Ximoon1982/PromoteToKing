@@ -1,0 +1,43 @@
+name: P2K LPPM Club Progress POC read-only evidence
+on:
+  push:
+    branches: ['release/v2.16.2']
+    paths: ['.github/workflows/p2k-lppm-progress-poc-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover actual widget assets and public progression
+        run: |
+          mkdir -p evidence
+          cp assets/css/widgets/p2k-embed-v2153.css evidence/widget.css
+          cp assets/images/p2k-progress-logo.webp evidence/logo.webp
+          cp assets/js/widgets/p2k-progress-chart-v2159.js evidence/original-chart.js
+          python3 - <<'PY'
+          import json,urllib.request,datetime
+          from pathlib import Path
+          url='https://www.promotetoking.org/server/team-points/public/team-insights.php?section=progression'
+          try:
+              with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 (P2K read-only Club Progress POC)'}),timeout=30) as r:
+                  b=r.read(8000001)
+                  assert len(b)<=8000000 and r.status==200
+              p=json.loads(b);assert p.get('ok') is True
+              actual=p['data']['graphs']['scoreProgression']['actual']
+              assert isinstance(actual,list) and len(actual)>1
+              Path('evidence/actual.json').write_text(json.dumps({'source':url,'observed_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'actual':actual},ensure_ascii=False))
+              print('Actual points history',len(actual),'first',actual[0],'last',actual[-1])
+          except Exception as e:
+              print('Actual history not available:',str(e))
+              Path('evidence/error.txt').write_text(str(e))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p2k-lppm-progress-poc-evidence
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: error
