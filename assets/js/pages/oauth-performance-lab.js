@@ -348,7 +348,7 @@
             this.cooldownUntil=Math.max(this.cooldownUntil,this.now()+Math.max(2000,retryDelay,c.cooldown_remaining_ms,finite(payload.retry_after_seconds)*1000));
             if(batch429&&cfg.role)this.recordBoundary({kind:"upstream-throttling",detail:"Actual HTTP 429 observed; shared controller backed off. No exact API limit inferred.",phase:cfg.role,at_ms:Math.round(this.elapsed()),controller:c});
             if(cfg.role==="diagnostic"||mixed){
-              p.stopAfterDrain="Diagnostic / mixed workload stopped on HTTP 429 or shared cooldown; no further load applied";m.limit_reason=p.stopAfterDrain;closeAdmission(true);
+              p.stopAfterDrain=(mixed?"Mixed workload":"Diagnostic")+" stopped on HTTP 429 or shared cooldown; no further load applied";m.limit_reason=p.stopAfterDrain;closeAdmission(true);
             }else if(this.totalEpisodes>=2||this.total429>=8){
               p.stopAfterDrain="Persistent HTTP 429 / shared rate cooldown; admission stopped to protect the API";
               closeAdmission(true);
