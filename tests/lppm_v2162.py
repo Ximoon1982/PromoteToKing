@@ -17,20 +17,41 @@ assert 'server/team-points/public/lppm.php' in shell
 page_source=(ROOT/'server/team-points/public/lppm.php').read_text()
 assert 'Auth::clubProfileHasAdmin' in page_source and 'PreviewIsolation::adminReadAuthorized()' in page_source
 doc=page_source.split('?>',1)[1]
+bootstrap=(ROOT/'assets/js/dashboard/dashboard-bootstrap.js').read_text()
+receiver=bootstrap[bootstrap.index('if (event.data?.type !== "p2k-frame-height") return;'):bootstrap.index('document.querySelectorAll("[data-public-page]")')]
+fixture='''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/assets/css/site.css"><link rel="stylesheet" href="/assets/css/dashboard-v2.css"><main class="site-shell dashboard-v2-shell"><header style="height:100px">Team administration</header><div class="dashboard-admin-detail-frame-wrap"><iframe class="dashboard-integrated-frame dashboard-admin-detail-frame" id="adminShellDetailFrame" src="/server/team-points/public/lppm.php?embedded=1"></iframe></div></main><script>const byId=id=>document.getElementById(id);window.addEventListener("message",event=>{if(event.origin!==location.origin)return;'''+receiver+'''</script>'''
 server=ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=str(ROOT)))
 Thread(target=server.serve_forever,daemon=True).start()
 origin='http://127.0.0.1:'+str(server.server_port)
 try:
     with sync_playwright() as p:
         browser=p.chromium.launch(executable_path=shutil.which('google-chrome') or shutil.which('chromium'),headless=True,args=['--no-sandbox'])
-        for width in (1280,390):
-            page=browser.new_page(viewport={'width':width,'height':900})
+        for width,height in ((1280,900),(390,844),(844,390)):
+            page=browser.new_page(viewport={'width':width,'height':height},has_touch=width!=1280,is_mobile=width!=1280)
             errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
             def route(r):
                 if not r.request.url.startswith(origin):return r.abort()
+                if r.request.url.endswith('/lppm-frame-fixture'):return r.fulfill(content_type='text/html',body=fixture)
                 if 'server/team-points/public/lppm.php' in r.request.url:return r.fulfill(content_type='text/html',body=doc,headers={'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'"})
                 return r.continue_()
-            page.route('**/*',route);page.goto(origin+'/server/team-points/public/lppm.php?embedded=1')
+            page.route('**/*',route);page.goto(origin+'/lppm-frame-fixture')
+            frame=page.frame_locator('#adminShellDetailFrame')
+            expect(frame.locator('#baselineRate')).to_have_text('409.5 /day')
+            page.wait_for_function("document.querySelector('iframe').getBoundingClientRect().height>1000")
+            assert frame.locator('body').evaluate("el=>getComputedStyle(el).fontFamily.includes('Arial')")
+            assert frame.locator('.dashboard-admin-shell-card').first.evaluate("el=>getComputedStyle(el).backgroundColor")=='rgb(28, 25, 22)'
+            assert frame.locator('html').evaluate("el=>getComputedStyle(el).getPropertyValue('--gold').trim()")=='#f6b73c'
+            bottom=frame.locator('#historicalChart');bottom.scroll_into_view_if_needed()
+            assert page.evaluate('window.scrollY')>0
+            assert bottom.is_in_viewport() if hasattr(bottom,'is_in_viewport') else bottom.bounding_box()['y']<height
+            # Exercise natural parent scrolling and then shrink/grow across tabs.
+            page.evaluate('window.scrollTo(0,0)')
+            old_height=page.locator('iframe').bounding_box()['height']
+            frame.locator('[data-tab="method"]').click()
+            page.wait_for_function('(old)=>document.querySelector("iframe").getBoundingClientRect().height < old-200',arg=old_height)
+            frame.locator('[data-tab="overview"]').click()
+            page.wait_for_function("document.querySelector('iframe').getBoundingClientRect().height>1000")
+            page.goto(origin+'/server/team-points/public/lppm.php')
             expect(page.locator('#baselineRate')).to_have_text('409.5 /day')
             expect(page.locator('#baselineNext')).to_have_text('Team Romania')
             expect(page.locator('#notice')).to_contain_text('44/50')
@@ -47,5 +68,5 @@ try:
             assert not errors,errors
             page.close()
         browser.close()
-    print('PASS seeded LPPM desktop/mobile, conditional forecasts, simulation, actual history and CSP')
+    print('PASS actual frame-height receiver, parent scrolling, tab shrink/grow, canonical theme, desktop/mobile/landscape, projections and simulation')
 finally:server.shutdown()

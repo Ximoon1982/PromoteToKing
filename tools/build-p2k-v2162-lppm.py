@@ -55,9 +55,9 @@ for path in paths[:-2]:
 (payload/'ui-v2.html').write_bytes(ui)
 manifest=''.join(sha((payload/path).read_bytes())+'  ./'+path+'\n' for path in sorted(paths))
 (directory/'CANDIDATE_PAYLOAD.sha256').write_text(manifest)
-meta={'schema_version':1,'version':version,'source_head':HEAD,'cache_key':new_key.decode(),'build_id':'p2k-v2162-lppm-'+HEAD[:12],'qualification_workflow':'p2k-v2162-lppm.yml','payload_manifest_sha256':sha(manifest.encode()),'accepted_public_builds':[{'version':version,'source_head':BASE},{'version':version,'source_head':'67e50e101ff3ba19ad06a24984f220f8bb30bf7b'}]}
+meta={'schema_version':1,'version':version,'source_head':HEAD,'cache_key':new_key.decode(),'build_id':'p2k-v2162-lppm-'+HEAD[:12],'qualification_workflow':'p2k-v2162-lppm.yml','payload_manifest_sha256':sha(manifest.encode()),'accepted_public_builds':[{'version':version,'source_head':BASE},{'version':version,'source_head':'67e50e101ff3ba19ad06a24984f220f8bb30bf7b'},{'version':version,'source_head':'07577109db0209967b28ec25c968b4a653f9541f'}]}
 (directory/'CANDIDATE_RELEASE.json').write_text(json.dumps(meta,indent=2)+'\n')
-(directory/'README.txt').write_text('P2K 2.16.2 LPPM seeded administration release. Upload, preview, promote. Accepts installed 5B.3 or 6B. Includes cumulative Performance Lab revision 11, without changing production rate policy. Team administration card and authenticated detail, actual DMA six-month seed, conditional rank milestones and manual simulation. No widget changes, database writes, or scheduled acquisition. Do not use prior physical-root overlay.\n')
+(directory/'README.txt').write_text('P2K 2.16.2 LPPM seeded administration release. Upload, preview, promote. Accepts installed LPPM seed, 5B.3 or 6B. Corrects LPPM theme and embedded mobile natural-height scrolling. Includes cumulative Performance Lab revision 11, without changing production rate policy. Team administration card and authenticated detail, actual DMA six-month seed, conditional rank milestones and manual simulation. No widget changes, database writes, or scheduled acquisition. Do not use prior physical-root overlay.\n')
 archive=out/('P2K_2.16.2_LPPM_RC_'+HEAD[:12]+'.zip')
 with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED,compresslevel=9) as z:
     for f in sorted(directory.rglob('*')):

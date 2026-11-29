@@ -31,7 +31,7 @@ const ADMIN_DETAIL_DEFS = {
       {key:"snapshots",label:"Snapshots",src:"ClubIntelligence.html?embedded=1&tab=snapshots&release=2.10.6.14"},
       {key:"anomalies",label:"Anomalies",src:"ClubIntelligence.html?embedded=1&tab=anomalies&release=2.10.6.14"}
     ]},
-    lppm: { title:"Leaderboard Progression and Projection Monitor", tabs:[{key:"overview",label:"Overview & projections",src:"server/team-points/public/lppm.php?embedded=1&release=2.16.2-lppm-1"}]},
+    lppm: { title:"Leaderboard Progression and Projection Monitor", tabs:[{key:"overview",label:"Overview & projections",src:"server/team-points/public/lppm.php?embedded=1&release=2.16.2-lppm-2"}]},
     trophies: { title:"Trophy Gallery", tabs:[{key:"gallery",label:"Trophy Gallery",mode:"native",nativeKey:"trophy-gallery"}]},
     widgets: { title:"Widgets", tabs:[
       {key:"match-showcase",label:"Match Showcase",mode:"native",nativeKey:"match-showcase"},
