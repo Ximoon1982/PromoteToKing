@@ -20,6 +20,18 @@
     ["E · Statistics 20/s","stats",20,60,8,6],
     ["F · Mixed 23/s","mixed",23,64,8,6]
   ].map(([name,endpoint,fixedRate,maxOutstanding,batch,posts])=>Object.freeze({name,role:"diagnostic",endpoint,fixedRate,maxOutstanding,batch,posts,workers:192,headroom:1.35,admissionMs:30000,minAdmissionMs:20000,drainMs:DRAIN_RESERVE_MS,sampleMs:8000})));
+  // Controlled transport workloads, not executions of the production UI.
+  const WORKLOADS=Object.freeze({
+    recruitment:{traffic:"foreground",first:"profile",follow:["stats","games"]},
+    analysis:{traffic:"foreground",first:"stats",follow:[]},
+    refresh:{traffic:"background",first:"stats",follow:[]}
+  });
+  const MIXED_PLAN=Object.freeze([
+    ["A · Background baseline",["refresh"],30000,20000],
+    ["B · Foreground baseline",["recruitment","analysis"],40000,30000],
+    ["C · Concurrent foreground + background",["recruitment","analysis","refresh"],80000,50000],
+    ["D · Background recovery",["refresh"],30000,20000]
+  ].map(([name,workloads,admissionMs,minAdmissionMs])=>Object.freeze({name,role:"mixed-workload",workloads,fixedRate:20,batch:8,posts:4,workers:96,headroom:1.35,maxOutstanding:48,admissionMs,minAdmissionMs,drainMs:DRAIN_RESERVE_MS,sampleMs:8000})));
   const LATENCY_DEFAULTS=Object.freeze({profile:{median:200,p95:350},stats:{median:1300,p95:1900},games:{median:200,p95:350}});
   const $=id=>document.getElementById(id);
   const finite=(v,f=0)=>Number.isFinite(Number(v))?Number(v):f;
@@ -86,10 +98,29 @@
       return {seconds,admissions:a.length,by_endpoint:Object.fromEntries(["profile","stats","games"].map(k=>[k,a.filter(x=>x.endpoint===k).length])),complete_benchmark_window:first<=e.response_ms-seconds*1000};
     }),active_handles_at_launch:intervals.filter(x=>x.start<=e.launch_ms&&x.end>e.launch_ms).length,active_handles_at_response:intervals.filter(x=>x.start<=e.response_ms&&x.end>e.response_ms).length}));
   }
+  function workloadMetrics(){
+    return {submitted:0,received:0,successful:0,admission_successful:0,deferred:0,foreground_protection:0,cooldown_deferred:0,rate429:0,errors:0,latencies:[],delivery:[],queue_wait:[],peak_posts:0};
+  }
+  function mixedSummary(rows){
+    const phases=rows.filter(m=>m.config.role==="mixed-workload").map(m=>({
+      name:m.config.name,status:m.status,admission_seconds:m.admission_elapsed_ms/1000,minimum_admission_seconds:(m.config.minAdmissionMs??m.config.admissionMs)/1000,
+      caller_ceiling_cps:m.config.fixedRate, ...concurrencyExposure(m.batches,m.elapsed_ms),
+      interval_coverage:m.received?curlPeak(m.batches).measured/m.received:null,
+      foreground_protection:m.foreground_protection,other_deferred:m.deferred-m.foreground_protection,
+      rate429:m.rate429,workloads:m.workloads,controller_start:m.controller_start,controller_end:m.controller_end
+    }));
+    const baseline=phases.find(x=>x.name.startsWith("B ·")),mixed=phases.find(x=>x.name.startsWith("C ·")),recovery=phases.find(x=>x.name.startsWith("D ·"));
+    const clean=x=>x?.status==="completed"&&x.admission_seconds>=x.minimum_admission_seconds&&x.rate429===0&&x.other_deferred===0&&x.interval_coverage===1&&Object.values(x.workloads).every(w=>!w.errors&&!w.missing);
+    const comparisons=["recruitment","analysis"].map(name=>{
+      const a=baseline?.workloads[name],b=mixed?.workloads[name];
+      return {name,baseline_success_cps:a?.success_cps??null,mixed_success_cps:b?.success_cps??null,baseline_delivery_p95_ms:a?.delivery_p95_ms??null,mixed_delivery_p95_ms:b?.delivery_p95_ms??null,qualified:!!(clean(baseline)&&clean(mixed)&&a?.successful>=20&&b?.successful>=20&&mixed?.workloads.refresh?.submitted>0)};
+    });
+    return {phases,comparisons,background_resumed:!!(clean(recovery)&&recovery?.workloads.refresh?.successful>=20),foreground_protection_observed:!!mixed?.foreground_protection,interpretation:"Fixed caller ceiling is shared across all lanes, not a per-lane allocation. Foreground protection is expected; real 429 or other shared cooldown stops admission. Compare actual rates, interval coverage and delivery latency; these are synthetic gateway workloads, not full application executions. POSTs are browser in-flight proxies, not total host PHP processes."};
+  }
   function newMetrics(config){
     return {config:{...config},status:"not run",elapsed_ms:0,admission_elapsed_ms:0,drain_elapsed_ms:0,submitted:0,received:0,successful:0,admission_received:0,admission_successful:0,rate429:0,throttle_episodes:0,deferred:0,transient:0,permanent:0,missing:0,
       active_at_admission_close:0,requests_at_admission_close:0,oldest_at_admission_close_ms:null,pending_at_stop:[],
-      candidates_started:0,candidates_completed:0,partial_candidates:0,peak_posts:0,peak_outstanding_requests:0,peak_curl_per_post:0,peak_queued:0,controller_start:null,controller_end:null,windows:[],workload_steps:[],offered_rate_cps:null,limit_reason:null,first_post_at_ms:null,
+      foreground_protection:0,workload_metrics:Object.fromEntries((config.workloads||[]).map(k=>[k,workloadMetrics()])),candidates_started:0,candidates_completed:0,partial_candidates:0,peak_posts:0,peak_outstanding_requests:0,peak_curl_per_post:0,peak_queued:0,controller_start:null,controller_end:null,windows:[],workload_steps:[],offered_rate_cps:null,limit_reason:null,first_post_at_ms:null,
       latencies:[],post_latencies:[],by_endpoint:{profile:{received:0,successful:0,deferred:0,statuses:{},latencies:[]},stats:{received:0,successful:0,deferred:0,statuses:{},latencies:[]},games:{received:0,successful:0,deferred:0,statuses:{},latencies:[]}},statuses:{},completion_counts:{},batches:[]};
   }
   const increment=(obj,key,n=1)=>{obj[key]=(obj[key]||0)+n;};
@@ -99,8 +130,9 @@
     const serverTimes=values("server_ms"),outsideTimes=values("outside_server_ms"),acquisitionTimes=values("acquisition_ms"),cacheTimes=values("cache_ingest_ms"),reservationTimes=values("reservation_call_ms");
     const endpoint={};
     for(const [name,e] of Object.entries(m.by_endpoint))endpoint[name]={received:e.received,successful:e.successful,deferred:e.deferred,statuses:e.statuses,median_ms:q(e.latencies,.5),p95_ms:q(e.latencies,.95)};
-    const {latencies,post_latencies,by_endpoint,...rest}=m;const curl=curlPeak(m.batches);
-    return {...rest,peak_curl_across_posts:curl.peak,curl_intervals_measured:curl.measured,successful_cps:sec?m.successful/sec:0,completed_cps:sec?m.received/sec:0,candidates_cps:sec?m.candidates_completed/sec:0,
+    const {latencies,post_latencies,by_endpoint,workload_metrics,...rest}=m;const curl=curlPeak(m.batches);
+    const workloads=Object.fromEntries(Object.entries(workload_metrics||{}).map(([name,w])=>{const {latencies,delivery,queue_wait,...counts}=w;return [name,{...counts,traffic:WORKLOADS[name].traffic,missing:Math.max(0,w.submitted-w.received-w.deferred),success_cps:sec?w.successful/sec:0,admission_success_cps:admissionSec?w.admission_successful/admissionSec:0,api_p95_ms:q(latencies,.95),delivery_p95_ms:q(delivery,.95),queue_wait_p95_ms:q(queue_wait,.95)}];}));
+    return {...rest,workloads,peak_curl_across_posts:curl.peak,curl_intervals_measured:curl.measured,successful_cps:sec?m.successful/sec:0,completed_cps:sec?m.received/sec:0,candidates_cps:sec?m.candidates_completed/sec:0,
       admission_successful_cps:admissionSec?m.admission_successful/admissionSec:0,admission_completed_cps:admissionSec?m.admission_received/admissionSec:0,
       drain_received:m.received-m.admission_received,drain_successful:m.successful-m.admission_successful,
       median_ms:q(latencies,.5),p95_ms:q(latencies,.95),post_median_ms:q(post_latencies,.5),post_p95_ms:q(post_latencies,.95),
@@ -120,7 +152,7 @@
     now(){return performance.now();}
     elapsed(){return this.started?Math.max(this.now()-this.started,Date.now()-this.wallStarted):0;}
     pending(p=this.phase){
-      return p?[...p.active.values()].map(r=>({endpoint:r.kind,requests:r.count,age_ms:Math.round(Math.max(0,this.now()-r.start,Date.now()-r.wallStart)),timeout_ms:r.timeoutMs})).sort((a,b)=>b.age_ms-a.age_ms):[];
+      return p?[...p.active.values()].map(r=>({endpoint:r.kind,workload:r.workload??null,traffic_class:r.traffic??"foreground",requests:r.count,age_ms:Math.round(Math.max(0,this.now()-r.start,Date.now()-r.wallStart)),timeout_ms:r.timeoutMs})).sort((a,b)=>b.age_ms-a.age_ms):[];
     }
     stop(reason="Stopped by administrator"){
       if(!this.running||this.reason)return;
@@ -139,7 +171,7 @@
         const elapsedMs=phase.elapsed(),admissionMs=Math.min(phase.admissionClosedAt??m.config.admissionMs,elapsedMs);
         return summary({...m,elapsed_ms:elapsedMs,admission_elapsed_ms:admissionMs,drain_elapsed_ms:Math.max(0,elapsedMs-admissionMs),controller_end:this.controller});
       });
-      return {format:"p2k-oauth-lab-v1",benchmark_revision:10,mode:this.plan.some(c=>c.role==="diagnostic")?"rate-concurrency":"saturation",diagnostic:this.running?null:(this.plan.some(c=>c.role==="diagnostic")?diagnosticSummary(scenarios):null),boundary:this.boundary??{kind:"not-observed",detail:"No limiting signal established yet"},validation:this.validationSummary(scenarios),throttle_events:this.running?[]:throttleDiagnostics(scenarios),throttle_episodes:this.totalEpisodes,cooldown_remaining_ms:Math.max(0,Math.ceil(this.cooldownUntil-this.now())),post_timeout_ms:this.postTimeout,max_outstanding_requests:MAX_OUTSTANDING,started_at:this.wallStarted?new Date(this.wallStarted).toISOString():null,elapsed_ms:Math.min(ms,this.maxMs),actual_elapsed_ms:ms,limit_ms:this.maxMs,sample_count:this.names.length,sample_seed:this.seed,unique_candidates_used:this.cursor,stop_reason:this.reason||null,controller:this.controller,active_posts:pending.length,active_requests:pending.reduce((n,r)=>n+r.requests,0),oldest_active_post_ms:pending[0]?.age_ms??null,active_post_details:pending,current_phase:this.phase?.m.config.name||null,phase_stage:this.phase?(this.phase.admitting?(this.throttleActive?"cooldown":"admitting"):"draining"):null,running:this.running,scenarios,notes:["Direct gateway comparison with normal server canonical cache ingestion; no browser cache lookups, Green checks, automatic retries or recruitment persistence.","Probe adapts queued workload and endpoint-specific concurrency; it does not override the shared launch clock. After an isolated 429, optional controlled recovery lets the shared controller converge below its unsafe boundary; rate increases are held for 60 seconds after upstream cooldown, and final validation fixes its caller ceiling after recovery. A clean validation does not prove a maximum.","Server cURL intervals measure admitted handles across returned batches, not TCP sockets or on-wire concurrency. A stopped batch may be missing from the peak.","Controller state is shared and not reset between scenarios; observed rate counts confirmed cURL admissions over a sustained fixed window, not reserved slots.","Isolated rate-limit episodes drain already-admitted POSTs and honor cooldown; a second distinct episode or eight real 429s ends admission and drains safely. Deferred (not launched) results are separate from API completions and are never retried by this lab.","Overall success/completion rates use total scenario wall time including drain; admission rates count only results delivered before admission closes.","Gateway timings separate cURL acquisition (including rate-slot coordination) from canonical cache ingestion. Reservation call duration includes all work in the coordinator call, not just lock waiting. Browser POST wall time minus reported multiGet time is unaccounted overhead, not a direct queue measurement.","At most six PHP POSTs and 96 outstanding requests; lower learned rates further shrink workload. Independent endpoint latency models and lane balancing prevent slow statistics batches from starving fast work. Phases use distinct candidate cohorts.","Drain reserve is a planning budget, not an independent timeout. Every admitted POST retains its own timeout, subject to the overall deadline; phases never overlap.","Unreturned results are not counted as completed; upstream requests may continue after client abort.","Throttle diagnostics count only returned benchmark cURL intervals, not other token users or upstream sliding windows; partial windows are flagged. Only request metadata and aggregate counts exported; no tokens, CSRF, candidate usernames or response bodies.","Diagnostic mode uses fixed caller ceilings and fixed outstanding caps; the shared coordinator may admit less. Single-endpoint phases query only their endpoint. Stop and drain on the first actual 429 or shared cooldown; no subsequent diagnostic load. Matched statistics pair requires clean interval coverage, observed rates within 10%, and distinct low/high handle exposure."]};
+      return {format:"p2k-oauth-lab-v1",benchmark_revision:11,mode:this.plan.some(c=>c.role==="mixed-workload")?"mixed-workload":this.plan.some(c=>c.role==="diagnostic")?"rate-concurrency":"saturation",mixed:this.plan.some(c=>c.role==="mixed-workload")?mixedSummary(scenarios):null,diagnostic:this.running?null:(this.plan.some(c=>c.role==="diagnostic")?diagnosticSummary(scenarios):null),boundary:this.boundary??{kind:"not-observed",detail:"No limiting signal established yet"},validation:this.validationSummary(scenarios),throttle_events:this.running?[]:throttleDiagnostics(scenarios),throttle_episodes:this.totalEpisodes,cooldown_remaining_ms:Math.max(0,Math.ceil(this.cooldownUntil-this.now())),post_timeout_ms:this.postTimeout,max_outstanding_requests:MAX_OUTSTANDING,started_at:this.wallStarted?new Date(this.wallStarted).toISOString():null,elapsed_ms:Math.min(ms,this.maxMs),actual_elapsed_ms:ms,limit_ms:this.maxMs,sample_count:this.names.length,sample_seed:this.seed,unique_candidates_used:this.cursor,stop_reason:this.reason||null,controller:this.controller,active_posts:pending.length,active_requests:pending.reduce((n,r)=>n+r.requests,0),oldest_active_post_ms:pending[0]?.age_ms??null,active_post_details:pending,current_phase:this.phase?.m.config.name||null,phase_stage:this.phase?(this.phase.admitting?(this.throttleActive?"cooldown":"admitting"):"draining"):null,running:this.running,scenarios,notes:["Direct gateway comparison with normal server canonical cache ingestion; no browser cache lookups, Green checks, automatic retries or recruitment persistence.","Probe adapts queued workload and endpoint-specific concurrency; it does not override the shared launch clock. After an isolated 429, optional controlled recovery lets the shared controller converge below its unsafe boundary; rate increases are held for 60 seconds after upstream cooldown, and final validation fixes its caller ceiling after recovery. A clean validation does not prove a maximum.","Server cURL intervals measure admitted handles across returned batches, not TCP sockets or on-wire concurrency. A stopped batch may be missing from the peak.","Controller state is shared and not reset between scenarios; observed rate counts confirmed cURL admissions over a sustained fixed window, not reserved slots.","Isolated rate-limit episodes drain already-admitted POSTs and honor cooldown; a second distinct episode or eight real 429s ends admission and drains safely. Deferred (not launched) results are separate from API completions and are never retried by this lab.","Overall success/completion rates use total scenario wall time including drain; admission rates count only results delivered before admission closes.","Gateway timings separate cURL acquisition (including rate-slot coordination) from canonical cache ingestion. Reservation call duration includes all work in the coordinator call, not just lock waiting. Browser POST wall time minus reported multiGet time is unaccounted overhead, not a direct queue measurement.","At most six PHP POSTs and 96 outstanding requests; lower learned rates further shrink workload. Independent endpoint latency models and lane balancing prevent slow statistics batches from starving fast work. Phases use distinct candidate cohorts.","Drain reserve is a planning budget, not an independent timeout. Every admitted POST retains its own timeout, subject to the overall deadline; phases never overlap.","Unreturned results are not counted as completed; upstream requests may continue after client abort.","Throttle diagnostics count only returned benchmark cURL intervals, not other token users or upstream sliding windows; partial windows are flagged. Only request metadata and aggregate counts exported; no tokens, CSRF, candidate usernames or response bodies.","Mixed workloads are synthetic. Each lane reports successful responses, errors, foreground-protection and other deferrals, missing replies, queue and successful delivery latency. Deferred samples are terminal for this measurement, not production work completion. Background cooldown prevents repeated protection probes. Only the server coordinator enforces the total token rate; host-wide PHP usage must be measured independently.","Diagnostic mode uses fixed caller ceilings and fixed outstanding caps; the shared coordinator may admit less. Single-endpoint phases query only their endpoint. Stop and drain on the first actual 429 or shared cooldown; no subsequent diagnostic load. Matched statistics pair requires clean interval coverage, observed rates within 10%, and distinct low/high handle exposure."]};
     }
     recordBoundary(event){
       if(!this.boundary||["not-observed","workload-or-transport-limited","interrupted"].includes(this.boundary.kind))this.boundary=event;
@@ -170,7 +202,7 @@
           if(cfg.role==="probe"&&this.boundary){this.metrics[i].status="skipped";this.metrics[i].limit_reason="Limit signal during warm-up";continue;}
           const remaining=Math.floor(this.maxMs-this.elapsed()-reserve(cfg));
           if(remaining<minimum(cfg)){this.reason="Remaining time insufficient for another scenario and its POST timeout reserve";break;}
-          const futureMinimum=this.plan.slice(i+1).reduce((n,c)=>n+minimum(c)+(cfg.role==="diagnostic"?0:reserve(c)),0);
+          const futureMinimum=this.plan.slice(i+1).reduce((n,c)=>n+minimum(c)+(["diagnostic","mixed-workload"].includes(cfg.role)?0:reserve(c)),0);
           cfg.plannedAdmissionMs=cfg.admissionMs;cfg.admissionMs=Math.min(cfg.admissionMs,Math.max(minimum(cfg),remaining-futureMinimum));cfg.drainMs=reserve(cfg);
           await this.runPhase(this.metrics[i]);
           if(cfg.role==="probe"&&!this.boundary){const last=this.metrics[i].windows.at(-1);this.boundary={kind:this.reason?"interrupted":last&&last.observed_cps<last.target_cps*.8?"workload-or-transport-limited":"not-observed",detail:this.reason?"Probe interrupted before establishing a limiting signal: "+this.reason:"Probe budget ended without an upstream limit signal; the maximum sustainable rate is not established."};}
@@ -193,13 +225,16 @@
       return new Promise(resolve=>{
         const cfg=m.config,t0=this.now(),wall0=Date.now(),phaseElapsed=()=>Math.max(this.now()-t0,Date.now()-wall0);
         const p={m,elapsed:phaseElapsed,active:new Map(),queues:{profile:[],stats:[],games:[]},candidates:new Map(),admitting:true,admissionClosedAt:null,stopAfterDrain:null,finished:false,nextKind:0,wake:null,pumpTimer:null,admissionTimer:null,sampleTimer:null,finish:null,level:this.loadLevel,pressureWindows:0};
-        const kinds=["profile","stats","games"],phaseBaseline=Object.fromEntries(kinds.map(k=>[k,{...this.endpointLatency[k],pressure_reference_ms:pressureReference(k,this.endpointLatency[k])}]));
+        const mixed=cfg.role==="mixed-workload",endpoints=["profile","stats","games"];
+        const kinds=mixed?cfg.workloads.flatMap(w=>endpoints.map(k=>w+":"+k)):endpoints;
+        p.queues=Object.fromEntries(kinds.map(k=>[k,[]]));p.nextWorkload=0;p.backgroundUntil=0;
+        const phaseBaseline=Object.fromEntries(endpoints.map(k=>[k,{...this.endpointLatency[k],pressure_reference_ms:pressureReference(k,this.endpointLatency[k])}]));
         const outstanding=()=>[...p.active.values()].reduce((n,r)=>n+r.count,0);
         const adaptive=["probe","recover","validate"].includes(cfg.role);
         const postLimit=()=>Math.min(MAX_POSTS,cfg.posts,adaptive?LEVELS[p.level][0]:cfg.posts);
         const hardCap=()=>Math.min(MAX_OUTSTANDING,cfg.maxOutstanding??cfg.batch*cfg.posts,adaptive?LEVELS[p.level][1]:MAX_OUTSTANDING);
         if(cfg.role==="validate")m.offered_rate_cps=Math.max(1,Math.min(RATE_CEILING,this.controller?.target??INITIAL_RATE,this.boundary?.kind==="upstream-throttling"?(this.controller?.target??INITIAL_RATE):(this.bestClean||this.controller?.target||INITIAL_RATE)));
-        if(cfg.role==="diagnostic")m.offered_rate_cps=cfg.fixedRate;
+        if(cfg.role==="diagnostic"||mixed)m.offered_rate_cps=Math.min(RATE_CEILING,cfg.fixedRate);
         const ceiling=()=>m.offered_rate_cps??RATE_CEILING;
         const target=()=>Math.min(ceiling(),this.controller?.target??INITIAL_RATE);
         // Bound queued launch work to three seconds even during saturation or backoff.
@@ -217,11 +252,23 @@
           this.phase=null;resolve();
         };
         p.finish=finish;
-        function enqueue(candidate,kind){p.queues[kind].push({candidate,kind,id:"lab"+(++this.sequence),readyAt:this.now()});}
+        function enqueue(candidate,kind){const lane=mixed?candidate.workload+":"+kind:kind;p.queues[lane].push({candidate,kind,id:"lab"+(++this.sequence),readyAt:this.now()});}
         const put=enqueue.bind(this);
         const feed=()=>{
           while(open()&&p.candidates.size<cfg.workers&&this.cursor<this.names.length){
-            const candidate={name:this.names[this.cursor++],remaining:0};p.candidates.set(candidate.name,candidate);m.candidates_started++;put(candidate,cfg.role==="diagnostic"&&cfg.endpoint!=="mixed"?cfg.endpoint:"profile");
+            let workload=null;
+            if(mixed){
+              const cap=Math.max(1,Math.floor(cfg.workers/3));
+              for(let i=0;i<cfg.workloads.length;i++){
+                const index=(p.nextWorkload+i)%cfg.workloads.length,w=cfg.workloads[index];
+                if(WORKLOADS[w].traffic==="background"&&this.now()<p.backgroundUntil)continue;
+                if([...p.candidates.values()].filter(c=>c.workload===w).length>=cap)continue;
+                workload=w;p.nextWorkload=(index+1)%cfg.workloads.length;break;
+              }
+              if(!workload)break;
+            }
+            const candidate={name:this.names[this.cursor++],remaining:0,workload};p.candidates.set(candidate.name,candidate);m.candidates_started++;
+            put(candidate,mixed?WORKLOADS[workload].first:cfg.role==="diagnostic"&&cfg.endpoint!=="mixed"?cfg.endpoint:"profile");
           }
           m.peak_queued=Math.max(m.peak_queued,queued());
         };
@@ -245,11 +292,11 @@
           const expected=new Map(entries.map(e=>[e.id,e])),seen=new Set();
           const c=publicController(payload.controller||{rate_target_cps:payload.rate_cps});
           if(!this.controller||!c.observed_at_ms||c.observed_at_ms>=this.controller.observed_at_ms)this.controller=c;
-          const kind=entries[0].kind;
+          const kind=entries[0].kind,workload=entries[0].candidate.workload,wm=workload?m.workload_metrics[workload]:null;
           const cleanLatency=cleanLatencySample(payload.results),learnedLatency=updateLatencyModel(this.latencyHistory,kind,cleanLatency);if(learnedLatency)this.endpointLatency[kind]=learnedLatency;
           const deliveredDuringAdmission=open(),wallMs=Math.round(this.now()-start),serverMs=payload.elapsed_ms!=null&&Number.isFinite(Number(payload.elapsed_ms))?Math.max(0,Number(payload.elapsed_ms)):null;
           const timing=payload.gateway_timing??{},numberOrNull=v=>v!=null&&Number.isFinite(Number(v))?Math.max(0,Number(v)):null;
-          const batch={at_ms:Math.round(this.elapsed()),phase_elapsed_ms:Math.round(phaseElapsed()),delivered_during_admission:deliveredDuringAdmission,endpoint:entries[0].kind,submitted:entries.length,received:0,deferred:0,wall_ms:wallMs,server_ms:serverMs,outside_server_ms:serverMs===null?null:Math.max(0,wallMs-serverMs),
+          const batch={at_ms:Math.round(this.elapsed()),phase_elapsed_ms:Math.round(phaseElapsed()),delivered_during_admission:deliveredDuringAdmission,endpoint:entries[0].kind,workload,traffic_class:workload?WORKLOADS[workload].traffic:"foreground",submitted:entries.length,received:0,deferred:0,foreground_protection:0,wall_ms:wallMs,server_ms:serverMs,outside_server_ms:serverMs===null?null:Math.max(0,wallMs-serverMs),
             acquisition_ms:numberOrNull(timing.acquisition_ms),cache_ingest_ms:numberOrNull(timing.cache_ingest_ms),reservation_call_ms:numberOrNull(timing.reservation_call_ms),reservation_attempts:numberOrNull(timing.reservation_attempts),reservation_misses:numberOrNull(timing.reservation_misses),first_launch_delay_ms:numberOrNull(timing.first_launch_delay_ms),launch_span_ms:numberOrNull(timing.launch_span_ms),
             coordinator_calls:numberOrNull(timing.coordinator_io?.calls),coordinator_state_writes:numberOrNull(timing.coordinator_io?.writes),coordinator_no_write:numberOrNull(timing.coordinator_io?.no_write),coordinator_lock_wait_ms:numberOrNull(timing.coordinator_io?.lock_wait_ms),coordinator_write_ms:numberOrNull(timing.coordinator_io?.write_ms),
             throttle_events:Array.isArray(timing.throttle_events)?timing.throttle_events.filter(e=>Number.isFinite(e.launch_ms)&&Number.isFinite(e.response_ms)&&e.response_ms>=e.launch_ms).map(e=>({endpoint:kind,launch_ms:e.launch_ms,response_ms:e.response_ms,retry_after_seconds:finite(e.retry_after_seconds),launch_target_cps:finite(e.launch_target_cps),observed_at_launch_cps:finite(e.observed_at_launch_cps)})):[],
@@ -261,20 +308,28 @@
             const e=expected.get(String(row.id));if(!e||seen.has(e.id))throw Error("Unexpected or duplicate gateway result ID.");seen.add(e.id);
             const status=finite(row.status),latency=finite(row.elapsed_ms),ep=m.by_endpoint[e.kind];
             if(row.deferred===true){
-              m.deferred++;ep.deferred++;batch.deferred++;retryDelay=Math.max(retryDelay,retryMs(row.headers?.["retry-after"]));
-              if(e.kind==="profile"||(cfg.role==="diagnostic"&&cfg.endpoint!=="mixed"))complete(e.candidate);else if(--e.candidate.remaining===0)complete(e.candidate);
+              m.deferred++;ep.deferred++;batch.deferred++;
+              const protectedBackground=mixed&&WORKLOADS[workload].traffic==="background"&&row.deferred_reason==="foreground-protection";
+              if(wm)wm.deferred++;
+              if(protectedBackground){
+                m.foreground_protection++;batch.foreground_protection++;wm.foreground_protection++;
+                p.backgroundUntil=Math.max(p.backgroundUntil,this.now()+Math.max(2000,retryMs(row.headers?.["retry-after"])));
+              }else{if(wm)wm.cooldown_deferred++;retryDelay=Math.max(retryDelay,retryMs(row.headers?.["retry-after"]));}
+              if(mixed ? (WORKLOADS[workload].follow.length===0||e.kind===WORKLOADS[workload].first) : (e.kind==="profile"||(cfg.role==="diagnostic"&&cfg.endpoint!=="mixed")))complete(e.candidate);else if(--e.candidate.remaining===0)complete(e.candidate);
               continue;
             }
             m.received++;batch.received++;if(deliveredDuringAdmission)m.admission_received++;ep.received++;increment(m.statuses,status);increment(ep.statuses,status);increment(batch.statuses,status);
             if(latency>0){m.latencies.push(latency);ep.latencies.push(latency);}
             const ok=status>=200&&status<300;
+            if(wm){wm.received++;if(ok){wm.delivery.push(Math.max(0,this.now()-e.readyAt));if(latency>0)wm.latencies.push(latency);wm.successful++;if(deliveredDuringAdmission)wm.admission_successful++;}else{wm.errors++;if(status===429)wm.rate429++;}}
             if(ok){m.successful++;if(deliveredDuringAdmission)m.admission_successful++;ep.successful++;}
             else if(status===429){m.rate429++;this.total429++;batch429++;retryDelay=Math.max(retryDelay,retryMs(row.headers?.["retry-after"]));}
             else if(status===0||status>=500||status===408)m.transient++;
             else m.permanent++;
             if(status===401||status===403)unauthorized=true;
             const candidate=e.candidate;
-            if(cfg.role==="diagnostic"&&cfg.endpoint!=="mixed")complete(candidate);
+            if(mixed&&WORKLOADS[workload].follow.length===0)complete(candidate);
+            else if(cfg.role==="diagnostic"&&cfg.endpoint!=="mixed")complete(candidate);
             else if(e.kind==="profile"){
               if(ok){
                 let profile=row.json;
@@ -287,13 +342,13 @@
           }
           if(seen.size!==entries.length)throw Error("Gateway omitted one or more request results.");
           if(unauthorized)this.stop("Chess.com rejected the authenticated request (401/403)");
-          else if(batch429||batch.deferred||c.cooldown_remaining_ms>0){
+          else if(batch429||batch.deferred>batch.foreground_protection||c.cooldown_remaining_ms>0){
             // Coalesce all responses from the same drain/cooldown episode. Never resend a URL.
             if(!this.throttleActive){this.throttleActive=true;this.totalEpisodes++;m.throttle_episodes++;}
             this.cooldownUntil=Math.max(this.cooldownUntil,this.now()+Math.max(2000,retryDelay,c.cooldown_remaining_ms,finite(payload.retry_after_seconds)*1000));
             if(batch429&&cfg.role)this.recordBoundary({kind:"upstream-throttling",detail:"Actual HTTP 429 observed; shared controller backed off. No exact API limit inferred.",phase:cfg.role,at_ms:Math.round(this.elapsed()),controller:c});
-            if(cfg.role==="diagnostic"){
-              p.stopAfterDrain="Diagnostic stopped on HTTP 429 or shared cooldown; no further load applied";m.limit_reason=p.stopAfterDrain;closeAdmission(true);
+            if(cfg.role==="diagnostic"||mixed){
+              p.stopAfterDrain="Diagnostic / mixed workload stopped on HTTP 429 or shared cooldown; no further load applied";m.limit_reason=p.stopAfterDrain;closeAdmission(true);
             }else if(this.totalEpisodes>=2||this.total429>=8){
               p.stopAfterDrain="Persistent HTTP 429 / shared rate cooldown; admission stopped to protect the API";
               closeAdmission(true);
@@ -314,16 +369,16 @@
           const completed=recent.reduce((n,b)=>n+b.received,0),success=recent.reduce((n,b)=>n+Object.entries(b.statuses).reduce((a,[k,v])=>a+(+k>=200&&+k<300?v:0),0),0),bad=recent.some(b=>b.deferred||Object.keys(b.statuses).some(k=>+k===429||+k===0||+k===408||+k>=500));
           const observed=recent.length?finite(this.controller?.observed_launch_cps):0,clean=recent.length?finite(this.controller?.observed_clean_cps):0;
           const outside=q(recent.map(b=>b.outside_server_ms).filter(Number.isFinite),.95),post95=q(recent.map(b=>b.wall_ms),.95);
-          const slowEndpoint=kinds.find(k=>{const values=recent.filter(b=>b.endpoint===k&&b.clean_latency_sample).map(b=>b.clean_latency_sample.median);return values.length>=3&&q(values,.5)>Math.max(750,phaseBaseline[k].pressure_reference_ms*2.5);})??null;
+          const slowEndpoint=endpoints.find(k=>{const values=recent.filter(b=>b.endpoint===k&&b.clean_latency_sample).map(b=>b.clean_latency_sample.median);return values.length>=3&&q(values,.5)>Math.max(750,phaseBaseline[k].pressure_reference_ms*2.5);})??null;
           const gatewayPressure=(recent.length>=3&&((outside??0)>(cfg.maxOutsideMs??1500)||(post95??0)>(cfg.maxPostMs??12000)))||(this.pending(p)[0]?.age_ms??0)>(cfg.maxPostMs??12000);const pressure=!!slowEndpoint||gatewayPressure;
           p.pressureWindows=pressure?p.pressureWindows+1:0;
           const proven=Math.min(observed,clean,completed/(span/1000));
           m.windows.push({start_ms:lastSample,end_ms:Math.round(now),completed,successful:success,completed_cps:completed/(span/1000),target_cps:target(),observed_cps:observed,clean_cps:clean,proven_cps:proven,posts:postLimit(),outstanding_cap:requestCap(),outside_p95_ms:outside,post_p95_ms:post95,slow_endpoint:slowEndpoint,gateway_pressure:gatewayPressure,pressure,throttled:bad||this.throttleActive});
           lastSample=now;
           if(!bad&&!pressure&&!this.throttleActive&&recent.length&&proven>0)this.bestClean=Math.max(this.bestClean,proven);
-          if((adaptive||cfg.role==="diagnostic")&&p.pressureWindows>=2){
+          if((adaptive||cfg.role==="diagnostic"||mixed)&&p.pressureWindows>=2){
             this.recordBoundary({kind:"gateway-pressure",detail:"Repeated endpoint or gateway latency pressure; stopped expanding workload rather than forcing API throttling.",phase:cfg.role,at_ms:Math.round(this.elapsed())});
-            this.loadLevel=Math.max(0,p.level-1);m.limit_reason="Persistent gateway latency pressure";if(cfg.role==="diagnostic")p.stopAfterDrain=m.limit_reason;closeAdmission(true);return;
+            this.loadLevel=Math.max(0,p.level-1);m.limit_reason="Persistent gateway latency pressure";if(cfg.role==="diagnostic"||mixed)p.stopAfterDrain=m.limit_reason;closeAdmission(true);return;
           }
           if((cfg.role==="probe"||cfg.role==="recover")&&!this.throttleActive&&!bad&&!pressure&&recent.length&&queued()>0&&p.level<LEVELS.length-1&&observed<target()*.9){p.level++;this.loadLevel=p.level;recordLevel();schedule();}
           p.sampleTimer=setTimeout(sample,cfg.sampleMs??8000);
@@ -342,6 +397,7 @@
             this.throttleActive=false;
           }
           recordLevel();feed();
+          if(mixed&&this.now()<p.backgroundUntil){clearTimeout(p.wake);p.wake=setTimeout(schedule,Math.max(1,Math.ceil(Math.min(p.backgroundUntil-this.now(),cfg.admissionMs-phaseElapsed()))));}
           if(this.cursor>=this.names.length&&!p.candidates.size&&!p.active.size&&!queued()){
             this.stop("Candidate sample exhausted before all scenarios completed");return;
           }
@@ -356,6 +412,13 @@
             let coalesceWait=Infinity;
             for(let i=0;i<kinds.length;i++){
               const k=(p.nextKind+i)%kinds.length,lane=kinds[k],queue=p.queues[lane];if(!queue.length)continue;
+              if(mixed){
+                const w=queue[0].candidate.workload,bg=WORKLOADS[w].traffic==="background";
+                const active=[...p.active.values()];
+                if(bg&&this.now()<p.backgroundUntil){coalesceWait=Math.min(coalesceWait,p.backgroundUntil-this.now());continue;}
+                if(bg&&active.filter(r=>r.traffic==="background").length>=2)continue;
+                if(active.filter(r=>r.workload===w).length>=2)continue;
+              }
               const same=[...p.active.values()].filter(r=>r.kind===lane).length,other=kinds.some(x=>x!==lane&&p.queues[x].length);
               if(adaptive&&other&&same>=Math.ceil(postLimit()/2))continue;
               const age=this.now()-queue[0].readyAt;
@@ -364,10 +427,11 @@
             }
             if(kind===null){if(Number.isFinite(coalesceWait)&&p.pumpTimer===null)p.pumpTimer=setTimeout(()=>{p.pumpTimer=null;pump();},Math.max(1,Math.ceil(coalesceWait)));break;}
             const entries=p.queues[kind].splice(0,Math.min(cfg.batch,slots));
+            kind=entries[0].kind;const workload=entries[0].candidate.workload,traffic=workload?WORKLOADS[workload].traffic:"foreground",wm=workload?m.workload_metrics[workload]:null;
             const controller=new AbortController(),key=++this.sequence,start=this.now(),wallStart=Date.now();
             const timeoutMs=Math.min(this.postTimeout,Math.max(1,this.maxMs-this.elapsed()));
-            const pending={controller,kind,count:entries.length,start,wallStart,timeoutMs,timer:null};
-            p.active.set(key,pending);m.first_post_at_ms??=phaseElapsed();m.submitted+=entries.length;m.peak_posts=Math.max(m.peak_posts,p.active.size);m.peak_outstanding_requests=Math.max(m.peak_outstanding_requests,outstanding());
+            const pending={controller,kind,workload,traffic,count:entries.length,start,wallStart,timeoutMs,timer:null};
+            p.active.set(key,pending);if(wm){wm.submitted+=entries.length;wm.peak_posts=Math.max(wm.peak_posts,[...p.active.values()].filter(r=>r.workload===workload).length);for(const e of entries)wm.queue_wait.push(Math.max(0,start-e.readyAt));}m.first_post_at_ms??=phaseElapsed();m.submitted+=entries.length;m.peak_posts=Math.max(m.peak_posts,p.active.size);m.peak_outstanding_requests=Math.max(m.peak_outstanding_requests,outstanding());
             const requests=entries.map(e=>({id:e.id,url:"https://api.chess.com/pub/player/"+encodeURIComponent(e.candidate.name)+(e.kind==="profile"?"":"/"+e.kind),headers:{accept:"application/json"}}));
             const age=()=>Math.max(this.now()-start,Date.now()-wallStart);
             const timedOut=()=>{
@@ -377,7 +441,7 @@
               this.stop(this.elapsed()>=this.maxMs?"Five-minute deadline reached":"Gateway POST exceeded its "+(timeoutMs/1000).toFixed(1)+" s timeout ("+kind+", "+entries.length+" requests); no new scenario started");
             };
             pending.timer=setTimeout(timedOut,timeoutMs);
-            Promise.resolve().then(()=>{if(!p.finished&&!this.reason)return this.post({requests,concurrency:Math.min(entries.length,connectionCap(cfg,this.transport,target(),this.endpointLatency[kind].median,this.endpointLatency[kind].p95)),rate_cps:ceiling(),traffic_class:"foreground"},controller.signal);})
+            Promise.resolve().then(()=>{if(!p.finished&&!this.reason)return this.post({requests,concurrency:Math.min(entries.length,connectionCap(cfg,this.transport,target(),this.endpointLatency[kind].median,this.endpointLatency[kind].p95)),rate_cps:ceiling(),traffic_class:traffic},controller.signal);})
               .then(payload=>{if(!p.finished&&!this.reason){if(age()>=timeoutMs||this.elapsed()>=this.maxMs)timedOut();else{clearTimeout(pending.timer);p.active.delete(key);consume(payload,entries,start);}}})
               .catch(error=>{if(!p.finished&&!this.reason)this.stop(error?.message||"Gateway error");})
               .finally(()=>{clearTimeout(pending.timer);p.active.delete(key);if(!p.finished){if(!p.admitting&&!p.active.size)finish();else schedule();}});
@@ -392,7 +456,7 @@
     }
   }
   // Export only deterministic engine pieces for local regression tests.
-  const engine=Object.freeze({cleanLatencySample,updateLatencyModel,pressureReference,Bench,PLAN,DIAGNOSTIC_PLAN,concurrencyExposure,diagnosticSummary,parseNames,connectionCap,summary,curlPeak,throttleDiagnostics,MAX_MS,POST_TIMEOUT,MAX_OUTSTANDING,MAX_POSTS});
+  const engine=Object.freeze({cleanLatencySample,updateLatencyModel,pressureReference,Bench,PLAN,DIAGNOSTIC_PLAN,MIXED_PLAN,WORKLOADS,mixedSummary,concurrencyExposure,diagnosticSummary,parseNames,connectionCap,summary,curlPeak,throttleDiagnostics,MAX_MS,POST_TIMEOUT,MAX_OUTSTANDING,MAX_POSTS});
   if(typeof module!=="undefined"&&module.exports){module.exports=engine;return;}
   if(typeof document==="undefined")return;
   let auth=null,bench=null,verifying=false,starting=false,displayTimer=null,report=null;
@@ -420,9 +484,14 @@
     finally{clearTimeout(timer);verifying=false;$("verify").disabled=!!bench?.running||starting;refreshInput();}
     return auth;
   }
+  const selectedPlan=()=> $("mode").value==="mixed-workload"?MIXED_PLAN:$("mode").value==="rate-concurrency"?DIAGNOSTIC_PLAN:PLAN;
   function render(){
-    const snap=bench?bench.snapshot():report;const rows=snap?.scenarios||($("mode").value==="rate-concurrency"?DIAGNOSTIC_PLAN:PLAN).map(c=>summary(newMetrics(c)));
-    $("saturation-description").hidden=(snap?.mode??$("mode").value)==="rate-concurrency";
+    const snap=bench?bench.snapshot():report;const rows=snap?.scenarios||selectedPlan().map(c=>summary(newMetrics(c)));
+    $("saturation-description").hidden=(snap?.mode??$("mode").value)!=="saturation";
+    $("mixed-results").hidden=(snap?.mode??$("mode").value)!=="mixed-workload";
+    $("mixed-rows").replaceChildren();
+    for(const phase of snap?.mixed?.phases||[])for(const [name,w] of Object.entries(phase.workloads||{})){const tr=document.createElement("tr");for(const v of [phase.name,name,w.traffic,w.submitted,w.successful,fmt(w.success_cps),w.foreground_protection,w.cooldown_deferred,w.rate429,w.errors,w.missing,fmt(w.queue_wait_p95_ms,0),fmt(w.delivery_p95_ms,0),w.peak_posts]){const td=document.createElement("td");td.textContent=v;tr.appendChild(td);}$("mixed-rows").appendChild(tr);}
+    $("mixed-note").textContent=snap?.mixed? snap.mixed.interpretation+" Foreground protection observed: "+(snap.mixed.foreground_protection_observed?"yes":"not observed")+". Background recovery demonstrated: "+(snap.mixed.background_resumed?"yes":"not demonstrated")+".":"Run the mixed workload mode to populate this comparison.";
     $("diagnostic-results").hidden=snap?.mode!=="rate-concurrency";
     if(snap?.mode==="rate-concurrency"&&snap.diagnostic){
       $("diagnostic-note").textContent=snap.diagnostic.interpretation+" Matched statistics pair: "+(snap.diagnostic.matched_stats_pair?"yes":"no")+". Clean exposure above ten handles: "+(snap.diagnostic.clean_above_10?"yes":"not demonstrated")+".";
@@ -436,7 +505,7 @@
     $("bars").replaceChildren();const ranked=rows.filter(m=>m.status==="completed"&&m.config.name!=="Warm-up"&&!m.rate429&&!m.deferred&&!m.throttle_episodes),max=Math.max(1,...ranked.map(m=>m.successful_cps));
     for(const m of ranked){const row=document.createElement("div");row.className="barrow";const name=document.createElement("span");name.textContent=m.config.name;const bar=document.createElement("div");bar.className="bar";bar.style.width=(100*m.successful_cps/max)+"%";const rate=document.createElement("span");rate.textContent=fmt(m.successful_cps)+" req/s";row.append(name,bar,rate);$("bars").append(row);}
     if(snap){
-      $("boundary").textContent=snap.boundary.detail;$("validation").textContent=snap.mode==="rate-concurrency"?"Not applicable to this mode":["clean-window","clean-underfed"].includes(snap.validation?.status)?fmt(snap.validation.successful_cps)+" success/s over "+fmt(snap.validation.clean_admission_seconds,0)+" s clean admission ("+(snap.validation.status==="clean-underfed"?"underfed; ":"")+"not a proven maximum)":snap.validation?.status??"Not run";
+      $("boundary").textContent=snap.boundary.detail;$("validation").textContent=snap.mode!=="saturation"?"Not applicable to this mode":["clean-window","clean-underfed"].includes(snap.validation?.status)?fmt(snap.validation.successful_cps)+" success/s over "+fmt(snap.validation.clean_admission_seconds,0)+" s clean admission ("+(snap.validation.status==="clean-underfed"?"underfed; ":"")+"not a proven maximum)":snap.validation?.status??"Not run";
       const phaseRow=rows.find(m=>m.config.name===snap.current_phase);const load=phaseRow?.workload_steps.at(-1);$("workload").textContent=load?load.posts+" POSTs / "+load.outstanding_cap+" requests":"—";$("curlpeak").textContent=Math.max(0,...rows.map(m=>m.peak_curl_across_posts??0))||"—";
       const sec=Math.min(300,Math.floor(snap.elapsed_ms/1000));$("elapsed").textContent=sec+" / 300 s";$("progress").value=sec;
       $("phase").textContent=snap.current_phase||"—";$("success").textContent=rows.reduce((n,m)=>n+m.successful,0).toLocaleString();$("limits").textContent=rows.reduce((n,m)=>n+m.rate429,0);$("rate").textContent=snap.controller?fmt(snap.controller.target)+" /s (ceiling "+fmt(snap.controller.effective_ceiling_cps)+")":"—";$("observed").textContent=snap.controller?fmt(snap.controller.observed_launch_cps)+" /s":"—";$("safe").textContent=snap.controller?fmt(snap.controller.safe)+" /s":"—";$("episodes").textContent=snap.throttle_episodes;$("posts").textContent=snap.active_posts;
@@ -463,7 +532,7 @@
       const execute=async lock=>{
         if(lock===null)throw Error("Another benchmark is running in this browser.");
         const seed=crypto.getRandomValues(new Uint32Array(1))[0]||1;
-        bench=new Bench({names:parsed.names,seed,post,transport:auth.transport,plan:$("mode").value==="rate-concurrency"?DIAGNOSTIC_PLAN:PLAN,onUpdate:()=>{}});
+        bench=new Bench({names:parsed.names,seed,post,transport:auth.transport,plan:selectedPlan(),onUpdate:()=>{}});
         $("names").disabled=$("confirm").disabled=$("mode").disabled=true;report=null;
         displayTimer=setInterval(render,500);
         const promise=bench.run();render();report=await promise;render();
@@ -477,12 +546,13 @@
     const snap=report||bench?.snapshot();if(!snap||bench?.running)return;
     const fields=["name","batch","posts","maxOutstanding","workers","headroom","status","plannedAdmissionMs","admissionMs","drainMs","elapsed_ms","admission_elapsed_ms","drain_elapsed_ms","submitted","received","successful","admission_received","admission_successful","admission_successful_cps","admission_completed_cps","drain_received","drain_successful","successful_cps","completed_cps","candidates_completed","candidates_cps","rate429","deferred","throttle_episodes","transient","permanent","missing","median_ms","p95_ms","post_median_ms","post_p95_ms","server_median_ms","server_p95_ms","acquisition_p95_ms","cache_ingest_p95_ms","reservation_call_p95_ms","reservation_attempts","reservation_misses","coordinator_lock_wait_p95_ms","coordinator_write_p95_ms","coordinator_calls","coordinator_state_writes","coordinator_no_write","outside_server_median_ms","outside_server_p95_ms","active_at_admission_close","requests_at_admission_close","oldest_at_admission_close_ms","pending_posts_at_stop","pending_requests_at_stop","oldest_pending_at_stop_ms","target_start","target_end","safe_end","unsafe_end","observed_end","observed_clean_end","peak_posts","peak_outstanding_requests","peak_curl_per_post","peak_curl_across_posts","curl_intervals_measured","offered_rate_cps","server_max_rate_cps","server_effective_ceiling_cps","limit_reason"];
     if(snap.mode==="rate-concurrency")fields.push("endpoint","fixedRate","measured_admission_cps","mean_active_handles","above_10_ms","admissions_above_10","interval_coverage","diagnostic_status");
+    if(snap.mode==="mixed-workload")fields.push("foreground_protection","workloads_json","measured_admission_cps","mean_active_handles","above_10_ms","interval_coverage");
     const csvCell=v=>'"'+String(v??"").replaceAll('"','""')+'"';
-    const body=kind==="json"?JSON.stringify(snap,null,2):[fields.join(","),...snap.scenarios.map(m=>fields.map(k=>csvCell(({server_max_rate_cps:m.controller_end?.maximum_rate_cps,server_effective_ceiling_cps:m.controller_end?.effective_ceiling_cps,target_start:m.controller_start?.target,target_end:m.controller_end?.target,safe_end:m.controller_end?.safe,unsafe_end:m.controller_end?.unsafe,observed_end:m.controller_end?.observed_launch_cps,observed_clean_end:m.controller_end?.observed_clean_cps,...(()=>{const d=snap.diagnostic?.phases.find(x=>x.name===m.config.name);return d?{measured_admission_cps:d.phase_admission_cps,mean_active_handles:d.mean_active,above_10_ms:d.above_10_ms,admissions_above_10:d.admissions_above_10,interval_coverage:d.interval_coverage,diagnostic_status:d.status}:{};})()})[k]??m.config[k]??m[k])).join(","))].join("\r\n");
+    const body=kind==="json"?JSON.stringify(snap,null,2):[fields.join(","),...snap.scenarios.map(m=>fields.map(k=>csvCell(({server_max_rate_cps:m.controller_end?.maximum_rate_cps,server_effective_ceiling_cps:m.controller_end?.effective_ceiling_cps,target_start:m.controller_start?.target,target_end:m.controller_end?.target,safe_end:m.controller_end?.safe,unsafe_end:m.controller_end?.unsafe,observed_end:m.controller_end?.observed_launch_cps,observed_clean_end:m.controller_end?.observed_clean_cps,...(()=>{const d=(snap.diagnostic?.phases||snap.mixed?.phases)?.find(x=>x.name===m.config.name);return d?{workloads_json:JSON.stringify(m.workloads||{}),measured_admission_cps:d.phase_admission_cps,mean_active_handles:d.mean_active,above_10_ms:d.above_10_ms,admissions_above_10:d.admissions_above_10,interval_coverage:d.interval_coverage,diagnostic_status:d.status}:{};})()})[k]??m.config[k]??m[k])).join(","))].join("\r\n");
     const url=URL.createObjectURL(new Blob([body],{type:kind==="json"?"application/json":"text/csv;charset=utf-8"}));
     const a=document.createElement("a");a.href=url;a.download="p2k-oauth-lab-"+new Date().toISOString().replace(/[:.]/g,"-")+"."+kind;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
-  $("mode").addEventListener("change",()=>{if(!bench?.running)render();});
+  $("mode").addEventListener("change",()=>{if(!bench?.running){bench=null;report=null;render();refreshInput();}});
   $("names").addEventListener("input",refreshInput);$("confirm").addEventListener("change",refreshInput);$("verify").addEventListener("click",()=>void checkAuth());
   $("start").addEventListener("click",()=>void launch());$("stop").addEventListener("click",()=>{bench?.stop();render();});
   $("json").addEventListener("click",()=>download("json"));$("csv").addEventListener("click",()=>download("csv"));

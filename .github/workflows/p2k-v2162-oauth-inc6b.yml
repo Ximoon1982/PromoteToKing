@@ -1,0 +1,46 @@
+name: P2K 2.16.2 OAuth Increment 6B
+on:
+  push:
+    branches: ['release/v2.16.2']
+    paths:
+      - 'OAuthPerformanceLab.html'
+      - 'assets/js/pages/oauth-performance-lab.js'
+      - 'tests/oauth_mixed_workload_v2162.js'
+      - 'tools/build-p2k-v2162-oauth-inc6b.py'
+      - '.github/workflows/p2k-v2162-oauth-inc6b.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Mixed and existing OAuth regression
+        run: |
+          node --check assets/js/pages/oauth-performance-lab.js
+          node tests/oauth_mixed_workload_v2162.js
+          node tests/oauth_performance_lab_v2162.js
+          node tests/oauth_application_integration_v2162.js
+          node tests/oauth_transport_scheduler_v2162.js
+          php tests/oauth_rate_coordinator_v2162.php
+          php tests/oauth_performance_lab_gateway_v2162.php
+      - name: Browser fixture qualification
+        run: |
+          python3 -m pip install --user --break-system-packages playwright
+          python3 tests/oauth_performance_lab_browser_v2162.py
+      - name: Build and verify Release Control package
+        run: |
+          python3 tools/build-p2k-v2162-oauth-inc6b.py
+          php -r 'require "server/release-control/src/ReleaseSlotPolicy.php"; require "server/release-control/src/ReleaseCandidatePackage.php"; $m=(new \P2K\ReleaseControl\ReleaseCandidatePackage($argv[1]))->validate(); if($m["version"]!=="2.16.2" || $m["overlay_file_count"]!==4)exit(2); echo "PASS ".$m["release_id"].PHP_EOL;' dist/P2K_2.16.2_OAuth_Inc6B_RC
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p2k-v2162-oauth-inc6b-rc
+          path: |
+            dist/P2K_2.16.2_OAuth_Inc6B_RC_*.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
