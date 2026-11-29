@@ -31,6 +31,7 @@ const ADMIN_DETAIL_DEFS = {
       {key:"snapshots",label:"Snapshots",src:"ClubIntelligence.html?embedded=1&tab=snapshots&release=2.10.6.14"},
       {key:"anomalies",label:"Anomalies",src:"ClubIntelligence.html?embedded=1&tab=anomalies&release=2.10.6.14"}
     ]},
+    lppm: { title:"Leaderboard Progression and Projection Monitor", tabs:[{key:"overview",label:"Overview & projections",src:"server/team-points/public/lppm.php?embedded=1&release=2.16.2-lppm-1"}]},
     trophies: { title:"Trophy Gallery", tabs:[{key:"gallery",label:"Trophy Gallery",mode:"native",nativeKey:"trophy-gallery"}]},
     widgets: { title:"Widgets", tabs:[
       {key:"match-showcase",label:"Match Showcase",mode:"native",nativeKey:"match-showcase"},
@@ -161,7 +162,8 @@ members: [
 team: [
   adminShellCard({key:"team",category:"team",eyebrow:"Team",title:"Club intelligence",description:"Authoritative team health, Club Points, snapshots, forecast and current anomalies.",metrics:[{label:"Club points",id:"adminShellTeamPoints"},{label:"Current members",id:"adminShellTeamMembers"},{label:"Open anomalies",id:"adminShellTeamAnomalies"}],source:"Green Core · Club Intelligence",links:[{label:"Open club intelligence",tab:"overview"},{label:"Forecast",tab:"forecast",secondary:true}]}),
   adminShellCard({key:"trophies",category:"team",eyebrow:"Team",title:"Trophy Gallery",description:"Create, publish and maintain the club trophy archive and its managed artwork.",metrics:[{label:"Catalog",id:"adminTrophyCatalog",value:"Persistent",note:"JSON + managed media"}],source:"Trophy Gallery catalog",links:[{label:"Open Trophy Gallery",tab:"gallery"}]}),
-  adminWidgetsCard()
+  adminWidgetsCard(),
+  adminShellCard({key:"lppm",category:"team",eyebrow:"Team · LPPM",title:"Leaderboard Progression & Projection",description:"Monitor the worldwide top 50, forecast moving competitive objectives and simulate P2K points per day.",metrics:[{label:"Observed rank",id:"adminLppmRank",value:"#10",note:"29 November 2026"},{label:"Next modeled objective",id:"adminLppmTarget",value:"Team Romania",note:"90-day DMA trend · conditional"},{label:"History coverage",id:"adminLppmCoverage",value:"44/50",note:"Six-month seed"}],source:"Chess.com official snapshot · DMA daily history",links:[{label:"Open LPPM",tab:"overview"}]}).replace('class="dashboard-admin-shell-status is-loading" id="adminShellStatus_lppm">Loading','class="dashboard-admin-shell-status is-warn" id="adminShellStatus_lppm">Seeded').replace('id="adminShellFresh_lppm">Checking…','id="adminShellFresh_lppm">'+escapeHTML(new Date("2026-11-29T20:39:16.992015+00:00").toLocaleString("en-GB"))+' · static seed')
 ],
 opponents: [adminShellCard({key:"opponents",category:"opponents",eyebrow:"Opponents",title:"Opponent intelligence",description:"Recurring opponents, historical outcomes and opponent maintenance intelligence.",metrics:[{label:"Profiles",id:"adminShellOpponentProfiles"},{label:"Recent opponents",id:"adminShellOpponentRecent"},{label:"Review needed",id:"adminShellOpponentReview"}],source:"Club Intelligence · Green match history",links:[{label:"Open opponent intelligence",tab:"intelligence"},{label:"Challenge assistant",tab:"challenge",secondary:true}]})],
 maintenance: [
