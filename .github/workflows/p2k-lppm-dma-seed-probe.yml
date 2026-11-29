@@ -1,0 +1,97 @@
+name: P2K LPPM read-only historical seed probe
+on:
+  push:
+    branches: ['release/v2.16.2']
+    paths: ['.github/workflows/p2k-lppm-dma-seed-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read existing public leaderboard and DMA cache
+        run: |
+          python3 - <<'PY'
+          import datetime as dt, json, re, urllib.request, urllib.error, sys
+          from html.parser import HTMLParser
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          root='https://www.promotetoking.org/daily-match-atlas/'
+          out=Path('lppm-seed');out.mkdir(exist_ok=True)
+          report={}
+          def fetch(url, limit=20000000):
+              req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 (compatible; P2K LPPM read-only POC)','Accept-Language':'en-US,en;q=0.9'})
+              with urllib.request.urlopen(req,timeout=25) as r:
+                  if urlsplit(r.url).hostname!=urlsplit(url).hostname: raise ValueError('unexpected redirect')
+                  b=r.read(limit+1)
+                  if len(b)>limit:raise ValueError('response exceeds limit')
+                  print('GET',url,r.status,len(b),flush=True)
+                  return b
+          class Rows(HTMLParser):
+              def __init__(self):super().__init__();self.row=None;self.rows=[]
+              def handle_starttag(self,t,attrs):
+                  if t=='tr':self.row={'text':[],'slugs':set()}
+                  if self.row is not None and t=='a':
+                      href=dict(attrs).get('href','')
+                      m=re.fullmatch(r'(?:https://www\.chess\.com)?/club/([a-z0-9_-]+)/?(?:[?#].*)?',href,re.I)
+                      if m:self.row['slugs'].add(m[1].lower())
+              def handle_data(self,d):
+                  if self.row is not None and d.strip():self.row['text'].append(d.strip())
+              def handle_endtag(self,t):
+                  if t=='tr' and self.row is not None:self.rows.append(self.row);self.row=None
+          try:
+              p=Rows();p.feed(fetch('https://www.chess.com/leaderboard/clubs/matches',4000000).decode())
+              n=r'([0-9][0-9,]*)';pct=r'[0-9]+(?:\.[0-9]+)?\s*%'
+              pattern=re.compile(r'^\s*#?\s*(\d{1,3})\s+(.+?)\s+'+n+r'\s*'+pct+r'\s+'+n+r'\s*'+pct+r'\s+'+n+r'\s*'+pct+r'\s+'+pct+r'\s+'+n+r'\s*$')
+              clubs=[]
+              for row in p.rows:
+                  m=pattern.fullmatch(' '.join(' '.join(row['text']).split()))
+                  if m and len(row['slugs'])==1:
+                      rank,name,w,d,l,points=m.groups()
+                      clubs.append(dict(rank=int(rank),slug=next(iter(row['slugs'])),name=name,wins=int(w.replace(',','')),draws=int(d.replace(',','')),losses=int(l.replace(',','')),points=int(points.replace(',',''))))
+              assert sorted(x['rank'] for x in clubs)==list(range(1,51)) and len({x['slug'] for x in clubs})==50
+              snapshot={'observed_at':dt.datetime.now(dt.timezone.utc).isoformat(),'clubs':sorted(clubs,key=lambda x:x['rank'])}
+              (out/'official.json').write_text(json.dumps(snapshot,ensure_ascii=False,indent=2))
+              report['official']=50
+          except Exception as e:
+              report['official_error']=str(e);clubs=[]
+          # cache-only public endpoint, independent of MariaDB
+          try:
+              t=json.loads(fetch(root+'api/public/top10-history.php'))
+              assert t.get('ok') is True and len(t['series'])==10
+              (out/'dma-top10-history.json').write_text(json.dumps(t,ensure_ascii=False))
+              report['top10']={'generated_at':t.get('generated_at'),'clubs':len(t['series'])}
+          except Exception as e:report['top10_error']=str(e)
+          # coverage is cache metadata only. Never intentionally call a stale/missing year.
+          try:
+              c=json.loads(fetch(root+'api/public/race-daily.php?action=coverage'))
+              assert c.get('ok') is True
+              y=str(dt.datetime.now(dt.timezone.utc).year);info=c['coverage']['years'][y]
+              report['race_coverage']=info
+              generated=dt.datetime.fromisoformat(info['generated_at'].replace('Z','+00:00')) if info.get('generated_at') else None
+              age=(dt.datetime.now(dt.timezone.utc)-generated).total_seconds() if generated else None
+              if not clubs or not info.get('ready') or info.get('stale') or age is None or not 0<=age<=300:
+                  report['race_skipped']='Current year cache is missing/stale/uncertain or official roster missing; no regeneration requested.'
+              else:
+                  d=json.loads(fetch(root+'api/public/race-daily.php?action=year&year='+y))
+                  assert d.get('ok') is True and isinstance(d.get('rows'),list)
+                  slugs={x['slug'] for x in clubs};today=dt.datetime.now(dt.timezone.utc).date();start=today-dt.timedelta(days=183)
+                  rows=[r for r in d['rows'] if isinstance(r,list) and len(r)==3 and r[1] in slugs and start.isoformat()<=r[0]<today.isoformat()]
+                  assert all(isinstance(r[2],(float,int)) and r[2]>0 for r in rows)
+                  assert len({(r[0],r[1]) for r in rows})==len(rows)
+                  seed={'source':'DMA public race daily cache','cache_source':d.get('source'),'generated_at':d.get('generated_at'),'from':start.isoformat(),'to':(today-dt.timedelta(days=1)).isoformat(),'rows':rows,'matched_slugs':sorted({r[1] for r in rows}),'missing_or_zero_slugs':sorted(slugs-{r[1] for r in rows})}
+                  (out/'dma-seed.json').write_text(json.dumps(seed,ensure_ascii=False))
+                  report['seed']={k:v for k,v in seed.items() if k!='rows'};report['seed']['row_count']=len(rows)
+          except Exception as e:report['race_error']=str(e)
+          (out/'report.json').write_text(json.dumps(report,indent=2,ensure_ascii=False))
+          print(json.dumps(report,indent=2,ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lppm-dma-seed-poc
+          path: lppm-seed/
+          retention-days: 7
+          if-no-files-found: error
