@@ -9,6 +9,7 @@ on:
       - 'server/team-points/public/recruitment-admin.php'
       - 'server/team-points/src/RecruitmentAnalysisStore.php'
       - 'tests/recruitment_analyses_v2162.py'
+      - 'tests/recruitment_stability_v2162.cjs'
       - 'tools/build-p2k-v2162-recruitment-analyses.py'
       - '.github/workflows/p2k-v2162-recruitment-analyses.yml'
   workflow_dispatch:
@@ -34,7 +35,8 @@ jobs:
           php -l server/team-points/public/recruitment-admin.php
           php -l server/team-points/src/RecruitmentAnalysisStore.php
           python3 -m py_compile tests/recruitment_analyses_v2162.py tools/build-p2k-v2162-recruitment-analyses.py
-          git diff --stat 5b66f1aa3ac86e6e57c6cc350bd676ece8bca37b HEAD
+          node tests/recruitment_stability_v2162.cjs
+          git diff --stat d434071d7e7919df8949cbb2027b4b469955ec24 HEAD
       - name: Recruitment real PHP SQLite and browser regression
         run: |
           python3 -m pip install --user --break-system-packages playwright
@@ -43,14 +45,17 @@ jobs:
         run: python3 tests/match_assistant_detailed_analysis_v2162.py
       - name: Build and validate Release Control candidate
         run: |
-          python3 tools/build-p2k-v2162-recruitment-analyses.py
-          php -r 'require "server/release-control/src/ReleaseSlotPolicy.php"; require "server/release-control/src/ReleaseCandidatePackage.php"; $m=(new \P2K\ReleaseControl\ReleaseCandidatePackage($argv[1]))->validate(); if($m["version"]!=="2.16.2" || $m["overlay_file_count"]!==13)exit(2); echo "PASS ".$m["release_id"].PHP_EOL;' dist/P2K_2.16.2_Recruitment_Analyses_RC
+          git worktree add --detach "$RUNNER_TEMP/lppm-base" d434071d7e7919df8949cbb2027b4b469955ec24
+          python3 "$RUNNER_TEMP/lppm-base/tools/build-p2k-v2162-lppm.py"
+          python3 tools/build-p2k-v2162-recruitment-analyses.py "$RUNNER_TEMP/lppm-base/dist/P2K_2.16.2_LPPM_RC_d434071d7e79.zip"
+          mkdir "$RUNNER_TEMP/recruitment-candidate"
+          unzip -q dist/P2K_2.16.2_Recruitment_Stability_RC_*.zip -d "$RUNNER_TEMP/recruitment-candidate"
+          php -r 'require "server/release-control/src/ReleaseSlotPolicy.php"; require "server/release-control/src/ReleaseCandidatePackage.php"; $m=(new \P2K\ReleaseControl\ReleaseCandidatePackage($argv[1]))->validate(); if($m["version"]!=="2.16.2" || $m["overlay_file_count"]!==4)exit(2); echo "PASS ".$m["release_id"].PHP_EOL;' "$RUNNER_TEMP/recruitment-candidate"
       - uses: actions/upload-artifact@v4
         with:
           name: p2k-v2162-recruitment-analyses-rc
           path: |
-            dist/P2K_2.16.2_Recruitment_Analyses_RC_*.zip
-            dist/SHA256SUMS
+            dist/P2K_2.16.2_Recruitment_Stability_RC_*.zip
           if-no-files-found: error
           retention-days: 14
       - name: Recover exact tested source

@@ -6,6 +6,9 @@
   const MEMBERSHIP_BATCH = 2000;
   const CHECKPOINT_BATCH = 100;
   const RESULT_PAGE_SIZE = 25;
+  const READ_TIMEOUT_MS = 15000;
+  const SCAN_WRITE_TIMEOUT_MS = 25000;
+  const RESULT_REFRESH_MS = 1500;
   const $ = id => document.getElementById(id);
   const text = value => String(value ?? "");
   const number = value => {
@@ -70,26 +73,36 @@
         action,
         method: verb,
         body,
-        timeoutMs: 120000,
+        timeoutMs: ["create", "update-draft", "duplicate", "delete"].includes(action) ? 120000 : SCAN_WRITE_TIMEOUT_MS,
         serverTrafficClass: "foreground"
       });
     }
     const url = recruitmentEndpoint(action);
     for (const [key,value] of Object.entries(params)) url.searchParams.set(key,String(value));
-    const response = await fetch(url, {
-      method: verb,
-      credentials: "same-origin",
-      headers: { Accept: "application/json" },
-      cache: "no-store"
-    });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok || payload?.ok === false) {
-      const error = new Error(payload?.error?.message || `Recruitment server request failed (${response.status}).`);
-      error.code = payload?.error?.code || "SERVER_REQUEST_FAILED";
-      error.status = response.status;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), params.candidates ? 30000 : READ_TIMEOUT_MS);
+    try {
+      const response = await fetch(url, {
+        method: verb,
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+        signal: controller.signal
+      });
+      const payload = await response.json();
+      if (!response.ok || payload?.ok === false) {
+        const error = new Error(payload?.error?.message || `Recruitment server request failed (${response.status}).`);
+        error.code = payload?.error?.code || "SERVER_REQUEST_FAILED";
+        error.status = response.status;
+        throw error;
+      }
+      return payload;
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error(`Recruitment ${action} timed out. Try again.`);
       throw error;
+    } finally {
+      window.clearTimeout(timeout);
     }
-    return payload;
   }
 
   function installStyles() {
@@ -185,6 +198,9 @@
   let adminState = { run: null, analyses: null };
   let composing = false, busy = false, listPage = 1, resultPage = 1, resultRequest = 0, listRequest = 0;
   let scanControl = null;
+  let operation = null;
+  let candidateLoad = false;
+  let resultLoad = null, resultRefreshTimer = 0, resultRefreshPending = false;
   let recoveryPollBusy = false;
   const DEFAULT_CRITERIA = { minRating:1300,maxRating:null,maxTimeout:8,maxRd:100,minGames:2,maxGames:25,minCompleted:50,maxOffline:14,maxSpm:null,minAge:null,excludeFormer:false };
   let activeScan = false;
@@ -207,7 +223,7 @@
     scanTelemetryTimer=setInterval(renderScanTelemetry,500);renderScanTelemetry();
   }
   function noteCandidateSettled(){
-    if(!scanTelemetry)return;const now=Date.now();scanTelemetry.settled+=1;scanTelemetry.samples.push(now);scanTelemetry.samples=scanTelemetry.samples.filter(at=>now-at<=10000);renderScanTelemetry();
+    if(!scanTelemetry)return;const now=Date.now();scanTelemetry.settled+=1;scanTelemetry.samples.push(now);scanTelemetry.samples=scanTelemetry.samples.filter(at=>now-at<=10000);
   }
   function finishScanTelemetry(){if(scanTelemetry&&!scanTelemetry.finishedAt)scanTelemetry.finishedAt=Date.now();stopTelemetryTimer();renderScanTelemetry();}
   function renderScanTelemetry(){
@@ -215,7 +231,22 @@
     const liveChecked=activeScan&&scanTelemetry?Math.min(total,Math.max(storedChecked,scanTelemetry.baseChecked+scanTelemetry.settled)):storedChecked;const remaining=Math.max(0,total-liveChecked);
     const now=scanTelemetry?.finishedAt||Date.now();const elapsed=scanTelemetry?Math.max(0,(now-scanTelemetry.startedAt)/1000):0;let rolling=0,average=0;
     if(scanTelemetry){const windowSeconds=Math.max(1,Math.min(10,elapsed||1));scanTelemetry.samples=scanTelemetry.samples.filter(at=>now-at<=10000);rolling=scanTelemetry.samples.length/windowSeconds;average=elapsed>0?scanTelemetry.settled/elapsed:0;}
-    const rate=rolling>0?rolling:average;const eta=remaining===0&&total>0?"Done":rate>0?durationLabel(remaining/rate):"—";const diag=window.P2K_API_CLIENT?.diagnostics?.()||{};const gatewayRate=Math.max(0,Number(diag.oauthGatewayLastCps||0));const targetRate=Math.max(0,Number(diag.oauthGatewayRateTarget||0));
+    const rate=activeScan ? rolling : average;const eta=remaining===0&&total>0?"Done":rate>0?durationLabel(remaining/rate):"—";const diag=window.P2K_API_CLIENT?.diagnostics?.()||{};const gatewayRate=Math.max(0,Number(diag.oauthGatewayLastCps||0));const targetRate=Math.max(0,Number(diag.oauthGatewayRateTarget||0));
+    const activity = $("recruitmentScanActivity");
+    if (activity) {
+      const saved = `${storedChecked.toLocaleString()} saved`;
+      const cooldown = Math.max(0, Number(diag.oauthGatewayNotBeforeMs || 0) - now);
+      const phase = scanControl?.phase;
+      const message = !activeScan ? saved
+        : phase === "releasing" ? "Releasing scan lock · " + saved
+        : scanControl?.pauseRequested ? "Pausing · saving evaluated candidates · " + saved
+        : phase === "checkpoint" || scanControl?.checkpointStarted ? "Saving checkpoint · " + saved
+        : phase === "membership" ? "Preparing membership · " + saved
+        : phase === "oauth" ? "Connecting to Chess.com OAuth · " + saved
+        : cooldown > 0 ? `Waiting for OAuth cooldown · ${Math.ceil(cooldown / 1000)} s · ${saved}`
+        : "Checking candidates · " + saved;
+      if (activity.textContent !== message) activity.textContent = message;
+    }
     if($("recruitmentMetricChecked"))$("recruitmentMetricChecked").textContent=liveChecked.toLocaleString("en-GB");
     if($("recruitmentMetricRemaining"))$("recruitmentMetricRemaining").textContent=remaining.toLocaleString("en-GB");
     if($("recruitmentMetricRate"))$("recruitmentMetricRate").textContent=rate>0?rate.toFixed(rate<10?2:1):"—";
@@ -224,7 +255,7 @@
     if($("recruitmentMetricEtaNote"))$("recruitmentMetricEtaNote").textContent=scanTelemetry?`Elapsed ${durationLabel(elapsed)}`:"Elapsed —";
     if($("recruitmentMetricOauth"))$("recruitmentMetricOauth").textContent=diag.oauthBearerMode?(gatewayRate>0?`${gatewayRate.toFixed(1)} req/s`:"OAuth"):"Not active";
     if($("recruitmentMetricOauthNote"))$("recruitmentMetricOauthNote").textContent=diag.oauthBearerMode?`Shared gateway · target ${targetRate>0?targetRate.toFixed(1):"adaptive"} req/s`:"OAuth Bearer required";
-    if($("recruitmentProgressBar")&&total)$("recruitmentProgressBar").style.width=`${Math.min(100,liveChecked*100/total)}%`;
+    if($("recruitmentProgressBar")&&total&&scanControl?.phase!=="membership")$("recruitmentProgressBar").style.width=`${Math.min(100,liveChecked*100/total)}%`;
   }
 
   function displayDays(value) {
@@ -257,13 +288,13 @@
       <div class="p2k-recruitment-native-head"><div><h3 id="recruitmentDetailTitle">New analysis</h3><p id="recruitmentDetailMeta"></p></div><button id="recruitmentClose" class="dashboard-button is-secondary" type="button">Close analysis</button></div>
       <div class="p2k-recruitment-field"><label for="recruitmentName">Analysis name</label><input class="p2k-recruitment-input" id="recruitmentName" maxlength="120" placeholder="e.g. December Daily recruitment"></div>
       <div class="p2k-recruitment-native-grid">
-        <fieldset><legend>Candidate list</legend><div class="p2k-recruitment-field"><label for="recruitmentCandidates">Usernames or Chess.com player URLs</label><textarea class="p2k-recruitment-textarea" id="recruitmentCandidates" spellcheck="false" placeholder="candidate_alpha&#10;https://www.chess.com/member/candidate_beta"></textarea></div><div id="recruitmentSavedStatus" class="p2k-recruitment-help"></div><div class="p2k-recruitment-help">Up to 100,000 unique usernames per analysis. Existing analyses are never merged automatically.</div></fieldset>
+        <fieldset><legend>Candidate list</legend><div class="p2k-recruitment-field"><label for="recruitmentCandidates">Usernames or Chess.com player URLs</label><textarea class="p2k-recruitment-textarea" id="recruitmentCandidates" spellcheck="false" placeholder="candidate_alpha&#10;https://www.chess.com/member/candidate_beta"></textarea></div><div id="recruitmentSavedStatus" class="p2k-recruitment-help"></div><button id="recruitmentLoadCandidates" class="dashboard-button is-secondary" type="button" hidden>Load saved candidates</button><div class="p2k-recruitment-help">Up to 100,000 unique usernames per analysis. Existing analyses are never merged automatically.</div></fieldset>
         <fieldset><legend>Eligibility settings</legend><div class="p2k-recruitment-criteria">${criteriaMarkup()}</div><div class="p2k-recruitment-checks"><label><input type="checkbox" checked disabled> Exclude current P2K members.</label><label><input id="recruitmentExcludeFormer" type="checkbox"> Exclude former P2K members as well.</label><label><input type="checkbox" checked disabled> Reject closed / unavailable accounts automatically.</label></div><div class="p2k-recruitment-help">Empty numeric fields mean “doesn’t matter”. Criteria and candidates are immutable once a scan has started. Duplicate to change them.</div></fieldset>
       </div>
       <div class="p2k-recruitment-actions"><button class="dashboard-button" id="recruitmentSaveDraft" type="button">Save draft</button><button class="dashboard-button" id="recruitmentStart" type="button">Start analysis</button><button class="dashboard-button is-secondary" id="recruitmentPause" type="button" disabled>Pause</button><button class="dashboard-button is-secondary" id="recruitmentRetry" type="button">Retry API errors</button><button class="dashboard-button is-secondary" id="recruitmentDuplicate" type="button">Duplicate</button><button class="dashboard-button is-secondary" id="recruitmentDelete" type="button">Delete analysis</button></div>
-      <div class="p2k-recruitment-summary"><div><span>Candidates</span><strong id="recruitmentMetricTotal">0</strong></div><div><span>Checked</span><strong id="recruitmentMetricChecked">0</strong></div><div><span>Selected</span><strong id="recruitmentMetricSelected">0</strong></div><div><span>Errors / unavailable</span><strong id="recruitmentMetricErrors">0</strong></div><div><span>Remaining</span><strong id="recruitmentMetricRemaining">0</strong></div><div><span>Candidates / second</span><strong id="recruitmentMetricRate">—</strong><small id="recruitmentMetricRateNote">Rolling 10 s</small></div><div><span>ETA</span><strong id="recruitmentMetricEta">—</strong><small id="recruitmentMetricEtaNote">Elapsed —</small></div><div><span>OAuth gateway</span><strong id="recruitmentMetricOauth">—</strong><small id="recruitmentMetricOauthNote">Shared full-throttle transport</small></div></div>
+      <div class="p2k-recruitment-summary"><div><span>Candidates</span><strong id="recruitmentMetricTotal">0</strong></div><div><span>Evaluated</span><strong id="recruitmentMetricChecked">0</strong></div><div><span>Selected</span><strong id="recruitmentMetricSelected">0</strong></div><div><span>Errors / unavailable</span><strong id="recruitmentMetricErrors">0</strong></div><div><span>Remaining</span><strong id="recruitmentMetricRemaining">0</strong></div><div><span>Candidates / second</span><strong id="recruitmentMetricRate">—</strong><small id="recruitmentMetricRateNote">Rolling 10 s</small></div><div><span>ETA</span><strong id="recruitmentMetricEta">—</strong><small id="recruitmentMetricEtaNote">Elapsed —</small></div><div><span>OAuth gateway</span><strong id="recruitmentMetricOauth">—</strong><small id="recruitmentMetricOauthNote">Shared full-throttle transport</small></div></div>
       
-      <div class="p2k-recruitment-progress"><span id="recruitmentProgressBar"></span></div>
+      <div class="p2k-recruitment-progress"><span id="recruitmentProgressBar"></span></div><p id="recruitmentScanActivity" class="p2k-recruitment-help" role="status"></p>
       <div class="p2k-recruitment-actions"><input class="p2k-recruitment-input" id="recruitmentResultSearch" type="search" style="max-width:240px" placeholder="Find username" aria-label="Find username"><select class="p2k-recruitment-input" style="max-width:180px" id="recruitmentResultFilter" aria-label="Result decision"><option value="all">All evaluated</option><option value="selected">Selected</option><option value="rejected">Rejected</option><option value="error">API errors</option><option value="pending">Pending</option></select><button class="dashboard-button is-secondary" id="recruitmentCsv" type="button">Selected CSV</button><button class="dashboard-button is-secondary" id="recruitmentCsvAll" type="button">All evaluated CSV</button></div>
       <div class="p2k-recruitment-table-wrap"><table class="p2k-recruitment-table"><thead><tr><th>Candidate</th><th>Decision</th><th>Daily rating</th><th>RD</th><th>Timeout %</th><th>Current games</th><th>Completed games</th><th>Move time (s)</th><th>Last online</th><th>Account age</th><th>P2K state</th><th>Reason</th></tr></thead><tbody id="recruitmentRows"><tr><td colspan="12">No scan results yet.</td></tr></tbody></table></div>
       <div class="p2k-recruitment-actions"><button id="recruitmentResultPrev" class="dashboard-button is-secondary" type="button">Previous</button><span id="recruitmentRowsNote" class="p2k-recruitment-help"></span><button id="recruitmentResultNext" class="dashboard-button is-secondary" type="button">Next</button></div>
@@ -293,13 +324,20 @@
     const blocked = busy || activeScan;
     const locked = run?.status === "running";
     const draft = composing || run?.status === "draft";
-    const allowEdit = draft && !blocked;
+    const candidatesReady = composing || Array.isArray(run?.candidates);
+    const allowEdit = draft && !blocked && candidatesReady;
+    const loadButton = $("recruitmentLoadCandidates");
+    if (loadButton) {
+      loadButton.hidden = !run || candidatesReady;
+      loadButton.disabled = blocked || candidateLoad;
+      loadButton.textContent = candidateLoad ? "Loading candidates…" : "Load saved candidates";
+    }
     const disabled = (id,value) => { if ($(id)) $(id).disabled=Boolean(value); };
     for (const id of ["recruitmentName","recruitmentCandidates","recruitmentMinRating","recruitmentMaxRating","recruitmentMaxTimeout","recruitmentMaxRd","recruitmentMinGames","recruitmentMaxGames","recruitmentMinCompleted","recruitmentMaxOffline","recruitmentMaxSpm","recruitmentMinAge","recruitmentExcludeFormer"]) disabled(id,!allowEdit);
     disabled("recruitmentNew",blocked);
     disabled("recruitmentClose",blocked);
     disabled("recruitmentSaveDraft",!allowEdit);
-    disabled("recruitmentStart",blocked||locked||(!draft&&!Number(run?.summary?.pending)));
+    disabled("recruitmentStart",blocked||locked||(draft?!candidatesReady:!Number(run?.summary?.pending)));
     disabled("recruitmentPause",!activeScan||Boolean(scanControl?.pauseRequested));
     disabled("recruitmentRetry",blocked||locked||!Number(run?.summary?.errors));
     disabled("recruitmentDuplicate",blocked||!run);
@@ -307,10 +345,17 @@
     disabled("recruitmentCsv",!Number(run?.summary?.selected));
     disabled("recruitmentCsvAll",!Number(run?.summary?.checked));
     if ($("recruitmentStart")) {
-      $("recruitmentStart").textContent=locked&&!activeScan?"Waiting for scan lock…":draft?"Start analysis":"Resume analysis";
+      $("recruitmentStart").textContent=operation?.id==="recruitmentStart"?operation.label:locked&&!activeScan?"Waiting for scan lock…":draft?"Start analysis":"Resume analysis";
       $("recruitmentStart").title=locked&&!activeScan?"Another page owns this scan. The page checks automatically when it becomes available.":"";
     }
-    document.querySelectorAll("[data-recruitment-open]").forEach(button=>{button.disabled=blocked;});
+    for (const [id, label] of [["recruitmentSaveDraft","Save draft"],["recruitmentRetry","Retry API errors"],["recruitmentDuplicate","Duplicate"],["recruitmentDelete","Delete analysis"],["recruitmentPause","Pause"]]) {
+      if ($(id)) $(id).textContent = operation?.id === id ? operation.label
+        : id === "recruitmentPause" && scanControl?.pauseRequested ? "Pausing…" : label;
+    }
+    document.querySelectorAll("[data-recruitment-open]").forEach(button=>{
+      button.disabled=blocked;
+      button.textContent = operation?.openId === button.dataset.recruitmentOpen ? "Opening…" : "Open";
+    });
   }
   function renderRun(run = adminState.run) {
     adminState.run=run||null;
@@ -335,7 +380,7 @@
     $("recruitmentListPrev").disabled=list.page<=1;
     $("recruitmentListNext").disabled=list.page>=list.pages;
     $("recruitmentActiveNote").textContent=list.active?"Active: "+list.active.name+" · lease until "+localDate(Number(list.active.lease_until)*1000):"No active scan";
-    $("recruitmentAnalysisRows").querySelectorAll("[data-recruitment-open]").forEach(button=>button.addEventListener("click",()=>void guarded(()=>openAnalysis(button.dataset.recruitmentOpen))));
+    $("recruitmentAnalysisRows").querySelectorAll("[data-recruitment-open]").forEach(button=>button.addEventListener("click",()=>void guarded(()=>openAnalysis(button.dataset.recruitmentOpen),{openId:button.dataset.recruitmentOpen,label:"Opening analysis…"})));
     syncControls();
   }
   async function loadList() {
@@ -355,12 +400,61 @@
     $("recruitmentResultPrev").disabled=!page||page.page<=1;
     $("recruitmentResultNext").disabled=!page||page.page>=page.pages;
   }
-  async function loadResults() {
-    const id=adminState.run?.id,request=++resultRequest;
-    if(!id){renderResultsPage(null);return;}
-    const payload=await server("results",{params:{id,page:resultPage,size:RESULT_PAGE_SIZE,filter:$("recruitmentResultFilter")?.value||"all",search:$("recruitmentResultSearch")?.value||""}});
-    if(request!==resultRequest||adminState.run?.id!==id)return;
-    resultPage=payload.results.page;renderResultsPage(payload.results);
+  function loadResults() {
+    resultRequest++;
+    if (!resultLoad) {
+      resultRefreshPending = false;
+      resultLoad = refreshResultPages().finally(() => {
+        resultLoad = null;
+        if (resultRefreshPending) scheduleResultsRefresh();
+      });
+    }
+    return resultLoad;
+  }
+  async function refreshResultPages() {
+    let request;
+    do {
+      request = resultRequest;
+      const id = adminState.run?.id;
+      if (!id) { renderResultsPage(null); return; }
+      if ($("recruitmentRowsNote")) $("recruitmentRowsNote").textContent = "Loading results…";
+      try {
+        const payload = await server("results", {params:{id,page:resultPage,size:RESULT_PAGE_SIZE,filter:$("recruitmentResultFilter")?.value||"all",search:$("recruitmentResultSearch")?.value||""}});
+        if (request === resultRequest && adminState.run?.id === id) {
+          resultPage = payload.results.page;
+          renderResultsPage(payload.results);
+        }
+      } catch (error) {
+        if (request === resultRequest && adminState.run?.id === id) {
+          if ($("recruitmentRowsNote")) $("recruitmentRowsNote").textContent = error.message;
+          throw error;
+        }
+      }
+    } while (request !== resultRequest);
+  }
+  function scheduleResultsRefresh() {
+    if (resultRefreshTimer || !isRecruitmentRoute() || !$("recruitmentRows")) return;
+    resultRefreshTimer = window.setTimeout(() => {
+      resultRefreshTimer = 0;
+      if (resultLoad) resultRefreshPending = true;
+      else void loadResults().catch(()=>{});
+    }, RESULT_REFRESH_MS);
+  }
+  async function loadSavedCandidates(id = adminState.run?.id) {
+    if (!id || candidateLoad) return;
+    candidateLoad = true;
+    syncControls();
+    try {
+      const payload = await server("detail", {params:{id,candidates:1}});
+      if (adminState.run?.id !== id) return;
+      const candidates = payload.run.candidates;
+      if (!Array.isArray(candidates)) throw new Error("The saved candidate list was unavailable.");
+      adminState.run.candidates = candidates;
+      if ($("recruitmentCandidates")) $("recruitmentCandidates").value = candidates.join("\n");
+    } finally {
+      candidateLoad = false;
+      syncControls();
+    }
   }
   function populateAnalysis(run) {
     composing=false;clearScanTelemetry();adminState.run=run;
@@ -402,9 +496,15 @@
     }finally{recoveryPollBusy=false;}
   }
   async function openAnalysis(id) {
-    const payload=await server("detail",{params:{id,candidates:1}});
-    populateAnalysis(payload.run);await loadResults();
+    const payload = await server("detail", {params:{id}});
+    populateAnalysis(payload.run);
+    renderResultsPage(null);
     setStatus(describeObservedRun(payload.run));
+    void loadResults().catch(()=>{});
+    if (payload.run.status === "draft") {
+      try { await loadSavedCandidates(id); }
+      catch (error) { if (adminState.run?.id === id) setStatus(error.message, true); }
+    }
   }
   function newAnalysis() {
     composing=true;adminState.run=null;clearScanTelemetry();
@@ -413,17 +513,19 @@
     renderRun(null);renderResultsPage(null);setStatus("Enter a name and candidate list, then save or start this independent analysis.");
     $("recruitmentName").focus();
   }
-  async function guarded(work) {
+  async function guarded(work, action = null) {
     if(busy||activeScan)return;
-    busy=true;syncControls();
+    busy=true;operation=action;syncControls();
+    if (action) setStatus(action.label);
     try{await work();}catch(error){setStatus(error?.message||String(error),true);}
-    finally{busy=false;syncControls();}
+    finally{busy=false;operation=null;syncControls();}
   }
   async function saveDraft() {
     const run=adminState.run;
     if(!composing&&run?.status!=="draft")return run;
+    if (run && !Array.isArray(run.candidates)) throw new Error("Load the saved candidates before changing this draft.");
     const payload=await server(run?"update-draft":"create",{method:"POST",body:{id:run?.id,name:$("recruitmentName").value,candidates:$("recruitmentCandidates").value,criteria:criteriaFromForm()}});
-    populateAnalysis(payload.run);await loadList();await loadResults();
+    populateAnalysis(payload.run);void loadList().catch(()=>{});void loadResults().catch(()=>{});
     setStatus("Draft saved · "+Number(payload.run.summary.total).toLocaleString()+" unique candidates.");return payload.run;
   }
 
@@ -502,7 +604,7 @@
     const run=claim.run,pending=claim.pending||[],generation=++scanGeneration;
     activeScan=true;adminState.run={...adminState.run,...run};
     const controller=new AbortController();
-    const control={id:run.id,lease:claim.lease,pauseRequested:false,controller,failure:null};
+    const control={id:run.id,lease:claim.lease,pauseRequested:false,controller,failure:null,phase:"membership",checkpointStarted:false};
     scanControl=control;scanAbortController=controller;
     const buffer=[];let chain=Promise.resolve(),inFlight=0,stopped=false,heartbeatBusy=false;
     const fail=error=>{if(!control.failure)control.failure=error;controller.abort();};
@@ -514,11 +616,13 @@
         chain=chain.then(async()=>{
           try{
             if(control.failure)return;
+            control.checkpointStarted=true;
+            renderScanTelemetry();
             const payload=await server("checkpoint",{method:"POST",body:{...leaseBody,results:batch}});
             updateRun(payload.run);
-            void loadResults().catch(()=>{});
-          }catch(error){fail(error);}
-          finally{inFlight--;}
+            scheduleResultsRefresh();
+          }catch(error){fail(new Error("Checkpoint save failed: "+error.message));}
+          finally{control.checkpointStarted=false;inFlight--;renderScanTelemetry();}
         });
       }
       return chain;
@@ -536,10 +640,12 @@
       setStatus("Preparing Green membership · 0 / "+pending.length.toLocaleString()+" candidates…");
       const membership=await loadMembershipStates(pending,generation);
       if(!control.pauseRequested&&!control.failure){
+        control.phase="oauth";renderScanTelemetry();
         if(window.P2K_REAL_OAUTH_READY)await window.P2K_REAL_OAUTH_READY;
+        if (control.pauseRequested || control.failure) return;
         const api=window.P2K_API_CLIENT,diag=api?.diagnostics?.()||{};
         if(!api?.processPriority||!api?.json||diag.oauthBearerMode!==true)throw Error("Recruitment requires the authenticated OAuth Bearer API scheduler. Log in with Chess.com and retry.");
-        setStatus("Scanning · OAuth Bearer scheduler · incremental secured checkpoints.");
+        control.phase="scanning";setStatus("Scanning · results are saved in checkpoints.");
         await api.processPriority(pending,async username=>{
           if(controller.signal.aborted)throw new DOMException("Scan paused","AbortError");
           const row=await scanCandidate(username,membership.get(text(username).toLowerCase())||"none",run.criteria||{},controller.signal);
@@ -555,20 +661,26 @@
     }catch(error){if(!controller.signal.aborted)fail(error);}
     finally{
       clearInterval(periodic);
+      control.phase="checkpoint";renderScanTelemetry();
       if(!control.failure)await flush(true);
       else await chain;
       stopped=true;clearInterval(heartbeat);
+      control.phase="releasing";renderScanTelemetry();
       try{
         if(adminState.run?.status!=="completed"){
           const payload=await server("pause",{method:"POST",body:leaseBody});
           updateRun(payload.run);
         }
       }catch(error){if(!control.failure)control.failure=error;}
+      if (control.failure) {
+        try { updateRun((await server("detail",{params:{id:run.id}})).run); }
+        catch (_) { /* Ownership is checked again by the visible-page polling. */ }
+      }
       activeScan=false;scanAbortController=null;scanControl=null;finishScanTelemetry();
-      try{
-        const payload=await server("detail",{params:{id:run.id}});
-        updateRun(payload.run);await loadList();await loadResults();
-      }catch(error){if(!control.failure)control.failure=error;}
+      window.clearTimeout(resultRefreshTimer);resultRefreshTimer=0;
+      void loadList().catch(()=>{});
+      resultRefreshPending = false;
+      void loadResults().catch(()=>{});
       renderRun();
       if(control.failure)setStatus("Scan interrupted: "+(control.failure.message||control.failure)+". Saved checkpoints are retained; resume pending candidates.",true);
       else setStatus(statusLabel(adminState.run)+" · "+Number(adminState.run?.summary?.checked||0).toLocaleString()+" checked · "+Number(adminState.run?.summary?.pending||0).toLocaleString()+" pending.");
@@ -577,14 +689,25 @@
 
   async function startScan() {
     if(busy||activeScan)return;
-    busy=true;syncControls();let claim=null;
+    busy=true;
+    operation={id:"recruitmentStart",label:"Starting…"};
+    syncControls();setStatus("Preparing scan · requesting ownership…");
+    let claim=null;
     try{
       const run=await saveDraft();
       if(!run)throw Error("Create or open an analysis first.");
+      setStatus("Starting analysis · requesting scan ownership…");
       claim=await server("resume",{method:"POST",body:{id:run.id}});
       activeScan=true;adminState.run={...adminState.run,...claim.run};
-    }catch(error){setStatus(error?.message||String(error),true);}
-    finally{busy=false;syncControls();}
+    }catch(error){
+      setStatus(error?.message||String(error),true);
+      if (error?.code === "REQUEST_TIMEOUT" && adminState.run?.id) {
+        const id = adminState.run.id;
+        try { renderRun({...adminState.run,...(await server("detail",{params:{id}})).run}); }
+        catch (_) { void loadList().catch(()=>{}); }
+      }
+    }
+    finally{busy=false;operation=null;syncControls();}
     if(claim)await runScan(claim);
   }
   function pauseScan(){
@@ -599,33 +722,43 @@
   }
   function bindRecruitment(){
     let listTimer=0,resultTimer=0;
-    const refreshList=()=>loadList().catch(error=>setStatus(error?.message||String(error),true));
-    const refreshResults=()=>loadResults().catch(error=>setStatus(error?.message||String(error),true));
+    const refreshList=async()=>{
+      const button=$("recruitmentRefresh");
+      if(button){button.disabled=true;button.textContent="Refreshing…";}
+      try{await loadList();}
+      catch(error){if($("recruitmentActiveNote"))$("recruitmentActiveNote").textContent=error.message;}
+      finally{if(button){button.disabled=false;button.textContent="Refresh list";}}
+    };
+    const refreshResults=()=>loadResults().catch(()=>{});
     $("recruitmentNew")?.addEventListener("click",()=>{if(!busy&&!activeScan)newAnalysis();});
     $("recruitmentClose")?.addEventListener("click",()=>{if(busy||activeScan)return;composing=false;adminState.run=null;clearScanTelemetry();renderRun(null);setStatus("Choose an analysis or create a new one.");});
-    $("recruitmentRefresh")?.addEventListener("click",()=>{void refreshList();if(adminState.run&&!activeScan&&!busy)void guarded(()=>openAnalysis(adminState.run.id));});
+    $("recruitmentRefresh")?.addEventListener("click",()=>void refreshList());
     $("recruitmentAnalysisSearch")?.addEventListener("input",()=>{clearTimeout(listTimer);listPage=1;listTimer=setTimeout(refreshList,250);});
     $("recruitmentListPrev")?.addEventListener("click",()=>{listPage=Math.max(1,listPage-1);void refreshList();});
     $("recruitmentListNext")?.addEventListener("click",()=>{listPage++;void refreshList();});
-    $("recruitmentSaveDraft")?.addEventListener("click",()=>void guarded(saveDraft));
+    $("recruitmentLoadCandidates")?.addEventListener("click",()=>void loadSavedCandidates().catch(error=>setStatus(error.message,true)));
+    $("recruitmentSaveDraft")?.addEventListener("click",()=>void guarded(saveDraft,{id:"recruitmentSaveDraft",label:"Saving draft…"}));
     $("recruitmentStart")?.addEventListener("click",()=>void startScan());
     $("recruitmentPause")?.addEventListener("click",pauseScan);
     $("recruitmentRetry")?.addEventListener("click",()=>void guarded(async()=>{
       const id=adminState.run?.id;if(!id)return;
       const payload=await server("retry-errors",{method:"POST",body:{id}});
       clearScanTelemetry();renderRun({...adminState.run,...payload.run});await loadList();await loadResults();setStatus("API errors returned to pending. Resume this analysis to retry only pending candidates.");
-    }));
+    },{id:"recruitmentRetry",label:"Preparing retries…"}));
     $("recruitmentDuplicate")?.addEventListener("click",()=>void guarded(async()=>{
       const run=adminState.run;if(!run)return;
-      const name=window.prompt("Name of the new analysis",("Copy of "+run.name).slice(0,120));if(name===null)return;
+      const name=window.prompt("Name of the new analysis",("Copy of "+run.name).slice(0,120));
+      if(name===null){setStatus(describeObservedRun(run));return;}
       const payload=await server("duplicate",{method:"POST",body:{id:run.id,name}});
       populateAnalysis(payload.run);await loadList();await loadResults();setStatus("Independent draft created. Edit candidates or criteria before starting.");
-    }));
+    },{id:"recruitmentDuplicate",label:"Duplicating…"}));
     $("recruitmentDelete")?.addEventListener("click",()=>void guarded(async()=>{
-      const run=adminState.run;if(!run||!window.confirm('Permanently delete analysis "'+run.name+'" and its results? Other analyses are unaffected.'))return;
+      const run=adminState.run;
+      if(!run)return;
+      if(!window.confirm('Permanently delete analysis "'+run.name+'" and its results? Other analyses are unaffected.')){setStatus(describeObservedRun(run));return;}
       await server("delete",{method:"POST",body:{id:run.id,confirm:true}});
       composing=false;adminState.run=null;clearScanTelemetry();renderRun(null);await loadList();setStatus("Analysis deleted.");
-    }));
+    },{id:"recruitmentDelete",label:"Deleting…"}));
     $("recruitmentResultFilter")?.addEventListener("change",()=>{resultPage=1;void refreshResults();});
     $("recruitmentResultSearch")?.addEventListener("input",()=>{clearTimeout(resultTimer);resultPage=1;resultTimer=setTimeout(refreshResults,250);});
     $("recruitmentResultPrev")?.addEventListener("click",()=>{resultPage=Math.max(1,resultPage-1);void refreshResults();});
