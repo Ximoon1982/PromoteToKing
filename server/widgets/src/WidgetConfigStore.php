@@ -35,7 +35,7 @@ final class WidgetConfigStore {
             'recruitment-radar'=>['window'=>'48h','limit'=>4],
             'trophy-spotlight'=>['mode'=>'latest'],
             'rivalry-spotlight'=>['opponent'=>'','limit'=>6],
-            'club-progress'=>['lowerReferencePoints'=>'','lowerReferenceLabel'=>'','upperReferencePoints'=>'','upperReferenceLabel'=>'','upperReferenceMode'=>'manual','lppmWindow'=>'90d'],
+            'club-progress'=>['lowerReferencePoints'=>'','lowerReferenceLabel'=>'','upperReferencePoints'=>'','upperReferenceLabel'=>'','upperReferenceMode'=>'manual','lppmWindow'=>'90d','showTodayLine'=>false],
             'around-the-world'=>['metric'=>'matches','limit'=>8],
             'player-spotlight'=>['limit'=>5,'showArena'=>true,'showMedals'=>true],
             'tournament-winners'=>['medalPageSize'=>3],

@@ -21,6 +21,8 @@ try:
         browser=pw.chromium.launch(executable_path=shutil.which('google-chrome') or shutil.which('chromium'),headless=True,args=['--no-sandbox'])
         for theme,touch,mode,window in [('dark',False,'lppm','90d'),('light',True,'lppm','90d'),('dark',False,'lppm','30d'),('dark',False,'lppm','7d'),('dark',False,'lppm','6m'),('dark',False,'manual','90d'),('dark',False,'fallback','90d')]:
             page=browser.new_page(viewport={'width':390,'height':650},has_touch=touch,is_mobile=touch)
+            page.clock.set_fixed_time(datetime(2026,11,30,12,tzinfo=timezone.utc))
+            show_today=(theme=='dark' and window in ('90d','7d'))
             errors=[];requests=[];page.on('pageerror',lambda e:errors.append(str(e)))
             def route(r):
                 u=r.request.url
@@ -29,7 +31,7 @@ try:
                 if not u.startswith(origin):return r.abort()
                 if u.endswith('/frame-fixture'):return r.fulfill(content_type='text/html',body='<meta name="viewport" content="width=device-width,initial-scale=1"><iframe width="260" height="430" style="border:0" src="/widget-fixture"></iframe>')
                 if u.endswith('/widget-fixture'):return r.fulfill(content_type='text/html',body=page_html(theme))
-                if 'api.php?action=config' in u:return r.fulfill(json={'ok':True,'settings':{'enabled':True,'title':'Grinding the leaderboard','upperReferenceMode':'manual' if mode=='manual' else 'lppm','lppmWindow':window,'upperReferencePoints':'455000','upperReferenceLabel':'#9'}})
+                if 'api.php?action=config' in u:return r.fulfill(json={'ok':True,'settings':{'enabled':True,'title':'Grinding the leaderboard','upperReferenceMode':'manual' if mode=='manual' else 'lppm','lppmWindow':window,'upperReferencePoints':'455000','upperReferenceLabel':'#9','showTodayLine':show_today}})
                 if 'team-insights.php?section=progression' in u:return r.fulfill(json={'ok':True,'data':{'graphs':{'scoreProgression':{'actual':actual}}}})
                 if 'lppm-data.php' in u:
                     requests.append(u)
@@ -41,7 +43,12 @@ try:
             expect(frame.locator('#p2kwStatus')).to_have_text('Manual fallback' if mode=='fallback' else 'LIVE')
             box=chart.bounding_box();assert abs(box['width']-box['height'])<=1
             root=frame.locator('.p2kw-root').bounding_box();assert root['height']==430 and root['width']==260
+            assert chart.locator('.p2kw-progress-today').count()==int(show_today)
             if mode=='lppm':
+                below=[c['slug'] for c in models[window]['clubs'] if c['rank']>models[window]['own']['rank']]
+                for slug in below:assert not chart.locator('[data-lppm-club="'+slug+'"]').count()
+                for el in chart.locator('[data-lppm-phase="reconstructed"],[data-lppm-phase="observed"]').all():assert el.get_attribute('stroke-dasharray') is None
+                for el in chart.locator('[data-lppm-phase="forecast"]').all():assert el.get_attribute('stroke-dasharray')=='5 4'
                 assert requests and requests[0].endswith('window='+window)
                 target=models[window]['next'];assert target
                 avatar=frame.locator('a[data-lppm-club="'+target['slug']+'"]')

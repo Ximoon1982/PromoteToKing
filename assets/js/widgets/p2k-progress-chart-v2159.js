@@ -25,7 +25,16 @@
  }
  function dateOf(day){return new Date(Math.round(day)*MS).toISOString().slice(0,10)}
  function formatDate(day){return new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"}).format(new Date(day*MS))}
- function render(raw,settings={},logoUrl=""){
+ // Daily history uses calendar dates encoded as UTC-midnight day coordinates.
+ // Derive today's calendar date in the viewer's timezone (including DST).
+ function todayMarker(settings,now,start,end,x,top,bottom){
+   if(settings.showTodayLine!==true)return "";
+   const today=Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())/MS;
+   if(!Number.isFinite(today)||today<start||today>end)return "";
+   const px=x(today).toFixed(2);
+   return '<path class="p2kw-progress-today" d="M'+px+' '+top+'V'+bottom+'" stroke="var(--muted)" stroke-width=".65" opacity=".8" fill="none" pointer-events="none"/>';
+ }
+ function render(raw,settings={},logoUrl="",now=new Date()){
    const all=normalize(raw);
    if(all.length<2)return {svg:"",message:"Historical club points are not yet available.",last:null,forecast:null};
    const current=all.at(-1),history=all.filter(p=>p.day>=current.day-89);
@@ -86,7 +95,7 @@
    const logo=logoUrl?'<image href="'+xml(logoUrl)+'" x="0" y="0" width="256" height="256" opacity="1" preserveAspectRatio="xMidYMid meet"/>':"";
    const svg='<svg class="p2kw-progress-chart" viewBox="0 0 256 256" role="img" aria-label="Historical club points with distinct blue projection and reference targets" xmlns="http://www.w3.org/2000/svg">'+
      '<rect x="0.75" y="0.75" width="254.5" height="254.5" fill="var(--card)"/>'+logo+
-     ticks+refs+
+     ticks+refs+todayMarker(settings,now,visibleStart,xEnd,x,top,bottom)+
      '<path d="'+ppath+'" fill="none" stroke="var(--card)" stroke-width="5.4" opacity=".85" stroke-linecap="round" stroke-linejoin="round"/>'+
      '<path d="'+ppath+'" fill="none" stroke="var(--gold)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>'+
      futureLine+
@@ -100,7 +109,7 @@
    // The absence of positive recent growth is not presented as a fake forecast.
    return {svg,message,last:current.value,forecast:forecastDay?dateOf(forecastDay):null,historyCount:history.length};
  }
- function renderLppm(raw,settings,logoUrl,model){
+ function renderLppm(raw,settings,logoUrl,model,now=new Date()){
    const all=normalize(raw),own=model?.own,next=model?.next;
    if(!own||!next||!Number.isFinite(own.rate)||!Number.isFinite(next.days)||next.days<=0||all.length<2)return null;
    const start=model.start/MS*1000,anchor=model.anchor/MS*1000,end=anchor+next.days*1.04;
@@ -131,22 +140,22 @@
    }
    const lines=[];
    for(const c of model.clubs||[]){
-     if(!slugOk(c.slug)||c.slug===own.slug)continue;
+     if(!slugOk(c.slug)||c.slug===own.slug||!(Number(c.rank)<Number(own.rank)))continue;
      const segments=[];
-     for(const [key,dash] of [['reconstructed','2 3'],['observed','']]){
+     for(const [key,dash] of [['reconstructed',''],['observed','']]){
        const ps=(c[key]||[]).filter(p=>Array.isArray(p)&&Number.isFinite(p[0])&&Number.isFinite(p[1])).map(p=>[p[0]/86400,p[1]]);
        // Split actual observations on gaps rather than interpolate across missing samples.
-       if(key==='observed'){let chunk=[];for(const p of ps){if(chunk.length&&p[0]-chunk.at(-1)[0]>.501){segments.push({ps:chunk,dash});chunk=[];}chunk.push(p);}if(chunk.length)segments.push({ps:chunk,dash});}
-       else if(ps.length)segments.push({ps,dash});
+       if(key==='observed'){let chunk=[];for(const p of ps){if(chunk.length&&p[0]-chunk.at(-1)[0]>.501){segments.push({ps:chunk,dash,phase:key});chunk=[];}chunk.push(p);}if(chunk.length)segments.push({ps:chunk,dash,phase:key});}
+       else if(ps.length)segments.push({ps,dash,phase:key});
      }
-     if(Number.isFinite(c.rate))segments.push({ps:[[anchor,c.points],[end,c.points+c.rate*(end-anchor)]],dash:'5 4'});
-     else segments.push({ps:[[anchor,c.points]],dash:''});
+     if(Number.isFinite(c.rate))segments.push({ps:[[anchor,c.points],[end,c.points+c.rate*(end-anchor)]],dash:'5 4',phase:'forecast'});
+     else segments.push({ps:[[anchor,c.points]],dash:'',phase:'observed'});
      const visible=segments.map(s=>firstVisible(s.ps)).filter(Boolean).sort((a,b)=>a[0]-b[0])[0];
      if(!visible)continue;
      const objective=c.slug===next.slug,color=objective?'var(--green)':rgb[(c.rank-1)%rgb.length];
      lines.push({club:c,segments,visible,objective,color});
    }
-   const ownSegments=[{ps:history.map(p=>[p.day,p.value]),dash:'',color:'var(--gold)'},{ps:[[anchor,own.points],[end,own.points+own.rate*(end-anchor)]],dash:'5 4',color:'var(--blue)'}];
+   const ownSegments=[{ps:history.map(p=>[p.day,p.value]),dash:'',color:'var(--gold)',phase:'actual'},{ps:[[anchor,own.points],[end,own.points+own.rate*(end-anchor)]],dash:'5 4',color:'var(--blue)',phase:'forecast'}];
    const ownVisible=firstVisible(ownSegments[0].ps)||firstVisible(ownSegments[1].ps);
    if(ownVisible)lines.push({club:own,segments:ownSegments,visible:ownVisible,objective:false,own:true,color:'var(--gold)'});
    // The original logo is unchanged. Data lines remain clipped to the square plot.
@@ -156,7 +165,7 @@
    const ref=lower>0?'<path d="M'+x1+' '+y(lower).toFixed(1)+'H'+x2+'" stroke="var(--gold)" stroke-width="1.25"/><text x="'+(x2-1)+'" y="'+(y(lower)-4).toFixed(1)+'" text-anchor="end" fill="var(--gold)" font-size="9">'+xml(String(settings.lowerReferenceLabel||'').slice(0,14))+'</text>':'';
    const draw=(l,s)=>{if(s.ps.length===1){const p=s.ps[0];return '<circle cx="'+x(p[0]).toFixed(2)+'" cy="'+y(p[1]).toFixed(2)+'" r="2" fill="'+l.color+'" data-lppm-club="'+xml(l.club.slug)+'"/>';}
      const color=s.color||l.color,w=l.own?2.6:l.objective?2:1.15,d=path(s.ps),dash=s.dash?' stroke-dasharray="'+s.dash+'"':'';
-     return '<path d="'+d+'" stroke="var(--card)" stroke-width="'+(w+1.6)+'"'+dash+' opacity=".65" fill="none" pointer-events="none"/><path d="'+d+'" stroke="'+color+'" stroke-width="'+w+'"'+dash+' fill="none" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/><path d="'+d+'" stroke="transparent" stroke-width="9" fill="none" tabindex="0" data-lppm-club="'+xml(l.club.slug)+'" aria-label="'+xml(l.club.name)+'"/>';
+     return '<path d="'+d+'" stroke="var(--card)" stroke-width="'+(w+1.6)+'"'+dash+' opacity=".65" fill="none" pointer-events="none"/><path data-lppm-series="'+xml(l.club.slug)+'" data-lppm-phase="'+s.phase+'" d="'+d+'" stroke="'+color+'" stroke-width="'+w+'"'+dash+' fill="none" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/><path d="'+d+'" stroke="transparent" stroke-width="9" fill="none" tabindex="0" data-lppm-club="'+xml(l.club.slug)+'" aria-label="'+xml(l.club.name)+'"/>';
    };
    const ordered=lines.sort((a,b)=>Number(a.own||a.objective)-Number(b.own||b.objective));
    const trajectories=ordered.map(l=>'<g>'+l.segments.map(s=>draw(l,s)).join('')+'</g>').join('');
@@ -178,7 +187,7 @@
      markers.push('<path d="M'+px.toFixed(1)+' '+py.toFixed(1)+'L'+cx.toFixed(1)+' '+cy.toFixed(1)+'" stroke="'+l.color+'" stroke-width=".65" opacity=".8" pointer-events="none"/><a href="https://www.chess.com/club/'+xml(c.slug)+'" target="_blank" rel="noopener noreferrer" data-lppm-club="'+xml(c.slug)+'" aria-label="'+xml('Open '+c.name)+'"><circle cx="'+cx+'" cy="'+cy+'" r="8" fill="var(--card)" stroke="'+l.color+'" stroke-width="1.2"/><text x="'+cx+'" y="'+(cy+2.6)+'" text-anchor="middle" fill="'+l.color+'" font-size="7.5" font-weight="800">'+initial+'</text>'+icon+'<circle cx="'+cx+'" cy="'+cy+'" r="9" fill="transparent"/></a>');
    }
    const crossing='<circle cx="'+x(anchor+next.days).toFixed(2)+'" cy="'+y(next.points).toFixed(2)+'" r="3.6" fill="var(--green)" stroke="var(--card)" stroke-width="1.2" data-lppm-club="'+xml(next.slug)+'" tabindex="0"/>';
-   const svg='<svg class="p2kw-progress-chart" viewBox="0 0 256 256" role="img" aria-label="Club Points and moving leaderboard objectives" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="p2kw-lppm-plot"><rect x="'+x1+'" y="'+top+'" width="'+(x2-x1)+'" height="'+(bottom-top)+'"/></clipPath></defs><rect x=".75" y=".75" width="254.5" height="254.5" fill="var(--card)"/>'+logo+ticks+ref+'<g clip-path="url(#p2kw-lppm-plot)">'+trajectories+crossing+'</g>'+markers.join('')+'<text x="'+x1+'" y="244" fill="var(--muted)" font-size="9" paint-order="stroke" stroke="var(--card)" stroke-width="2">'+xml(formatDate(start))+'</text><text x="'+x2+'" y="244" text-anchor="end" fill="var(--muted)" font-size="9" paint-order="stroke" stroke="var(--card)" stroke-width="2">'+xml(formatDate(end))+'</text><rect x=".75" y=".75" width="254.5" height="254.5" fill="none" stroke="var(--border)" stroke-width="1.5" pointer-events="none"/></svg>';
+   const svg='<svg class="p2kw-progress-chart" viewBox="0 0 256 256" role="img" aria-label="Club Points and moving leaderboard objectives" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="p2kw-lppm-plot"><rect x="'+x1+'" y="'+top+'" width="'+(x2-x1)+'" height="'+(bottom-top)+'"/></clipPath></defs><rect x=".75" y=".75" width="254.5" height="254.5" fill="var(--card)"/>'+logo+ticks+ref+todayMarker(settings,now,start,end,x,top,bottom)+'<g clip-path="url(#p2kw-lppm-plot)">'+trajectories+crossing+'</g>'+markers.join('')+'<text x="'+x1+'" y="244" fill="var(--muted)" font-size="9" paint-order="stroke" stroke="var(--card)" stroke-width="2">'+xml(formatDate(start))+'</text><text x="'+x2+'" y="244" text-anchor="end" fill="var(--muted)" font-size="9" paint-order="stroke" stroke="var(--card)" stroke-width="2">'+xml(formatDate(end))+'</text><rect x=".75" y=".75" width="254.5" height="254.5" fill="none" stroke="var(--border)" stroke-width="1.5" pointer-events="none"/></svg>';
    return {svg,model,visible:lines.map(l=>l.club.slug),forecast:dateOf(anchor+next.days)};
  }
  function bindLppm(host,result){

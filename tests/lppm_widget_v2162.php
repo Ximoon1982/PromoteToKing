@@ -14,6 +14,9 @@ check(abs($p['own']['rate']-409.5)<.1,'seed rate');
 check($p['next']['name']==='Team Romania','moving objective');
 check($svc->model('30d')['next']['name']==='Let s Be Fair','trend changes objective');
 check(WidgetConfigStore::normalize('club-progress',[])['upperReferenceMode']==='manual','manual default');
+check(WidgetConfigStore::normalize('club-progress',[])['showTodayLine']===false,'today line off by default');
+check(WidgetConfigStore::normalize('club-progress',['showTodayLine'=>true])['showTodayLine']===true,'today line option');
+try{WidgetConfigStore::normalize('club-progress',['showTodayLine'=>'true']);throw new RuntimeException('invalid boolean accepted');}catch(InvalidArgumentException $e){}
 check(WidgetConfigStore::normalize('club-progress',['upperReferenceMode'=>'lppm','lppmWindow'=>'6m'])['lppmWindow']==='6m','new config');
 try{WidgetConfigStore::normalize('club-progress',['lppmWindow'=>'invalid']);throw new RuntimeException('invalid accepted');}catch(InvalidArgumentException $e){}
 $html='<table>';foreach($p['clubs'] as $c){$html.='<tr><td>'.$c['rank'].'</td><td><a href="/club/'.$c['slug'].'"><img src="https://images.chesscomfiles.com/club-test.png">'.htmlspecialchars($c['name']).'</a></td><td>'.$c['wins'].' 50%</td><td>'.$c['draws'].' 10%</td><td>'.$c['losses'].' 40%</td><td>60%</td><td>'.($c['points']+100).'</td></tr>';}
