@@ -132,6 +132,26 @@ async function check() {
   assert.equal(node('recruitmentStart').disabled,false);
   console.log('PASS failed checkpoint preserves the confirmed count and unlocks resume');
 
+  let retries = 0;
+  context.window.setTimeout = (callback, ms) => {
+    if (ms === 500 || ms === 1000) { queueMicrotask(callback); return 0; }
+    const id = ++timerId; timers.set(id,{callback,ms}); return id;
+  };
+  context.window.P2K_TEAM_POINTS_CLIENT.endpointRequest = async (base, options) => {
+    if (options.action === 'checkpoint' && retries < 2) {
+      retries++;
+      throw Object.assign(new Error('Database busy'), {code:'RECRUITMENT_SQLITE_BUSY'});
+    }
+    return original(base,options);
+  };
+  await runScan({
+    run:{...run,status:'running',summary:{...run.summary,checked:500,pending:150}},
+    lease:'fixture',pending:pending.slice(500)
+  });
+  assert.equal(retries,2);
+  assert.equal(persisted,650);
+  console.log('PASS transient SQLite contention retries the same checkpoint');
+
   const telemetry = {gatewaySamples:[],gatewayStart:null};
   const sample = (count, at) => context.window.test.recordGatewayRate(telemetry, count, at);
   assert.equal(sample(1000, 0).rolling, null);

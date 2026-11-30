@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Real PHP/SQLite API and native Recruitment UI qualification with deterministic upstream data."""
-import json,os,shutil,socket,subprocess,time,tempfile,urllib.request,urllib.error,hashlib
+import json,os,shutil,socket,sqlite3,subprocess,time,tempfile,urllib.request,urllib.error,hashlib
 from pathlib import Path
 from urllib.parse import urlencode
 from playwright.sync_api import sync_playwright,expect
@@ -22,7 +22,7 @@ namespace P2K\TeamPoints {
 require_once __DIR__.'/ApiException.php';
 require_once __DIR__.'/Http.php';
 require_once __DIR__.'/RecruitmentAnalysisStore.php';
-final class RuntimeTelemetry {public static function noteResponse(...$args):void{}}
+final class RuntimeTelemetry {public static function noteResponse(...$args):void{} public static function record(...$args):void{}}
 final class Auth {public static function requireAdmin():void{
     if(($_SERVER['HTTP_X_FIXTURE_ADMIN']??'')!=='yes')throw new ApiException('Denied',403,'ADMIN_AUTH_FAILED');
     $_SESSION=['p2k_tp_admin_username'=>'fixture-admin'];
@@ -113,6 +113,12 @@ window.P2K_API_CLIENT={diagnostics:()=>({oauthBearerMode:true}),json:async(u,o)=
         check(r['summary']=={'total':4,'checked':3,'pending':1,'selected':1,'errors':1,'rejected':1},r)
         check(checkpoint([result('Alpha',{'error':'do not overwrite'})])['run']['summary']==r['summary'],'duplicate checkpoint does not overwrite')
         check(call('detail',params={'id':bid})['run']['summary']['checked']==0,'other analysis remains empty')
+        with sqlite3.connect(legacy/'analyses.sqlite3') as competing:
+            competing.execute('BEGIN IMMEDIATE')
+            locked=checkpoint([result('Beta',good)],expected=503)
+            check(locked['error']['code']=='RECRUITMENT_SQLITE_BUSY',locked)
+        check(call('detail',params={'id':aid})['run']['summary']==r['summary'],'busy checkpoint preserves persisted results')
+
         call('pause',{'id':aid,'lease':token})
         resumed=call('resume',{'id':aid});check(resumed['pending']==['Beta'],'resume only pending')
         checkpoint([result('Beta',good)],expected=409)
@@ -129,7 +135,7 @@ window.P2K_API_CLIENT={diagnostics:()=>({oauthBearerMode:true}),json:async(u,o)=
         call('detail',params={'id':copy['id']},expected=404)
         check(call('detail',params={'id':aid})['run']['summary']['selected']==3,'delete independent')
         # Expiry recovery: simulate elapsed lease without sleeping 180 seconds.
-        c=call('resume',{'id':bid});import sqlite3
+        c=call('resume',{'id':bid})
         with sqlite3.connect(legacy/'analyses.sqlite3') as db:db.execute('UPDATE analyses SET lease_until=0 WHERE id=?',(bid,))
         check(call('detail',params={'id':bid})['run']['status']=='paused','expired lease presented as paused')
         new=call('resume',{'id':bid});check(new['lease']!=c['lease'],'new ownership')

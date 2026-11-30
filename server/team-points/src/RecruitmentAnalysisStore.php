@@ -66,7 +66,11 @@ final class RecruitmentAnalysisStore
     {
         $this->db->exec('BEGIN IMMEDIATE');
         try { $result=$work(); $this->db->exec('COMMIT'); return $result; }
-        catch (Throwable $e) { $this->db->exec('ROLLBACK'); throw $e; }
+        catch (Throwable $e) {
+            try { $this->db->exec('ROLLBACK'); }
+            catch (Throwable $rollback) { error_log('P2K recruitment rollback: '.$rollback->getMessage()); }
+            throw $e;
+        }
     }
 
     private function query(string $sql, array $parameters = []): \PDOStatement
@@ -222,6 +226,18 @@ final class RecruitmentAnalysisStore
             return ['run'=>$this->detail($id),'lease'=>$token,'pending'=>$this->query("SELECT username FROM candidates WHERE analysis_id=? AND decision='pending' ORDER BY ordinal",[$id])->fetchAll(PDO::FETCH_COLUMN)];
         });
     }
+    public function assertLease(string $id, string $token): void
+    {
+        $this->requireLease($id, $token);
+    }
+
+    public static function isBusy(Throwable $error): bool
+    {
+        // Extended SQLite result codes retain the primary code in the low byte.
+        return $error instanceof \PDOException
+            && in_array((int)($error->errorInfo[1] ?? 0) & 255, [5, 6], true);
+    }
+
     public function heartbeat(string $id,string $token): array
     {
         return $this->transaction(function()use($id,$token){

@@ -269,6 +269,7 @@
       const message = !activeScan ? saved
         : phase === "releasing" ? "Releasing scan lock · " + saved
         : scanControl?.pauseRequested ? "Pausing · saving evaluated candidates · " + saved
+        : scanControl?.checkpointRetry ? "Storage busy · retrying checkpoint · " + saved
         : phase === "checkpoint" || scanControl?.checkpointStarted ? "Saving checkpoint · " + saved
         : phase === "membership" ? "Preparing membership · " + saved
         : phase === "oauth" ? "Connecting to Chess.com OAuth · " + saved
@@ -635,12 +636,24 @@
     const run=claim.run,pending=claim.pending||[],generation=++scanGeneration;
     activeScan=true;adminState.run={...adminState.run,...run};
     const controller=new AbortController();
-    const control={id:run.id,lease:claim.lease,pauseRequested:false,controller,failure:null,phase:"membership",checkpointStarted:false};
+    const control={id:run.id,lease:claim.lease,pauseRequested:false,controller,failure:null,phase:"membership",checkpointStarted:false,checkpointRetry:false};
     scanControl=control;scanAbortController=controller;
     const buffer=[];let chain=Promise.resolve(),inFlight=0,stopped=false,heartbeatBusy=false;
     const fail=error=>{if(!control.failure)control.failure=error;controller.abort();};
     const leaseBody={id:control.id,lease:control.lease};
     function updateRun(meta){if(adminState.run?.id===meta?.id&&Number(meta?.summary?.checked||0)>=Number(adminState.run?.summary?.checked||0)&&!(adminState.run?.status==="completed"&&meta.status!=="completed")){adminState.run={...adminState.run,...meta};renderRun();}}
+    async function saveCheckpoint(batch) {
+      const body = {...leaseBody,results:batch};
+      for (let attempt = 0; ; attempt++) {
+        try { return await server("checkpoint",{method:"POST",body}); }
+        catch (error) {
+          if (error?.code !== "RECRUITMENT_SQLITE_BUSY" || attempt >= 2 || control.failure) throw error;
+          control.checkpointRetry = true;
+          renderScanTelemetry();
+          await sleep(500 * (attempt + 1));
+        }
+      }
+    }
     const flush=(force=false)=>{
       while(buffer.length>=CHECKPOINT_BATCH||(force&&buffer.length)){
         const batch=buffer.splice(0,Math.min(CHECKPOINT_BATCH,buffer.length));inFlight++;
@@ -649,20 +662,20 @@
             if(control.failure)return;
             control.checkpointStarted=true;
             renderScanTelemetry();
-            const payload=await server("checkpoint",{method:"POST",body:{...leaseBody,results:batch}});
+            const payload=await saveCheckpoint(batch);
             updateRun(payload.run);
             scheduleResultsRefresh();
           }catch(error){fail(new Error("Checkpoint save failed: "+error.message));}
-          finally{control.checkpointStarted=false;inFlight--;renderScanTelemetry();}
+          finally{control.checkpointStarted=false;control.checkpointRetry=false;inFlight--;renderScanTelemetry();}
         });
       }
       return chain;
     };
     const heartbeat=setInterval(async()=>{
-      if(stopped||heartbeatBusy||control.failure||adminState.run?.status==="completed")return;
+      if(stopped||heartbeatBusy||control.checkpointStarted||control.failure||adminState.run?.status==="completed")return;
       heartbeatBusy=true;
       try{const payload=await server("heartbeat",{method:"POST",body:leaseBody});if(!stopped&&adminState.run?.status!=="completed")updateRun(payload.run);}
-      catch(error){if(!stopped&&adminState.run?.status!=="completed"){try{const fresh=await server("detail",{params:{id:run.id}});if(fresh.run?.status==="completed")updateRun(fresh.run);else fail(error);}catch(_){fail(error);}}}
+      catch(error){if(error?.code==="RECRUITMENT_SQLITE_BUSY")return;if(!stopped&&adminState.run?.status!=="completed"){try{const fresh=await server("detail",{params:{id:run.id}});if(fresh.run?.status==="completed")updateRun(fresh.run);else fail(error);}catch(_){fail(error);}}}
       finally{heartbeatBusy=false;}
     },30000);
     const periodic=setInterval(()=>{if(!control.failure)flush(true);},8000);

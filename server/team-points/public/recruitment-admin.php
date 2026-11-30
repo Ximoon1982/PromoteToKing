@@ -176,6 +176,8 @@ function p2k_recruitment_evaluate(array $data, array $criteria): array
 }
 
 
+$action = "unknown";
+$stage = "authorization";
 try {
     Auth::requireAdmin();
     $actor=PreviewIsolation::active()?PreviewIsolation::username():(string)($_SESSION['p2k_tp_admin_username']??'administrator');
@@ -191,14 +193,18 @@ try {
     if ($action==='membership-batch') {
         $raw=is_array($body['usernames']??null)?$body['usernames']:[];
         if (count($raw)>P2K_RECRUITMENT_MEMBERSHIP_BATCH_MAX) throw new ApiException('Membership batch too large.',400,'MEMBERSHIP_BATCH_TOO_LARGE');
+        $stage='green-membership';
         $states=p2k_recruitment_membership_states(PublicReadDatabase::core(),$raw);
         Http::json(['ok'=>true,'states'=>$states,'count'=>count($states),'source'=>'green_native_core']);
     }
     $config=p2k_tp_config();
     $runtime=rtrim(trim((string)($config['storage']['runtime_dir']??'')),'/\\');
     if ($runtime==='') $runtime=dirname(__DIR__,3).'/data/runtime-v280';
+    $stage='sqlite-open';
     $store=new RecruitmentAnalysisStore($runtime.'/recruitment-admin');
+    $stage='sqlite-migrate';
     $store->migrate('p2k_recruitment_normalize_pool','p2k_recruitment_criteria');
+    $stage='sqlite-operation';
     if ($action==='state') Http::json(['ok'=>true,'analyses'=>$store->page((string)($_GET['search']??''),(int)($_GET['page']??1))]);
     if ($action==='detail') Http::json(['ok'=>true,'run'=>$store->detail($id,($_GET['candidates']??'')==='1')]);
     if ($action==='results') Http::json(['ok'=>true,'results'=>$store->results($id,(string)($_GET['filter']??'all'),(string)($_GET['search']??''),(int)($_GET['page']??1),(int)($_GET['size']??25))]);
@@ -221,9 +227,11 @@ try {
         $incoming=is_array($body['results']??null)?$body['results']:[];
         if ($incoming===[]||count($incoming)>P2K_RECRUITMENT_CHECKPOINT_MAX) throw new ApiException('Invalid checkpoint batch size.',400,'INVALID_CHECKPOINT');
         // Reject stale IDs before querying Green, then validate the lease again transactionally.
-        $store->heartbeat($id,$token);
+        $stage='lease-check';
+        $store->assertLease($id,$token);
         $names=[];
         foreach ($incoming as $row) if(is_array($row)) $names[]=p2k_recruitment_username((string)($row['username']??''));
+        $stage='green-membership';
         $membership=p2k_recruitment_membership_states(PublicReadDatabase::core(),$names);
         $accepted=[];
         foreach ($incoming as $row) {
@@ -236,6 +244,7 @@ try {
             $safe+=['p2k_state'=>$membership[strtolower($username)]??'none','closed'=>!empty($data['closed']),'error'=>trim(substr((string)($data['error']??''),0,500))];
             $accepted[]=['username'=>$username,'data'=>$safe];
         }
+        $stage='sqlite-checkpoint';
         Http::json(['ok'=>true,'run'=>$store->checkpoint($id,$token,$accepted,'p2k_recruitment_evaluate')]);
     }
     if ($action==='csv') {
@@ -256,6 +265,17 @@ try {
 } catch(ApiException $e) {
     Http::json(['ok'=>false,'error'=>['code'=>$e->errorCode,'message'=>$e->getMessage()]],$e->httpStatus);
 } catch(Throwable $e) {
-    error_log('P2K recruitment analyses: '.$e);
-    Http::json(['ok'=>false,'error'=>['code'=>'RECRUITMENT_STORAGE_ERROR','message'=>'Recruitment operation failed safely. Check server storage and logs.']],503);
+    $busy=$stage!=='green-membership'&&RecruitmentAnalysisStore::isBusy($e);
+    $code=$busy?'RECRUITMENT_SQLITE_BUSY':($stage==='green-membership'?'RECRUITMENT_GREEN_READ_FAILED':'RECRUITMENT_STORAGE_ERROR');
+    \P2K\TeamPoints\RuntimeTelemetry::record('recruitment_failure',[
+        'operation'=>in_array($action,['checkpoint','heartbeat','pause','resume','state','detail','results','membership-batch'],true)?$action:'other',
+        'stage'=>$stage,'code'=>$code,
+    ]);
+    error_log('P2K recruitment analyses: ['.$stage.'] '.$e);
+    $message=match($code){
+        'RECRUITMENT_SQLITE_BUSY'=>'Recruitment storage is busy.',
+        'RECRUITMENT_GREEN_READ_FAILED'=>'Green membership verification failed.',
+        default=>'Recruitment operation failed safely at '.$stage.'.',
+    };
+    Http::json(['ok'=>false,'error'=>['code'=>$code,'message'=>$message]],503);
 }
