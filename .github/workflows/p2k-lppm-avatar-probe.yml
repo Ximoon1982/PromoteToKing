@@ -1,0 +1,26 @@
+name: P2K LPPM official club avatar evidence
+on:
+  push:
+    branches: ['release/v2.16.2']
+    paths: ['.github/workflows/p2k-lppm-avatar-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the production parser against one official leaderboard page
+        run: |
+          mkdir -p evidence
+          curl --max-time 25 --connect-timeout 5 --fail -A 'Mozilla/5.0 (compatible; P2K LPPM; +https://www.promotetoking.org/)' -H 'Accept: text/html' -H 'Accept-Language: en-US,en;q=0.9' https://www.chess.com/leaderboard/clubs/matches -o evidence/leaderboard.html
+          php -r 'require "server/team-points/src/LppmService.php"; $clubs=\P2K\TeamPoints\LppmService::parsePage(file_get_contents("evidence/leaderboard.html")); file_put_contents("evidence/official.json",json_encode(["observed_at"=>gmdate("c"),"clubs"=>$clubs],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE)); echo "Rows: ".count($clubs)." avatars: ".count(array_filter($clubs,fn($c)=>$c["avatar"]!=="")).PHP_EOL;'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lppm-real-avatar-evidence
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: error
