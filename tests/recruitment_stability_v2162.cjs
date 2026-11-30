@@ -74,7 +74,7 @@ context.window.P2K_API_CLIENT = {
   processPriority:async(items, worker, {signal})=>{ for (const name of items) { if (signal.aborted) break; await worker(name); } }
 };
 const source = fs.readFileSync(path.join(__dirname,'../assets/js/pages/v2-11-0.js'),'utf8');
-vm.runInNewContext(source.replace('  if(document.readyState===','  window.test={guarded,openAnalysis,server,loadResults,runScan,pauseScan};\n  if(document.readyState==='),context);
+vm.runInNewContext(source.replace('  if(document.readyState===','  window.test={guarded,openAnalysis,server,loadResults,runScan,pauseScan,recordGatewayRate};\n  if(document.readyState==='),context);
 
 async function check() {
   const {guarded,openAnalysis,server,loadResults,runScan,pauseScan} = context.window.test;
@@ -131,6 +131,19 @@ async function check() {
   assert.equal(node('recruitmentScanActivity').textContent,'500 saved');
   assert.equal(node('recruitmentStart').disabled,false);
   console.log('PASS failed checkpoint preserves the confirmed count and unlocks resume');
+
+  const telemetry = {gatewaySamples:[],gatewayStart:null};
+  const sample = (count, at) => context.window.test.recordGatewayRate(telemetry, count, at);
+  assert.equal(sample(1000, 0).rolling, null);
+  assert.equal(sample(1020, 1000).rolling, 20);
+  assert.equal(sample(1300, 30000).average, 10);
+  const mixed = sample(1900, 31000);
+  assert.equal(mixed.rolling, 880 / 30);
+  assert.equal(mixed.average, 900 / 31);
+  assert.equal(sample(0, 32000).average, null, 'A reset starts a new measurement');
+  assert.equal(sample(0, 33000).rolling, 0, 'Idle gateway has measured zero throughput');
+  assert.equal(sample(undefined, 34000), null);
+  console.log('PASS rolling and acquisition-run gateway throughput across batches and counter reset');
 }
 
 check().catch(error => { console.error(error); process.exitCode = 1; });

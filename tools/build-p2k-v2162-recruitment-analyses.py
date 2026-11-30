@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the Recruitment stability overlay on the promoted LPPM release."""
+"""Build the Recruitment stability overlay on the promoted Recruitment stability release."""
 import argparse
 from hashlib import sha256
 import json
@@ -8,11 +8,11 @@ import subprocess
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE = 'd434071d7e7919df8949cbb2027b4b469955ec24'
+BASE = 'f8d41df289a74480df5096d41ef0f147f0cfe3e3'
 VERSION = '2.16.2'
-BASE_SITE_CONFIG = b'assets/js/site-config.js?v=2.16.2-oauth-inc5a-c9830533c52e'
-SITE_CONFIG = b'assets/js/site-config.js?v=p2k-2.16.2-recruitment-stability-1'
-BASE_UI_SHA256 = '1045c74e87b6c892609f514628e1113798025035e9b4edb26ec6901b4f2b927d'
+BASE_SITE_CONFIG = b'assets/js/site-config.js?v=p2k-2.16.2-recruitment-stability-1'
+SITE_CONFIG = b'assets/js/site-config.js?v=p2k-2.16.2-recruitment-averages-1'
+BASE_UI_SHA256 = '7d035e07e5cf7ea80bc7b2ac888840eb1dd4309e99d0ee4de5fa69fdf586c3ba'
 
 
 def checksum(data):
@@ -38,13 +38,13 @@ def read_promoted_base(archive):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('promoted_lppm_zip', type=Path)
+    parser.add_argument('promoted_recruitment_zip', type=Path)
     args = parser.parse_args()
     head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     subprocess.run(['git', 'merge-base', '--is-ancestor', BASE, head], cwd=ROOT, check=True)
-    metadata, ui, recovery, entries = read_promoted_base(args.promoted_lppm_zip)
+    metadata, ui, recovery, entries = read_promoted_base(args.promoted_recruitment_zip)
     old_key = metadata['cache_key'].encode()
-    key = f'p2k-{VERSION}-{head[:12]}-{checksum((head + "|recruitment-stability").encode())[:16]}'
+    key = f'p2k-{VERSION}-{head[:12]}-{checksum((head + "|recruitment-averages").encode())[:16]}'
     assert ui.count(old_key) == 1 and ui.count(BASE_SITE_CONFIG) == 1
     overlay = {
         'VERSION': (VERSION + '\n').encode(),
@@ -58,7 +58,7 @@ def main():
         'version': VERSION,
         'source_head': head,
         'cache_key': key,
-        'build_id': 'p2k-v2162-recruitment-stability-' + head[:12],
+        'build_id': 'p2k-v2162-recruitment-averages-' + head[:12],
         'qualification_workflow': 'p2k-v2162-recruitment-analyses.yml',
         'payload_manifest_sha256': checksum(manifest),
         'accepted_public_builds': [{'version': VERSION, 'source_head': BASE}],
@@ -69,13 +69,13 @@ def main():
         'RECOVERY_PLANE.sha256': recovery,
         'CANDIDATE_RELEASE.json': (json.dumps(candidate, indent=2) + '\n').encode(),
         'README.txt': (
-            'P2K 2.16.2 Recruitment stability. Upload in Release Control, preview, then promote.\n'
-            'Base release: 2.16.2-d434071d7e79. The overlay updates the Recruitment analyses interface.\n'
+            'P2K 2.16.2 Recruitment throughput averages. Upload in Release Control, preview, then promote.\n'
+            'Base release: 2.16.2-f8d41df289a7. The overlay updates the Recruitment analyses interface.\n'
         ).encode(),
     })
     out = ROOT / 'dist'
     out.mkdir(exist_ok=True)
-    archive = out / f'P2K_2.16.2_Recruitment_Stability_RC_{head[:12]}.zip'
+    archive = out / f'P2K_2.16.2_Recruitment_Averages_RC_{head[:12]}.zip'
     with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as package:
         for path, data in sorted(entries.items()):
             package.writestr(path, data)

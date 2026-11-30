@@ -9,6 +9,7 @@
   const READ_TIMEOUT_MS = 15000;
   const SCAN_WRITE_TIMEOUT_MS = 25000;
   const RESULT_REFRESH_MS = 1500;
+  const GATEWAY_RATE_WINDOW_MS = 30000;
   const $ = id => document.getElementById(id);
   const text = value => String(value ?? "");
   const number = value => {
@@ -219,19 +220,47 @@
   function stopTelemetryTimer(){if(scanTelemetryTimer){clearInterval(scanTelemetryTimer);scanTelemetryTimer=0;}}
   function clearScanTelemetry(){stopTelemetryTimer();scanTelemetry=null;renderScanTelemetry();}
   function beginScanTelemetry(runId,total,baseChecked){
-    stopTelemetryTimer();scanTelemetry={runId:String(runId||""),startedAt:Date.now(),finishedAt:0,total:Math.max(0,Number(total)||0),baseChecked:Math.max(0,Number(baseChecked)||0),settled:0,samples:[]};
+    stopTelemetryTimer();scanTelemetry={runId:String(runId||""),startedAt:Date.now(),finishedAt:0,total:Math.max(0,Number(total)||0),baseChecked:Math.max(0,Number(baseChecked)||0),settled:0,samples:[],gatewaySamples:[],gatewayStart:null};
     scanTelemetryTimer=setInterval(renderScanTelemetry,500);renderScanTelemetry();
   }
   function noteCandidateSettled(){
     if(!scanTelemetry)return;const now=Date.now();scanTelemetry.settled+=1;scanTelemetry.samples.push(now);scanTelemetry.samples=scanTelemetry.samples.filter(at=>now-at<=10000);
   }
   function finishScanTelemetry(){if(scanTelemetry&&!scanTelemetry.finishedAt)scanTelemetry.finishedAt=Date.now();stopTelemetryTimer();renderScanTelemetry();}
+  function recordGatewayRate(telemetry, count, now) {
+    if (!telemetry || !Number.isFinite(count) || count < 0) return null;
+    const samples = telemetry.gatewaySamples;
+    const last = samples.at(-1);
+    if (!last || count < last.count) {
+      samples.length = 0;
+      telemetry.gatewayStart = {at:now,count};
+    }
+    if (!samples.length || now - samples.at(-1).at >= 1000) {
+      samples.push({at:now,count});
+      while (samples.length > 1 && samples[1].at <= now - GATEWAY_RATE_WINDOW_MS) samples.shift();
+    }
+    const start = telemetry.gatewayStart;
+    const elapsed = (now - start.at) / 1000;
+    const recentElapsed = (now - samples[0].at) / 1000;
+    return {
+      average: elapsed >= 1 ? (count - start.count) / elapsed : null,
+      rolling: recentElapsed >= 1 ? (count - samples[0].count) / recentElapsed : null
+    };
+  }
   function renderScanTelemetry(){
     const summary=adminState.run?.summary||{};const total=Math.max(0,Number(summary.total??scanTelemetry?.total??0)||0);const storedChecked=Math.max(0,Number(summary.checked??adminState.run?.results?.length??0)||0);
     const liveChecked=activeScan&&scanTelemetry?Math.min(total,Math.max(storedChecked,scanTelemetry.baseChecked+scanTelemetry.settled)):storedChecked;const remaining=Math.max(0,total-liveChecked);
     const now=scanTelemetry?.finishedAt||Date.now();const elapsed=scanTelemetry?Math.max(0,(now-scanTelemetry.startedAt)/1000):0;let rolling=0,average=0;
     if(scanTelemetry){const windowSeconds=Math.max(1,Math.min(10,elapsed||1));scanTelemetry.samples=scanTelemetry.samples.filter(at=>now-at<=10000);rolling=scanTelemetry.samples.length/windowSeconds;average=elapsed>0?scanTelemetry.settled/elapsed:0;}
-    const rate=activeScan ? rolling : average;const eta=remaining===0&&total>0?"Done":rate>0?durationLabel(remaining/rate):"—";const diag=window.P2K_API_CLIENT?.diagnostics?.()||{};const gatewayRate=Math.max(0,Number(diag.oauthGatewayLastCps||0));const targetRate=Math.max(0,Number(diag.oauthGatewayRateTarget||0));
+    const rate=activeScan ? rolling : average;const eta=remaining===0&&total>0?"Done":activeScan&&rate>0?durationLabel(remaining/rate):"—";
+    const diag=window.P2K_API_CLIENT?.diagnostics?.()||{};
+    const targetRate=Math.max(0,Number(diag.oauthGatewayRateTarget||0));
+    if (scanTelemetry && scanControl?.phase === "scanning" && diag.oauthBearerMode) {
+      scanTelemetry.gatewayRates = recordGatewayRate(scanTelemetry, diag.oauthScheduler?.launched, now);
+    }
+    const gatewayRates = scanTelemetry?.gatewayRates;
+    const gatewayRate = activeScan ? gatewayRates?.rolling : gatewayRates?.average;
+    const displayRate = value => Number.isFinite(value) ? value.toFixed(1) + " req/s" : "—";
     const activity = $("recruitmentScanActivity");
     if (activity) {
       const saved = `${storedChecked.toLocaleString()} saved`;
@@ -250,11 +279,13 @@
     if($("recruitmentMetricChecked"))$("recruitmentMetricChecked").textContent=liveChecked.toLocaleString("en-GB");
     if($("recruitmentMetricRemaining"))$("recruitmentMetricRemaining").textContent=remaining.toLocaleString("en-GB");
     if($("recruitmentMetricRate"))$("recruitmentMetricRate").textContent=rate>0?rate.toFixed(rate<10?2:1):"—";
-    if($("recruitmentMetricRateNote"))$("recruitmentMetricRateNote").textContent=scanTelemetry?`Rolling 10 s · avg ${average.toFixed(2)}/s`:"Rolling 10 s";
+    if($("recruitmentMetricRateNote"))$("recruitmentMetricRateNote").textContent=scanTelemetry?(activeScan?`Rolling 10 s · avg ${average.toFixed(2)}/s`:"Run average"):"Rolling 10 s";
     if($("recruitmentMetricEta"))$("recruitmentMetricEta").textContent=eta;
     if($("recruitmentMetricEtaNote"))$("recruitmentMetricEtaNote").textContent=scanTelemetry?`Elapsed ${durationLabel(elapsed)}`:"Elapsed —";
-    if($("recruitmentMetricOauth"))$("recruitmentMetricOauth").textContent=diag.oauthBearerMode?(gatewayRate>0?`${gatewayRate.toFixed(1)} req/s`:"OAuth"):"Not active";
-    if($("recruitmentMetricOauthNote"))$("recruitmentMetricOauthNote").textContent=diag.oauthBearerMode?`Shared gateway · target ${targetRate>0?targetRate.toFixed(1):"adaptive"} req/s`:"OAuth Bearer required";
+    if($("recruitmentMetricOauth"))$("recruitmentMetricOauth").textContent=diag.oauthBearerMode?displayRate(gatewayRate):"Not active";
+    if($("recruitmentMetricOauthNote"))$("recruitmentMetricOauthNote").textContent=!diag.oauthBearerMode?"OAuth Bearer required"
+      : activeScan?`Tab gateway · rolling 30 s · avg ${displayRate(gatewayRates?.average)} · target ${displayRate(targetRate || null)}`
+      : gatewayRates?.average != null?"Tab gateway · last run average":"Tab gateway · rolling 30 s";
     if($("recruitmentProgressBar")&&total&&scanControl?.phase!=="membership")$("recruitmentProgressBar").style.width=`${Math.min(100,liveChecked*100/total)}%`;
   }
 
@@ -292,7 +323,7 @@
         <fieldset><legend>Eligibility settings</legend><div class="p2k-recruitment-criteria">${criteriaMarkup()}</div><div class="p2k-recruitment-checks"><label><input type="checkbox" checked disabled> Exclude current P2K members.</label><label><input id="recruitmentExcludeFormer" type="checkbox"> Exclude former P2K members as well.</label><label><input type="checkbox" checked disabled> Reject closed / unavailable accounts automatically.</label></div><div class="p2k-recruitment-help">Empty numeric fields mean “doesn’t matter”. Criteria and candidates are immutable once a scan has started. Duplicate to change them.</div></fieldset>
       </div>
       <div class="p2k-recruitment-actions"><button class="dashboard-button" id="recruitmentSaveDraft" type="button">Save draft</button><button class="dashboard-button" id="recruitmentStart" type="button">Start analysis</button><button class="dashboard-button is-secondary" id="recruitmentPause" type="button" disabled>Pause</button><button class="dashboard-button is-secondary" id="recruitmentRetry" type="button">Retry API errors</button><button class="dashboard-button is-secondary" id="recruitmentDuplicate" type="button">Duplicate</button><button class="dashboard-button is-secondary" id="recruitmentDelete" type="button">Delete analysis</button></div>
-      <div class="p2k-recruitment-summary"><div><span>Candidates</span><strong id="recruitmentMetricTotal">0</strong></div><div><span>Evaluated</span><strong id="recruitmentMetricChecked">0</strong></div><div><span>Selected</span><strong id="recruitmentMetricSelected">0</strong></div><div><span>Errors / unavailable</span><strong id="recruitmentMetricErrors">0</strong></div><div><span>Remaining</span><strong id="recruitmentMetricRemaining">0</strong></div><div><span>Candidates / second</span><strong id="recruitmentMetricRate">—</strong><small id="recruitmentMetricRateNote">Rolling 10 s</small></div><div><span>ETA</span><strong id="recruitmentMetricEta">—</strong><small id="recruitmentMetricEtaNote">Elapsed —</small></div><div><span>OAuth gateway</span><strong id="recruitmentMetricOauth">—</strong><small id="recruitmentMetricOauthNote">Shared full-throttle transport</small></div></div>
+      <div class="p2k-recruitment-summary"><div><span>Candidates</span><strong id="recruitmentMetricTotal">0</strong></div><div><span>Evaluated</span><strong id="recruitmentMetricChecked">0</strong></div><div><span>Selected</span><strong id="recruitmentMetricSelected">0</strong></div><div><span>Errors / unavailable</span><strong id="recruitmentMetricErrors">0</strong></div><div><span>Remaining</span><strong id="recruitmentMetricRemaining">0</strong></div><div><span>Candidates / second</span><strong id="recruitmentMetricRate">—</strong><small id="recruitmentMetricRateNote">Rolling 10 s</small></div><div><span>ETA</span><strong id="recruitmentMetricEta">—</strong><small id="recruitmentMetricEtaNote">Elapsed —</small></div><div><span>OAuth gateway</span><strong id="recruitmentMetricOauth">—</strong><small id="recruitmentMetricOauthNote">Tab gateway · rolling 30 s</small></div></div>
       
       <div class="p2k-recruitment-progress"><span id="recruitmentProgressBar"></span></div><p id="recruitmentScanActivity" class="p2k-recruitment-help" role="status"></p>
       <div class="p2k-recruitment-actions"><input class="p2k-recruitment-input" id="recruitmentResultSearch" type="search" style="max-width:240px" placeholder="Find username" aria-label="Find username"><select class="p2k-recruitment-input" style="max-width:180px" id="recruitmentResultFilter" aria-label="Result decision"><option value="all">All evaluated</option><option value="selected">Selected</option><option value="rejected">Rejected</option><option value="error">API errors</option><option value="pending">Pending</option></select><button class="dashboard-button is-secondary" id="recruitmentCsv" type="button">Selected CSV</button><button class="dashboard-button is-secondary" id="recruitmentCsvAll" type="button">All evaluated CSV</button></div>
@@ -645,7 +676,7 @@
         if (control.pauseRequested || control.failure) return;
         const api=window.P2K_API_CLIENT,diag=api?.diagnostics?.()||{};
         if(!api?.processPriority||!api?.json||diag.oauthBearerMode!==true)throw Error("Recruitment requires the authenticated OAuth Bearer API scheduler. Log in with Chess.com and retry.");
-        control.phase="scanning";setStatus("Scanning · results are saved in checkpoints.");
+        control.phase="scanning";renderScanTelemetry();setStatus("Scanning · results are saved in checkpoints.");
         await api.processPriority(pending,async username=>{
           if(controller.signal.aborted)throw new DOMException("Scan paused","AbortError");
           const row=await scanCandidate(username,membership.get(text(username).toLowerCase())||"none",run.criteria||{},controller.signal);
@@ -661,6 +692,7 @@
     }catch(error){if(!controller.signal.aborted)fail(error);}
     finally{
       clearInterval(periodic);
+      if (control.phase === "scanning") renderScanTelemetry();
       control.phase="checkpoint";renderScanTelemetry();
       if(!control.failure)await flush(true);
       else await chain;
