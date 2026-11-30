@@ -19,7 +19,7 @@ final class LppmService {
         if(strlen($url)>1000)return '';
         if(str_starts_with($url,'//'))$url='https:'.$url;
         $p=parse_url($url);
-        return is_array($p)&&($p['scheme']??'')==='https'&&in_array(strtolower($p['host']??''),['images.chesscomfiles.com','www.chess.com','chess.com'],true)&&!isset($p['user'],$p['port'])&&!isset($p['user'])&&!isset($p['port'])&&!isset($p['pass'])?$url:'';
+        return is_array($p)&&($p['scheme']??'')==='https'&&in_array(strtolower($p['host']??''),['images.chesscomfiles.com','www.chess.com','chess.com'],true)&&!isset($p['user'])&&!isset($p['port'])&&!isset($p['pass'])?$url:'';
     }
     public static function parsePage(string $html): array {
         if(strlen($html)>4000000)throw new \RuntimeException('Leaderboard response too large');
@@ -63,6 +63,7 @@ final class LppmService {
     private function state(): array {
         $p=$this->dir.'/observations.json';
         if(!is_file($p))return ['snapshots'=>[$this->initial['official']],'last_attempt'=>null,'last_error'=>null];
+        if(filesize($p)>24000000)throw new \RuntimeException('LPPM snapshot storage exceeds safe read budget');
         $s=json_decode((string)file_get_contents($p),true,512,JSON_THROW_ON_ERROR);
         if(!is_array($s)||empty($s['snapshots'])||!is_array($s['snapshots']))throw new \RuntimeException('LPPM snapshot storage is invalid');
         return $s;
@@ -126,7 +127,7 @@ final class LppmService {
         foreach($snaps as $snap){$t=strtotime($snap['observed_at']);foreach($snap['clubs'] as $c)$observed[$c['slug']][]=[$t,(float)$c['points']];}
         $clubs=[];
         foreach($current['clubs'] as $c){
-            $slug=$c['slug'];$rate=null;$source='unknown';$series=[];$rows=$seedBy[$slug]??[];
+            $c['avatar']=self::avatar((string)($c['avatar']??''));$slug=$c['slug'];$rate=null;$source='unknown';$series=[];$rows=$seedBy[$slug]??[];
             if($rows&&!isset($missing[$slug])&&$seedEnd-($n-1)*86400>=$seedStart){
                 $sum=0;foreach($rows as $d=>$v)if(strtotime($d.'T00:00:00Z')>=$seedEnd-($n-1)*86400)$sum+=$v;
                 $rate=$sum/$n;$source='dma-seed';

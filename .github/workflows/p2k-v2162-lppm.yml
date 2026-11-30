@@ -24,12 +24,14 @@ jobs:
           php -l server/widgets/public/embed.php
           php tests/lppm_widget_v2162.php
           node tests/lppm_widget_v2162.cjs
+          node tests/widget_progress_v2159.test.cjs
           node --check assets/js/admin/widgets-v2153.js
           node --check assets/js/widgets/p2k-embed-v2153.js
           node --check assets/js/admin/lppm.js
           node --check assets/js/admin/admin-shell.js
           python3 -m pip install --user --break-system-packages playwright
           python3 tests/lppm_v2162.py
+          python3 tests/lppm_widget_browser_v2162.py
       - name: Build and verify Release Control package
         run: |
           python3 tools/build-p2k-v2162-lppm.py

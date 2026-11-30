@@ -172,7 +172,7 @@
      }
      if(!best)continue;
      const {cx,cy}=best;occupied.push([cx,cy]);const c=l.club,id='lppm-avatar-'+c.rank;
-     const avatar=l.own?logoUrl:typeof c.avatar==='string'&&/^https:\/\/(?:images\.chesscomfiles\.com|(?:www\.)?chess\.com)\//i.test(c.avatar)?c.avatar:'';
+     const avatar=typeof c.avatar==='string'&&/^https:\/\/(?:images\.chesscomfiles\.com|(?:www\.)?chess\.com)\//i.test(c.avatar)?c.avatar:l.own?logoUrl:'';
      const initial=xml(c.name.trim().split(/\s+/).slice(0,2).map(s=>s[0]||'').join('').toUpperCase());
      const icon=avatar?'<clipPath id="'+id+'"><circle cx="'+cx+'" cy="'+cy+'" r="7.5"/></clipPath><image href="'+xml(avatar)+'" x="'+(cx-7.5)+'" y="'+(cy-7.5)+'" width="15" height="15" preserveAspectRatio="xMidYMid slice" clip-path="url(#'+id+')"/>' : '';
      markers.push('<path d="M'+px.toFixed(1)+' '+py.toFixed(1)+'L'+cx.toFixed(1)+' '+cy.toFixed(1)+'" stroke="'+l.color+'" stroke-width=".65" opacity=".8" pointer-events="none"/><a href="https://www.chess.com/club/'+xml(c.slug)+'" target="_blank" rel="noopener noreferrer" data-lppm-club="'+xml(c.slug)+'" aria-label="'+xml('Open '+c.name)+'"><circle cx="'+cx+'" cy="'+cy+'" r="8" fill="var(--card)" stroke="'+l.color+'" stroke-width="1.2"/><text x="'+cx+'" y="'+(cy+2.6)+'" text-anchor="middle" fill="'+l.color+'" font-size="7.5" font-weight="800">'+initial+'</text>'+icon+'<circle cx="'+cx+'" cy="'+cy+'" r="9" fill="transparent"/></a>');
@@ -209,6 +209,7 @@
    });
    svg.addEventListener('click',e=>{if(!e.target.closest('[data-lppm-club]'))hide();});
    host.addEventListener('scroll',hide,{passive:true});
+   document.addEventListener('pointerdown',e=>{if(!e.target.closest?.('[data-lppm-club]'))hide();});
  }
  root.P2K_PROGRESS_CHART={render,normalize,slopeOf,renderLppm,bindLppm};
 })(window);

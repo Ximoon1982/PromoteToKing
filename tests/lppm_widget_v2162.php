@@ -9,6 +9,7 @@ $dir=sys_get_temp_dir().'/p2k-lppm-'.bin2hex(random_bytes(6));
 $svc=new LppmService([], $dir);
 $p=$svc->model('90d',strtotime('2026-11-29T21:00:00Z'));
 check(count($p['clubs'])===50&&$p['known']===44,'seed coverage');
+check(count(array_unique(array_column($p['clubs'],'avatar')))===50&&count(array_filter($p['clubs'],fn($c)=>str_starts_with($c['avatar'],'https://images.chesscomfiles.com/')))===50,'verified initial avatar URLs');
 check(abs($p['own']['rate']-409.5)<.1,'seed rate');
 check($p['next']['name']==='Team Romania','moving objective');
 check($svc->model('30d')['next']['name']==='Let s Be Fair','trend changes objective');
