@@ -35,7 +35,7 @@ final class WidgetConfigStore {
             'recruitment-radar'=>['window'=>'48h','limit'=>4],
             'trophy-spotlight'=>['mode'=>'latest'],
             'rivalry-spotlight'=>['opponent'=>'','limit'=>6],
-            'club-progress'=>['lowerReferencePoints'=>'','lowerReferenceLabel'=>'','upperReferencePoints'=>'','upperReferenceLabel'=>''],
+            'club-progress'=>['lowerReferencePoints'=>'','lowerReferenceLabel'=>'','upperReferencePoints'=>'','upperReferenceLabel'=>'','upperReferenceMode'=>'manual','lppmWindow'=>'90d'],
             'around-the-world'=>['metric'=>'matches','limit'=>8],
             'player-spotlight'=>['limit'=>5,'showArena'=>true,'showMedals'=>true],
             'tournament-winners'=>['medalPageSize'=>3],
@@ -73,7 +73,7 @@ final class WidgetConfigStore {
         if ($id==='club-progress' && $settings['title']==='Club Progress') {
             $settings['title']='Grinding the leaderboard';
         }
-        foreach (['theme'=>['dark','light','auto'],'period'=>['7d','30d','12m'],'window'=>['24h','48h','72h','7d'],'metric'=>['points','boards','matches','clubs'],'mode'=>['latest','random']] as $key=>$options) {
+        foreach (['theme'=>['dark','light','auto'],'period'=>['7d','30d','12m'],'window'=>['24h','48h','72h','7d'],'metric'=>['points','boards','matches','clubs'],'mode'=>['latest','random'],'upperReferenceMode'=>['manual','lppm'],'lppmWindow'=>['7d','30d','90d','6m']] as $key=>$options) {
             if (isset($settings[$key]) && !in_array($settings[$key],$options,true)) throw new InvalidArgumentException('Invalid '.$key.' option');
         }
         if ($id==='club-progress') {

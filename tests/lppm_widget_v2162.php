@@ -1,0 +1,39 @@
+<?php
+declare(strict_types=1);
+require __DIR__.'/../server/team-points/src/bootstrap.php';
+require __DIR__.'/../server/widgets/src/WidgetConfigStore.php';
+use P2K\TeamPoints\LppmService;
+use P2K\Widgets\WidgetConfigStore;
+function check($ok,$msg){if(!$ok)throw new RuntimeException($msg);}
+$dir=sys_get_temp_dir().'/p2k-lppm-'.bin2hex(random_bytes(6));
+$svc=new LppmService([], $dir);
+$p=$svc->model('90d',strtotime('2026-11-29T21:00:00Z'));
+check(count($p['clubs'])===50&&$p['known']===44,'seed coverage');
+check(abs($p['own']['rate']-409.5)<.1,'seed rate');
+check($p['next']['name']==='Team Romania','moving objective');
+check($svc->model('30d')['next']['name']==='Let s Be Fair','trend changes objective');
+check(WidgetConfigStore::normalize('club-progress',[])['upperReferenceMode']==='manual','manual default');
+check(WidgetConfigStore::normalize('club-progress',['upperReferenceMode'=>'lppm','lppmWindow'=>'6m'])['lppmWindow']==='6m','new config');
+try{WidgetConfigStore::normalize('club-progress',['lppmWindow'=>'invalid']);throw new RuntimeException('invalid accepted');}catch(InvalidArgumentException $e){}
+$html='<table>';foreach($p['clubs'] as $c){$html.='<tr><td>'.$c['rank'].'</td><td><a href="/club/'.$c['slug'].'"><img src="https://images.chesscomfiles.com/club-test.png">'.htmlspecialchars($c['name']).'</a></td><td>'.$c['wins'].' 50%</td><td>'.$c['draws'].' 10%</td><td>'.$c['losses'].' 40%</td><td>60%</td><td>'.($c['points']+100).'</td></tr>';}
+$html.='</table>';
+$now=strtotime($p['observed_at'])+21601;
+try{
+ $r=$svc->collect(microtime(true)+6,fn()=>$html,$now);
+ check($r['status']==='collected','collect first');
+ $q=$svc->model('90d',$now);check($q['snapshot_count']===2&&$q['own']['points']===$p['own']['points']+100,'independent observation');
+ check($q['own']['avatar']==='https://images.chesscomfiles.com/club-test.png','avatar');
+ check($svc->collect(microtime(true)+6,fn()=>throw new RuntimeException('not due'),$now+60)['status']==='not_due','cadence');
+ check($svc->collect(microtime(true)+6,fn()=>'<html>partial</html>',$now+21601)['status']==='failed','reject incomplete');
+ check($svc->model('90d')['snapshot_count']===2,'last valid retained');
+ check($svc->collect(microtime(true)+6,fn()=>$html,$now+21602)['status']==='not_due','retry hold');
+ // One exact six-hour observation every six hours through 7 days.
+ for($i=2;$i<=29;$i++){
+   $t=$now+21600*$i;
+   $r=$svc->collect(microtime(true)+6,fn()=>$html,$t);
+   check($r['status']==='collected','subsequent sample '.$i);
+ }
+ $q=$svc->model('7d',$now+29*21600);
+ check($q['own']['rate_source']==='official'&&$q['own']['rate']===0.0,'complete observed window replaces seed');
+ echo "PASS LPPM seed, selected window, config, avatar, strict sample validation, cadence and complete official rate\n";
+}finally{foreach(glob($dir.'/*')?:[] as $f)unlink($f);if(is_dir($dir))rmdir($dir);}

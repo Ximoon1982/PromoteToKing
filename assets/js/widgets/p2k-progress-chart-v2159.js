@@ -100,5 +100,115 @@
    // The absence of positive recent growth is not presented as a fake forecast.
    return {svg,message,last:current.value,forecast:forecastDay?dateOf(forecastDay):null,historyCount:history.length};
  }
- root.P2K_PROGRESS_CHART={render,normalize,slopeOf};
+ function renderLppm(raw,settings,logoUrl,model){
+   const all=normalize(raw),own=model?.own,next=model?.next;
+   if(!own||!next||!Number.isFinite(own.rate)||!Number.isFinite(next.days)||next.days<=0||all.length<2)return null;
+   const start=model.start/MS*1000,anchor=model.anchor/MS*1000,end=anchor+next.days*1.04;
+   const history=all.filter(p=>p.day>=Math.floor(start)&&p.day<=end);
+   if(history.length<2||!Number.isFinite(start)||!Number.isFinite(end))return null;
+   const v0=history.map(p=>p.value),lower=Number(settings.lowerReferencePoints);
+   const min=lower>0?lower:Math.max(0,Math.min(...v0)-Math.max(1,(Math.max(...v0)-Math.min(...v0))*.16));
+   const max=next.points+Math.max(1,(next.points-min)*.075,own.rate*next.days*.04);
+   if(!Number.isFinite(max)||max<=min||next.points<=min)return null;
+   const x1=42,x2=246,top=14,bottom=223;
+   const x=t=>x1+(t-start)/(end-start)*(x2-x1),y=v=>bottom-(v-min)/(max-min)*(bottom-top);
+   const coord=p=>[x(p[0]),y(p[1])];
+   const path=ps=>ps.map((p,i)=>(i?'L':'M')+coord(p).map(v=>v.toFixed(2)).join(' ')).join('');
+   const rgb=['#91c5a1','#c49bdc','#e9a6b0','#77b6da','#d2a96c','#b2b9ec','#c0c6a0','#d3a8df'];
+   const slugOk=s=>/^[a-z0-9_-]{1,160}$/.test(s);
+   // Clip in data coordinates. Never clamp out-of-range values onto the boundary.
+   function firstVisible(ps){
+     for(let i=0;i<ps.length;i++){
+       const p=ps[i];if(p[0]>=start&&p[0]<=end&&p[1]>=min&&p[1]<=max)return p;
+       if(i+1===ps.length)continue;
+       const q=ps[i+1],dx=q[0]-p[0],dy=q[1]-p[1];let a=0,b=1;
+       for(const [z,d,lo,hi] of [[p[0],dx,start,end],[p[1],dy,min,max]]){
+         if(d===0){if(z<lo||z>hi){a=2;break;}continue;}
+         const s=(lo-z)/d,t=(hi-z)/d;a=Math.max(a,Math.min(s,t));b=Math.min(b,Math.max(s,t));
+       }
+       if(a<=b)return[p[0]+a*dx,p[1]+a*dy];
+     }return null;
+   }
+   const lines=[];
+   for(const c of model.clubs||[]){
+     if(!slugOk(c.slug)||c.slug===own.slug)continue;
+     const segments=[];
+     for(const [key,dash] of [['reconstructed','2 3'],['observed','']]){
+       const ps=(c[key]||[]).filter(p=>Array.isArray(p)&&Number.isFinite(p[0])&&Number.isFinite(p[1])).map(p=>[p[0]/86400,p[1]]);
+       // Split actual observations on gaps rather than interpolate across missing samples.
+       if(key==='observed'){let chunk=[];for(const p of ps){if(chunk.length&&p[0]-chunk.at(-1)[0]>.501){segments.push({ps:chunk,dash});chunk=[];}chunk.push(p);}if(chunk.length)segments.push({ps:chunk,dash});}
+       else if(ps.length)segments.push({ps,dash});
+     }
+     if(Number.isFinite(c.rate))segments.push({ps:[[anchor,c.points],[end,c.points+c.rate*(end-anchor)]],dash:'5 4'});
+     else segments.push({ps:[[anchor,c.points]],dash:''});
+     const visible=segments.map(s=>firstVisible(s.ps)).filter(Boolean).sort((a,b)=>a[0]-b[0])[0];
+     if(!visible)continue;
+     const objective=c.slug===next.slug,color=objective?'var(--green)':rgb[(c.rank-1)%rgb.length];
+     lines.push({club:c,segments,visible,objective,color});
+   }
+   const ownSegments=[{ps:history.map(p=>[p.day,p.value]),dash:'',color:'var(--gold)'},{ps:[[anchor,own.points],[end,own.points+own.rate*(end-anchor)]],dash:'5 4',color:'var(--blue)'}];
+   const ownVisible=firstVisible(ownSegments[0].ps)||firstVisible(ownSegments[1].ps);
+   if(ownVisible)lines.push({club:own,segments:ownSegments,visible:ownVisible,objective:false,own:true,color:'var(--gold)'});
+   // The original logo is unchanged. Data lines remain clipped to the square plot.
+   const logo=logoUrl?'<image href="'+xml(logoUrl)+'" x="0" y="0" width="256" height="256" opacity="1" preserveAspectRatio="xMidYMid meet"/>':'';
+   const tickStep=Math.max(1,Math.ceil((max-min)/4)),firstTick=Math.ceil(min/tickStep)*tickStep;
+   let ticks='';for(let v=firstTick;v<=max;v+=tickStep)ticks+='<path d="M'+x1+' '+y(v).toFixed(1)+'H'+x2+'" stroke="var(--border)" stroke-width=".65"/><text x="2" y="'+(y(v)+3).toFixed(1)+'" fill="var(--muted)" font-size="8.5" paint-order="stroke" stroke="var(--card)" stroke-width="1.5">'+xml(Math.round(v).toLocaleString('en-GB'))+'</text>';
+   const ref=lower>0?'<path d="M'+x1+' '+y(lower).toFixed(1)+'H'+x2+'" stroke="var(--gold)" stroke-width="1.25"/><text x="'+(x2-1)+'" y="'+(y(lower)-4).toFixed(1)+'" text-anchor="end" fill="var(--gold)" font-size="9">'+xml(String(settings.lowerReferenceLabel||'').slice(0,14))+'</text>':'';
+   const draw=(l,s)=>{if(s.ps.length===1){const p=s.ps[0];return '<circle cx="'+x(p[0]).toFixed(2)+'" cy="'+y(p[1]).toFixed(2)+'" r="2" fill="'+l.color+'" data-lppm-club="'+xml(l.club.slug)+'"/>';}
+     const color=s.color||l.color,w=l.own?2.6:l.objective?2:1.15,d=path(s.ps),dash=s.dash?' stroke-dasharray="'+s.dash+'"':'';
+     return '<path d="'+d+'" stroke="var(--card)" stroke-width="'+(w+1.6)+'"'+dash+' opacity=".65" fill="none" pointer-events="none"/><path d="'+d+'" stroke="'+color+'" stroke-width="'+w+'"'+dash+' fill="none" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/><path d="'+d+'" stroke="transparent" stroke-width="9" fill="none" tabindex="0" data-lppm-club="'+xml(l.club.slug)+'" aria-label="'+xml(l.club.name)+'"/>';
+   };
+   const ordered=lines.sort((a,b)=>Number(a.own||a.objective)-Number(b.own||b.objective));
+   const trajectories=ordered.map(l=>'<g>'+l.segments.map(s=>draw(l,s)).join('')+'</g>').join('');
+   const markers=[];const occupied=[];
+   for(const l of [...lines].sort((a,b)=>Number(b.objective||b.own)-Number(a.objective||a.own)||y(a.visible[1])-y(b.visible[1]))){
+     const [px,py]=coord(l.visible);let best=null;
+     // Keep 16px avatars non-overlapping, preferring left of the first visible point.
+     for(const dx of [-11,11,30,-30,49,-49,68,-68]){
+       for(const dy of [0,-19,19,-38,38,-57,57,-76,76]){
+         const cx=Math.max(x1+8,Math.min(x2-8,px+dx)),cy=Math.max(top+8,Math.min(bottom-8,py+dy));
+         if(occupied.every(p=>Math.hypot(p[0]-cx,p[1]-cy)>=18)){const score=Math.hypot(px-cx,py-cy)+Math.abs(dx)*.1;if(!best||score<best.score)best={cx,cy,score};}
+       }
+     }
+     if(!best)continue;
+     const {cx,cy}=best;occupied.push([cx,cy]);const c=l.club,id='lppm-avatar-'+c.rank;
+     const avatar=l.own?logoUrl:typeof c.avatar==='string'&&/^https:\/\/(?:images\.chesscomfiles\.com|(?:www\.)?chess\.com)\//i.test(c.avatar)?c.avatar:'';
+     const initial=xml(c.name.trim().split(/\s+/).slice(0,2).map(s=>s[0]||'').join('').toUpperCase());
+     const icon=avatar?'<clipPath id="'+id+'"><circle cx="'+cx+'" cy="'+cy+'" r="7.5"/></clipPath><image href="'+xml(avatar)+'" x="'+(cx-7.5)+'" y="'+(cy-7.5)+'" width="15" height="15" preserveAspectRatio="xMidYMid slice" clip-path="url(#'+id+')"/>' : '';
+     markers.push('<path d="M'+px.toFixed(1)+' '+py.toFixed(1)+'L'+cx.toFixed(1)+' '+cy.toFixed(1)+'" stroke="'+l.color+'" stroke-width=".65" opacity=".8" pointer-events="none"/><a href="https://www.chess.com/club/'+xml(c.slug)+'" target="_blank" rel="noopener noreferrer" data-lppm-club="'+xml(c.slug)+'" aria-label="'+xml('Open '+c.name)+'"><circle cx="'+cx+'" cy="'+cy+'" r="8" fill="var(--card)" stroke="'+l.color+'" stroke-width="1.2"/><text x="'+cx+'" y="'+(cy+2.6)+'" text-anchor="middle" fill="'+l.color+'" font-size="7.5" font-weight="800">'+initial+'</text>'+icon+'<circle cx="'+cx+'" cy="'+cy+'" r="9" fill="transparent"/></a>');
+   }
+   const crossing='<circle cx="'+x(anchor+next.days).toFixed(2)+'" cy="'+y(next.points).toFixed(2)+'" r="3.6" fill="var(--green)" stroke="var(--card)" stroke-width="1.2" data-lppm-club="'+xml(next.slug)+'" tabindex="0"/>';
+   const svg='<svg class="p2kw-progress-chart" viewBox="0 0 256 256" role="img" aria-label="Club Points and moving leaderboard objectives" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="p2kw-lppm-plot"><rect x="'+x1+'" y="'+top+'" width="'+(x2-x1)+'" height="'+(bottom-top)+'"/></clipPath></defs><rect x=".75" y=".75" width="254.5" height="254.5" fill="var(--card)"/>'+logo+ticks+ref+'<g clip-path="url(#p2kw-lppm-plot)">'+trajectories+crossing+'</g>'+markers.join('')+'<text x="'+x1+'" y="244" fill="var(--muted)" font-size="9" paint-order="stroke" stroke="var(--card)" stroke-width="2">'+xml(formatDate(start))+'</text><text x="'+x2+'" y="244" text-anchor="end" fill="var(--muted)" font-size="9" paint-order="stroke" stroke="var(--card)" stroke-width="2">'+xml(formatDate(end))+'</text><rect x=".75" y=".75" width="254.5" height="254.5" fill="none" stroke="var(--border)" stroke-width="1.5" pointer-events="none"/></svg>';
+   return {svg,model,visible:lines.map(l=>l.club.slug),forecast:dateOf(anchor+next.days)};
+ }
+ function bindLppm(host,result){
+   const svg=host.querySelector('svg');if(!svg)return;
+   host.classList.add('p2kw-lppm-host');
+   const tip=document.createElement('div');tip.className='p2kw-lppm-tooltip';tip.hidden=true;tip.setAttribute('role','tooltip');host.append(tip);
+   const clubs=new Map(result.model.clubs.map(c=>[c.slug,c]));
+   const hide=()=>{tip.hidden=true;};
+   function show(el,event){
+     const c=clubs.get(el.dataset.lppmClub);if(!c)return;
+     const cross=result.model.crossings?.[c.slug]||(c.slug===result.model.own.slug?result.model.next:null);
+     const eta=cross?new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric'}).format(new Date(cross.at*1000)):null;
+     const labels=[c.name,'Current rank: #'+c.rank,eta?'Est. overtake: '+eta:'No estimated overtake'];
+     tip.replaceChildren(...labels.map((v,i)=>{const d=document.createElement(i===0?'strong':'div');d.textContent=v;return d;}));
+     tip.hidden=false;
+     const r=svg.getBoundingClientRect(),h=host.getBoundingClientRect(),e=el.getBoundingClientRect(),w=tip.offsetWidth,ht=tip.offsetHeight;
+     let px=Number.isFinite(event?.clientX)&&event.clientX!==0?event.clientX:(e.left+e.right)/2;
+     let py=Number.isFinite(event?.clientY)&&event.clientY!==0?event.clientY:(e.top+e.bottom)/2;
+     const left=Math.max(r.left+3,Math.min(r.right-w-3,px+7));
+     const above=py-ht-7,top=Math.max(r.top+3,Math.min(r.bottom-ht-3,above>=r.top+3?above:py+7));
+     tip.style.left=(left-h.left+host.scrollLeft)+'px';tip.style.top=(top-h.top+host.scrollTop)+'px';
+   }
+   svg.querySelectorAll('[data-lppm-club]').forEach(el=>{
+     el.addEventListener('pointerenter',e=>show(el,e));el.addEventListener('pointermove',e=>{if(e.pointerType!=='touch')show(el,e);});el.addEventListener('pointerleave',hide);
+     el.addEventListener('focus',e=>show(el,e));el.addEventListener('blur',hide);
+     if(el.tagName.toLowerCase()!=='a')el.addEventListener('click',e=>{e.stopPropagation();show(el,e);});
+     el.addEventListener('keydown',e=>{if(e.key==='Escape')hide();});
+   });
+   svg.addEventListener('click',e=>{if(!e.target.closest('[data-lppm-club]'))hide();});
+   host.addEventListener('scroll',hide,{passive:true});
+ }
+ root.P2K_PROGRESS_CHART={render,normalize,slopeOf,renderLppm,bindLppm};
 })(window);

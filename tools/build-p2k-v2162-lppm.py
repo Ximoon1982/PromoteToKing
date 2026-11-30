@@ -45,7 +45,9 @@ suffix=b'?v=2.16.2-oauth-inc5a-'+ASSET_BASE[:12].encode()
 ui=other.sub(lambda m:m.group(1)+suffix,pattern.sub(lambda m:m.group(1)+suffix,ui))
 assert ui.count(b'assets/js/admin/admin-shell.js?v=p2k-2.15.11-mca-derived-safe-1')==1
 ui=ui.replace(b'assets/js/admin/admin-shell.js?v=p2k-2.15.11-mca-derived-safe-1',b'assets/js/admin/admin-shell.js?v=p2k-2.16.2-lppm-'+HEAD[:12].encode())
-paths=["OAuthPerformanceLab.html","assets/js/pages/oauth-performance-lab.js","assets/js/admin/admin-shell.js","server/team-points/public/lppm.php","assets/js/admin/lppm.js","assets/css/lppm.css","VERSION","ui-v2.html"]
+assert ui.count(b'assets/js/admin/tool-registry.js?v=p2k-2.15.11-showcase-intl-1')==1
+ui=ui.replace(b'assets/js/admin/tool-registry.js?v=p2k-2.15.11-showcase-intl-1',b'assets/js/admin/tool-registry.js?v=p2k-2.16.2-lppm-'+HEAD[:12].encode())
+paths=["OAuthPerformanceLab.html","assets/js/pages/oauth-performance-lab.js","assets/js/admin/admin-shell.js","server/team-points/public/lppm.php","assets/js/admin/lppm.js","assets/css/lppm.css","server/team-points/src/LppmService.php","server/team-points/resources/lppm-seed.json","server/team-points/public/lppm-data.php","server/team-points/bin/maintenance.php","server/widgets/src/WidgetConfigStore.php","assets/js/admin/widgets-v2153.js","assets/js/admin/tool-registry.js","assets/js/widgets/p2k-progress-chart-v2159.js","assets/js/widgets/p2k-embed-v2153.js","server/widgets/public/embed.php","assets/css/widgets/p2k-embed-v2153.css","VERSION","ui-v2.html"]
 for path in paths[:-2]:
     data=(ROOT/path).read_bytes()
     if path.endswith(('.htm','.html','.php')):
@@ -55,9 +57,9 @@ for path in paths[:-2]:
 (payload/'ui-v2.html').write_bytes(ui)
 manifest=''.join(sha((payload/path).read_bytes())+'  ./'+path+'\n' for path in sorted(paths))
 (directory/'CANDIDATE_PAYLOAD.sha256').write_text(manifest)
-meta={'schema_version':1,'version':version,'source_head':HEAD,'cache_key':new_key.decode(),'build_id':'p2k-v2162-lppm-'+HEAD[:12],'qualification_workflow':'p2k-v2162-lppm.yml','payload_manifest_sha256':sha(manifest.encode()),'accepted_public_builds':[{'version':version,'source_head':BASE},{'version':version,'source_head':'67e50e101ff3ba19ad06a24984f220f8bb30bf7b'},{'version':version,'source_head':'07577109db0209967b28ec25c968b4a653f9541f'}]}
+meta={'schema_version':1,'version':version,'source_head':HEAD,'cache_key':new_key.decode(),'build_id':'p2k-v2162-lppm-'+HEAD[:12],'qualification_workflow':'p2k-v2162-lppm.yml','payload_manifest_sha256':sha(manifest.encode()),'accepted_public_builds':[{'version':version,'source_head':BASE},{'version':version,'source_head':'67e50e101ff3ba19ad06a24984f220f8bb30bf7b'},{'version':version,'source_head':'07577109db0209967b28ec25c968b4a653f9541f'},{'version':version,'source_head':'92f69079c9d710e563d851a4cc18102f7cdd2aaf'}]}
 (directory/'CANDIDATE_RELEASE.json').write_text(json.dumps(meta,indent=2)+'\n')
-(directory/'README.txt').write_text('P2K 2.16.2 LPPM seeded administration release. Upload, preview, promote. Accepts installed LPPM seed, 5B.3 or 6B. Corrects LPPM theme and embedded mobile natural-height scrolling. Includes cumulative Performance Lab revision 11, without changing production rate policy. Team administration card and authenticated detail, actual DMA six-month seed, conditional rank milestones and manual simulation. No widget changes, database writes, or scheduled acquisition. Do not use prior physical-root overlay.\n')
+(directory/'README.txt').write_text('P2K 2.16.2 LPPM and Club Progress. Upload, preview, promote. Cumulative LPPM visual/scroll fix and Performance Lab revision 11. Optional automatic upper reference, selectable historical window, clickable club avatars, compact tooltip. Six-hour observations collected through active-slot maintenance; no crontab changes, no canonical data changes. Existing manual settings and widget dimensions preserved.\n')
 archive=out/('P2K_2.16.2_LPPM_RC_'+HEAD[:12]+'.zip')
 with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED,compresslevel=9) as z:
     for f in sorted(directory.rglob('*')):

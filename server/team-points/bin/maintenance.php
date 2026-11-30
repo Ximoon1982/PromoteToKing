@@ -92,6 +92,12 @@ try{
         $out['fair_play_priority']=['ran'=>false,'error'=>$e->getMessage()];
     }
 
+    // One bounded anonymous sample every six hours, inside the existing lock.
+    // No new worker, no OAuth/player acquisition, no canonical database writes.
+    try {
+        $out['lppm']=(new \P2K\TeamPoints\LppmService($config))->collect(min($hardDeadline-18.0,microtime(true)+6.0));
+        $traceStage('lppm-'.$out['lppm']['status']);
+    }catch(Throwable $e){$out['lppm']=['status'=>'failed'];$traceStage('lppm-failed');}
     // Alternate which lane runs first each five-minute invocation. This prevents
     // Club or Player maintenance from being systematically starved if an earlier
     // class consumes most of the bounded shared-host runtime budget.

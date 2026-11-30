@@ -34,7 +34,7 @@
   function setFoot(t){foot.textContent=t||'';notifySize();}
   function setStatus(t){status.textContent=t||'';}
   function spark(rows){const values=rows.map(v=>Number(v?.value??v)).filter(v=>Number.isFinite(v));if(values.length<2)return'<div class="p2kw-notice">No historical trend is available.</div>';const width=226,height=76,lo=Math.min(...values),hi=Math.max(...values),span=Math.max(1,hi-lo);const points=values.map((v,i)=>[(i*width/(values.length-1)).toFixed(1),(height-3-(v-lo)/span*(height-11)).toFixed(1)]);const poly=points.map((p,i)=>(i?'L':'M')+p[0]+' '+p[1]).join(' ');return `<svg class="p2kw-line" viewBox="0 0 ${width} ${height+5}" role="img" aria-label="Club performance trend"><path d="${poly}" stroke="var(--gold)" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="${poly} L${width} ${height+3} L0 ${height+3} Z" fill="var(--gold)" opacity=".09"/></svg>`;}
-  let settings={};
+  let settings={},progressStatus='';
 
   async function clubPulse(){
     const [a,b]=await Promise.allSettled([get(`${PUB}?action=team`),get(`${INSIGHTS}?section=progression`)]);
@@ -135,11 +135,23 @@
     // The Release Control package includes an optimized derivative of the
     // repository's original P2K club logo for this 260px square chart.
     const logo=new URL('assets/images/p2k-progress-logo.webp',ROOT).href;
-    const result=chart.render(actual,settings,logo);
+    let result=null;
+    if(settings.upperReferenceMode==='lppm'){
+      try{
+        const endpoint=new URL('server/team-points/public/lppm-data.php',ROOT);
+        endpoint.searchParams.set('window',settings.lppmWindow||'90d');
+        const model=await get(endpoint.href);
+        result=chart.renderLppm(actual,settings,logo,model);
+        if(result)progressStatus=model.stale?'LPPM stale':'LIVE';
+        else progressStatus='Manual fallback';
+      }catch(error){progressStatus='Manual fallback';}
+    }
+    result=result||chart.render(actual,settings,logo);
     if(!result.svg){
       main.innerHTML='<div class="p2kw-empty">'+esc(result.message||'Club Points history is unavailable.')+'</div>';
     }else{
       main.innerHTML=result.svg;
+      if(result.model)chart.bindLppm(main,result);
     }
     setFoot('');
   }
@@ -198,7 +210,7 @@
       settings=response.settings||{};
       const title=document.getElementById('p2kwTitle');if(title)title.textContent=settings.title||id;
       if(!settings.enabled && document.body.dataset.preview!=='1')return;
-      await renderers[id]();setStatus('LIVE');
+      await renderers[id]();setStatus(progressStatus||'LIVE');
     }catch(error){console.warn('P2K widget load failed',id,error);main.innerHTML='<div class="p2kw-empty">Live widget data is temporarily unavailable.</div>';setStatus('Unavailable');setFoot('No illustrative figures displayed.');}
     notifySize();
   }

@@ -8,7 +8,7 @@
     'recruitment-radar':{window:['24h','48h','72h','7d'],limit:[3,4,6,8]},
     'trophy-spotlight':{mode:['latest','random']},
     'rivalry-spotlight':{},
-    'club-progress':{lowerReferencePoints:'number',lowerReferenceLabel:'reference-label',upperReferencePoints:'number',upperReferenceLabel:'reference-label'},
+    'club-progress':{lowerReferencePoints:'number',lowerReferenceLabel:'reference-label',upperReferenceMode:['manual','lppm'],upperReferencePoints:'number',upperReferenceLabel:'reference-label',lppmWindow:['7d','30d','90d','6m']},
     'around-the-world':{metric:['matches','clubs'],limit:[5,8,10,15]},
     'player-spotlight':{limit:[3,5],showArena:[true,false],showMedals:[true,false]},
     'tournament-winners':{medalPageSize:[3,6,9]},
@@ -16,7 +16,7 @@
     'competition':{},
     'administrator':{}
   };
-  const labels={period:'Time period',showMembers:'Show member count',window:'Recruitment window',limit:'Items to display',mode:'Trophy order',opponent:'Opponent slug (blank = most frequent)',metric:'Primary metric',showArena:'Include MCA arena scoring',showMedals:'Show tournament medals',medalPageSize:'Medalists per page',lowerReferencePoints:'Lower reference · Club Points',lowerReferenceLabel:'Lower reference label',upperReferencePoints:'Upper reference · Club Points',upperReferenceLabel:'Upper reference label'};
+  const labels={period:'Time period',showMembers:'Show member count',window:'Recruitment window',limit:'Items to display',mode:'Trophy order',opponent:'Opponent slug (blank = most frequent)',metric:'Primary metric',showArena:'Include MCA arena scoring',showMedals:'Show tournament medals',medalPageSize:'Medalists per page',lowerReferencePoints:'Lower reference · Club Points',lowerReferenceLabel:'Lower reference label',upperReferencePoints:'Upper reference · Club Points',upperReferenceLabel:'Upper reference label',upperReferenceMode:'Upper reference source',lppmWindow:'LPPM historical trend window'};
   const names={'club-pulse':'Club Points · Pulse','recruitment-radar':'Recruitment Radar','trophy-spotlight':'Trophy Spotlight','rivalry-spotlight':'Rivalry Spotlight','club-progress':'Club Progress','around-the-world':'P2K Around the World','player-spotlight':'Player Spotlight','tournament-winners':'Tournament Winners','hall-of-fame':'Hall of Fame','competition':'Competition','administrator':'Administrator'};
   const root=new URL('../../../',document.currentScript?.src||location.href);
   const api=new URL('server/widgets/public/api.php',root).href;
@@ -38,7 +38,7 @@
     if(alternatives==='reference-label')return`<input type="text" maxlength="32" data-setting="${name}" value="${esc(value??'')}" placeholder="Optional label (e.g. #9)">`;
     if(Array.isArray(alternatives)){
       if(typeof alternatives[0]==='boolean')return`<input type="checkbox" data-setting="${name}" ${value?'checked':''}>`;
-      return`<select data-setting="${name}">${alternatives.map(v=>`<option value="${esc(v)}" ${String(value)===String(v)?'selected':''}>${esc(String(v))}</option>`).join('')}</select>`;
+      return`<select data-setting="${name}">${alternatives.map(v=>`<option value="${esc(v)}" ${String(value)===String(v)?'selected':''}>${esc(name==='upperReferenceMode'?(v==='lppm'?'Automatic · LPPM next takeover':'Manual reference'):String(v))}</option>`).join('')}</select>`;
     }
     return'';
   }
@@ -54,7 +54,12 @@
 
   function fields(){const settings=drafts[active]||state?.widgets?.[active]||{};
     let rows=`<label><input type="checkbox" data-setting="enabled" ${settings.enabled?'checked':''}> Publish this widget</label><label>Widget title<input type="text" maxlength="64" data-setting="title" value="${esc(settings.title||'')}"></label><label>Theme<select data-setting="theme">${['dark','light','auto'].map(v=>`<option value="${v}" ${settings.theme===v?'selected':''}>${v}</option>`).join('')}</select></label>`;
-    for(const k of Object.keys(defaults[active]||{}))rows+=`<label>${esc(labels[k]||k)}${opts(k,settings[k])}</label>`;
+    for(const k of Object.keys(defaults[active]||{})) {
+      const auto=settings.upperReferenceMode==='lppm';
+      const hidden=active==='club-progress'&&k==='lppmWindow'&&!auto;
+      rows+=`<label data-widget-field="${esc(k)}" ${hidden?'hidden':''}>${esc(labels[k]||k)}${opts(k,settings[k]??(k==='upperReferenceMode'?'manual':k==='lppmWindow'?'90d':''))}</label>`;
+    }
+    if(active==='club-progress')rows+='<p class="p2kw-admin-note">Manual upper reference is preserved as fallback. LPPM selects the next modeled takeover; the trend window controls history and projection. Existing embed dimensions are unchanged.</p>';
     return rows;
   }
   function layout(){const el=host();if(!el)return;injectStyles();
@@ -71,6 +76,7 @@
   function onChange(event){const target=event.target;const key=target.dataset.setting;if(!key)return;let value=target.type==='checkbox'?target.checked:target.value;
     if(key==='limit'||key==='medalPageSize')value=Number(value);
     drafts[active]={...drafts[active],[key]:value};dirty.add(active);
+    if(key==='upperReferenceMode'){const field=host()?.querySelector('[data-widget-field="lppmWindow"]');if(field)field.hidden=value!=='lppm';}
     const saveButton=host()?.querySelector('[data-widgets-form] button[type=submit]');if(saveButton)saveButton.disabled=false;
     const revert=host()?.querySelector('[data-revert]');if(revert)revert.disabled=false;
     const codeArea=host()?.querySelector('[data-widgets-code]');if(codeArea)codeArea.value=code();

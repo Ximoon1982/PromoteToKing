@@ -31,6 +31,7 @@ try:
             errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
             def route(r):
                 if not r.request.url.startswith(origin):return r.abort()
+                if 'lppm-data.php' in r.request.url:return r.fulfill(status=503,json={'ok':False})
                 if r.request.url.endswith('/lppm-frame-fixture'):return r.fulfill(content_type='text/html',body=fixture)
                 if 'server/team-points/public/lppm.php' in r.request.url:return r.fulfill(content_type='text/html',body=doc,headers={'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'"})
                 return r.continue_()

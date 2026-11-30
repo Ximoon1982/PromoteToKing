@@ -35,7 +35,7 @@ header('Cache-Control: private, no-cache, max-age=30');
 <html lang="en" class="p2kw-theme-<?=htmlspecialchars($theme,ENT_QUOTES)?>"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light">
 <title><?=htmlspecialchars((string)$settings['title'],ENT_QUOTES)?> — P2K Widget</title>
-<link rel="stylesheet" href="../../../assets/css/widgets/p2k-embed-v2153.css?v=p2k-2159-progress-square-2">
+<link rel="stylesheet" href="../../../assets/css/widgets/p2k-embed-v2153.css?v=p2k-2162-lppm-progress-1">
 <link rel="stylesheet" href="../../../assets/css/widgets/p2k-spotlight-v2159.css?v=p2k-2159-widgets-8-rivalry">
 <?php if($widget==='recruitment-radar'): ?><link rel="stylesheet" href="../../../assets/css/widgets/p2k-recruitment-radar-v2159.css?v=p2k-2159-radar-ui-3"><?php endif; ?>
 <?php if($widget==='rivalry-spotlight'): ?><link rel="stylesheet" href="../../../assets/css/widgets/p2k-rivalry-v2159.css?v=p2k-2159-rival-linked-2"><?php endif; ?>
@@ -74,7 +74,7 @@ $progressChartVersion=is_string($progressChartSha)&&preg_match('/^[a-f0-9]{64}$/
 ?>
 <script src="../../../assets/js/widgets/p2k-progress-chart-v2159.js?v=<?=rawurlencode($progressChartVersion)?>" defer></script>
 <?php endif; ?>
-<script src="../../../assets/js/widgets/p2k-embed-v2153.js?v=p2k-2159-progress-square-2" defer></script>
+<script src="../../../assets/js/widgets/p2k-embed-v2153.js?v=p2k-2162-lppm-progress-1" defer></script>
 <?php endif; ?>
 <?php endif; ?>
 </body></html>
