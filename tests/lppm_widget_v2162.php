@@ -28,7 +28,13 @@ try{
  check($r['status']==='collected','collect first');
  $q=$svc->model('90d',$now);check($q['snapshot_count']===2&&$q['own']['points']===$p['own']['points']+100,'independent observation');
  check($q['own']['rate_source']==='hybrid','rolling hybrid after first production sample');
- check($q['own']['rate']<$p['own']['rate'],'new slower observation incorporated');
+ $seed=json_decode(file_get_contents(__DIR__.'/../server/team-points/resources/lppm-seed.json'),true)['seed'];
+ $oldest=gmdate('Y-m-d',strtotime($seed['to'].'T00:00:00Z')-89*86400);
+ $oldestPoints=0;foreach($seed['rows'] as $row)if($row[0]===$oldest&&$row[1]==='promote-to-king')$oldestPoints=$row[2];
+ $fraction=($now-strtotime($p['observed_at']))/86400;
+ $expected=($p['own']['rate']*90-$oldestPoints*$fraction+100)/90;
+ check(abs($q['own']['rate']-$expected)<1e-8,'exact rolling boundary weight');
+ check(abs($q['own']['rate_coverage']['official_days']-$fraction)<.001,'observed elapsed days');
  check($q['health']['last_success']===gmdate('c',$now)&&$q['health']['production_samples']===1,'production health');
  check($q['health']['next_due']===gmdate('c',$now+21600),'next due');
  check($q['own']['avatar']==='https://images.chesscomfiles.com/club-test.png','avatar');

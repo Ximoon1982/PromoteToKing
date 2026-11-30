@@ -76,7 +76,7 @@ function renderHealth(h){
  $('lppmLastSuccess').textContent=time(h.last_success);$('lppmNextDue').textContent=time(h.next_due);
  $('lppmFailures').textContent=String(h.consecutive_failures);
  $('lppmError').textContent=h.last_error||'No acquisition error recorded.';
- $('lppmWindowCoverage').innerHTML=Object.entries(h.coverage||{}).map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+esc(v.samples)+'</td><td>'+esc(v.expected)+'</td><td>'+esc(v.percent)+'%</td></tr>').join('');
+ $('lppmWindowCoverage').innerHTML=Object.entries(h.coverage||{}).map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+esc(v.samples)+'</td><td>'+esc(v.covered_slots)+'</td><td>'+esc(v.expected)+'</td><td>'+esc(v.percent)+'%</td></tr>').join('');
  $('lppmQueueRefresh').disabled=Boolean(h.pending_refresh_at)||h.status==='running';
  if(h.pending_refresh_at)$('lppmQueueMessage').textContent='Acquisition queued; eligible '+time(h.next_due)+'.';
 }

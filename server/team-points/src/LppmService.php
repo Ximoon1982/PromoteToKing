@@ -103,12 +103,18 @@ final class LppmService {
         $interrupted=!empty($s['attempt_in_progress'])&&$now-$attempt>60;
         $failures=(int)($s['consecutive_failures']??0)+($interrupted?1:0);
         $error=$interrupted?'Previous acquisition did not complete':($s['last_error']??null);
+        if($error&&!preg_match('/^(Leaderboard HTTP [0-9]+ or transport error|Incomplete leaderboard or layout changed|Invalid leaderboard HTML|Leaderboard response too large|Conflicting leaderboard rows|Insufficient collection budget|Previous acquisition did not complete)$/D',(string)$error))$error='Acquisition or persistence failed';
         $pending=$s['pending_refresh_at']??null;
         $status=$error?'failed':($pending?'queued':(!$production?'awaiting_first_sample':($now>$next+1800?'overdue':($now>=$next?'due':'healthy'))));
         if(!empty($s['attempt_in_progress'])&&!$interrupted)$status='running';
-        $counts=['7d'=>0,'30d'=>0,'90d'=>0,'6m'=>0];
-        foreach($snaps as $snap){$t=strtotime($snap['observed_at']);foreach(self::WINDOWS as $key=>$days)if($t>$initial&&$t>=$at-$days*86400)$counts[$key]++;}
-        $coverage=[];foreach(self::WINDOWS as $key=>$days)$coverage[$key]=['samples'=>$counts[$key],'expected'=>$days*4,'percent'=>min(100,round(100*$counts[$key]/($days*4),1))];
+        $counts=array_fill_keys(array_keys(self::WINDOWS),0);$bins=array_fill_keys(array_keys(self::WINDOWS),[]);
+        foreach($snaps as $snap){
+            $t=strtotime($snap['observed_at']);
+            foreach(self::WINDOWS as $key=>$days)if($t>$initial&&$t>$at-$days*86400){
+                $counts[$key]++;$bins[$key][(int)floor(($at-$t)/self::INTERVAL)]=true;
+            }
+        }
+        $coverage=[];foreach(self::WINDOWS as $key=>$days)$coverage[$key]=['samples'=>$counts[$key],'covered_slots'=>count($bins[$key]),'expected'=>$days*4,'percent'=>min(100,round(100*count($bins[$key])/($days*4),1))];
         return ['status'=>$status,'interval_seconds'=>self::INTERVAL,'retry_seconds'=>self::RETRY,
           'last_attempt'=>$s['last_attempt']??null,'last_attempt_source'=>$s['last_attempt_source']??null,
           'last_success'=>$production?$latest['observed_at']:null,'last_success_source'=>$production?($s['last_success_source']??'cron'):null,
@@ -170,8 +176,8 @@ final class LppmService {
             }
         }finally{flock($lock,LOCK_UN);fclose($lock);}
     }
-    /** Seed bins are aligned to the original observation as in the reconstructed
-     * historical series. Fractional boundary bins are weighted proportionally.
+    /** Seed bins are aligned to the original observation for the hybrid rate;
+     * fractional boundary bins are weighted proportionally.
      * This is an estimate, never a new official historical observation. */
     private static function seedGain(array $rows,int $seedEnd,float $days): float {
         $sum=0.0;$whole=(int)floor($days);
@@ -257,6 +263,6 @@ final class LppmService {
             $cross=['slug'=>$c['slug'],'name'=>$c['name'],'rank'=>$c['rank'],'days'=>$days,'at'=>$at+(int)round($days*86400),'points'=>$own['points']+$own['rate']*$days];
             $crossings[$c['slug']]=$cross;if($next===null||$cross['days']<$next['days'])$next=$cross;
         }
-        return ['ok'=>true,'window'=>$window,'days'=>$n,'observed_at'=>$current['observed_at'],'anchor'=>$at,'start'=>$start,'seed_to'=>$seed['to'],'stale'=>($now??time())-$at>43200,'last_attempt'=>$s['last_attempt'],'last_error'=>$s['last_error'],'health'=>$this->describe($s,$now??time()),'snapshot_count'=>count($snaps),'snapshot_times'=>array_column($snaps,'observed_at'),'clubs'=>$clubs,'own'=>$own,'next'=>$next,'crossings'=>(object)$crossings,'known'=>count(array_filter($clubs,static fn($c)=>$c['rate']!==null))];
+        return ['ok'=>true,'window'=>$window,'days'=>$n,'observed_at'=>$current['observed_at'],'anchor'=>$at,'start'=>$start,'seed_to'=>$seed['to'],'stale'=>($now??time())-$at>43200,'last_attempt'=>$s['last_attempt'],'last_error'=>$this->describe($s,$now??time())['last_error'],'health'=>$this->describe($s,$now??time()),'snapshot_count'=>count($snaps),'snapshot_times'=>array_column($snaps,'observed_at'),'clubs'=>$clubs,'own'=>$own,'next'=>$next,'crossings'=>(object)$crossings,'known'=>count(array_filter($clubs,static fn($c)=>$c['rate']!==null))];
     }
 }

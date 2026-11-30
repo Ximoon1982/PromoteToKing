@@ -3,8 +3,10 @@ from http.server import ThreadingHTTPServer,SimpleHTTPRequestHandler
 from threading import Thread
 from functools import partial
 from playwright.sync_api import sync_playwright,expect
-import shutil,re,json
+import shutil,re,json,subprocess
 ROOT=Path(__file__).resolve().parents[1]
+live=json.loads(subprocess.check_output(['php','-r','require "server/team-points/src/LppmService.php"; echo json_encode((new \\P2K\\TeamPoints\\LppmService([],sys_get_temp_dir()."/lppm-admin-browser-no-state"))->model("90d",strtotime("2026-11-29T21:00:00Z")));'],cwd=ROOT))
+live['health'].update({'status':'healthy','production_samples':1,'last_success':'2026-11-30T10:33:01+00:00','last_attempt':'2026-11-30T10:33:01+00:00','next_due':'2026-11-30T16:33:01+00:00','last_attempt_source':'cron','snapshot_count':2,'rows':50})
 js=(ROOT/'assets/js/admin/lppm.js').read_text()
 m=re.search(r'const official=(\{.*?\});\s*const originalSeed=(\{.*?\});',js)
 if not m:
@@ -29,9 +31,15 @@ try:
         for width,height in ((1280,900),(390,844),(844,390)):
             page=browser.new_page(viewport={'width':width,'height':height},has_touch=width!=1280,is_mobile=width!=1280)
             errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+            mode={'live':False,'posts':0}
             def route(r):
                 if not r.request.url.startswith(origin):return r.abort()
-                if 'lppm-data.php' in r.request.url:return r.fulfill(status=503,json={'ok':False})
+                if 'lppm-data.php' in r.request.url:return r.fulfill(json=live) if mode['live'] else r.fulfill(status=503,json={'ok':False})
+                if 'lppm.php?command=token' in r.request.url:return r.fulfill(json={'ok':True,'csrf':'test-csrf'})
+                if 'lppm.php?command=refresh' in r.request.url:
+                    assert r.request.method=='POST' and r.request.headers.get('x-p2k-csrf')=='test-csrf'
+                    mode['posts']+=1
+                    return r.fulfill(json={'ok':True,'status':'queued','health':dict(live['health'],status='queued',pending_refresh_at='2026-11-30T12:00:00+00:00')})
                 if r.request.url.endswith('/lppm-frame-fixture'):return r.fulfill(content_type='text/html',body=fixture)
                 if 'server/team-points/public/lppm.php' in r.request.url:return r.fulfill(content_type='text/html',body=doc,headers={'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'"})
                 return r.continue_()
@@ -66,6 +74,16 @@ try:
             page.locator('[data-tab="standings"]').click();expect(page.locator('#standings tr')).to_have_count(50)
             page.locator('[data-tab="snapshots"]').click();expect(page.locator('#seedStatus')).to_contain_text('3,025')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'),width
+            mode['live']=True
+            page.locator('#lppmReadRefresh').click()
+            expect(page.locator('#lppmStatus')).to_have_text('Healthy')
+            expect(page.locator('#lppmWindowCoverage tr')).to_have_count(4)
+            expect(page.locator('#lppmFailures')).to_have_text('0')
+            expect(page.locator('#lppmLastSuccess')).not_to_have_text('—')
+            page.locator('#lppmQueueRefresh').click()
+            expect(page.locator('#lppmStatus')).to_have_text('Queued')
+            expect(page.locator('#lppmQueueRefresh')).to_be_disabled()
+            assert mode['posts']==1
             assert not errors,errors
             page.close()
         browser.close()
