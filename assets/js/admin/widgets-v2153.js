@@ -8,7 +8,7 @@
     'recruitment-radar':{window:['24h','48h','72h','7d'],limit:[3,4,6,8]},
     'trophy-spotlight':{mode:['latest','random']},
     'rivalry-spotlight':{},
-    'club-progress':{lowerReferencePoints:'number',lowerReferenceLabel:'reference-label',upperReferenceMode:['manual','lppm'],upperReferencePoints:'number',upperReferenceLabel:'reference-label',lppmWindow:['7d','30d','90d','6m'],showTodayLine:[true,false]},
+    'club-progress':{lowerReferencePoints:'number',lowerReferenceLabel:'reference-label',upperReferenceMode:['manual','lppm'],upperReferencePoints:'number',upperReferenceLabel:'reference-label',lppmWindow:['7d','30d','90d','6m'],showTodayLine:[true,false],showPointsAxis:[true,false],showMonthlyAxis:[true,false]},
     'around-the-world':{metric:['matches','clubs'],limit:[5,8,10,15]},
     'player-spotlight':{limit:[3,5],showArena:[true,false],showMedals:[true,false]},
     'tournament-winners':{medalPageSize:[3,6,9]},
@@ -16,7 +16,7 @@
     'competition':{},
     'administrator':{}
   };
-  const labels={period:'Time period',showMembers:'Show member count',window:'Recruitment window',limit:'Items to display',mode:'Trophy order',opponent:'Opponent slug (blank = most frequent)',metric:'Primary metric',showArena:'Include MCA arena scoring',showMedals:'Show tournament medals',medalPageSize:'Medalists per page',lowerReferencePoints:'Lower reference · Club Points',lowerReferenceLabel:'Lower reference label',upperReferencePoints:'Upper reference · Club Points',upperReferenceLabel:'Upper reference label',upperReferenceMode:'Upper reference source',lppmWindow:'LPPM historical trend window',showTodayLine:'Show current day (thin vertical line)'};
+  const labels={period:'Time period',showMembers:'Show member count',window:'Recruitment window',limit:'Items to display',mode:'Trophy order',opponent:'Opponent slug (blank = most frequent)',metric:'Primary metric',showArena:'Include MCA arena scoring',showMedals:'Show tournament medals',medalPageSize:'Medalists per page',lowerReferencePoints:'Lower reference · Club Points',lowerReferenceLabel:'Lower reference label',upperReferencePoints:'Upper reference · Club Points',upperReferenceLabel:'Upper reference label',upperReferenceMode:'Upper reference source',lppmWindow:'LPPM historical trend window',showTodayLine:'Show current day (thin vertical line)',showPointsAxis:'Vertical axis · 10,000 points',showMonthlyAxis:'Horizontal axis · calendar months'};
   const names={'club-pulse':'Club Points · Pulse','recruitment-radar':'Recruitment Radar','trophy-spotlight':'Trophy Spotlight','rivalry-spotlight':'Rivalry Spotlight','club-progress':'Club Progress','around-the-world':'P2K Around the World','player-spotlight':'Player Spotlight','tournament-winners':'Tournament Winners','hall-of-fame':'Hall of Fame','competition':'Competition','administrator':'Administrator'};
   const root=new URL('../../../',document.currentScript?.src||location.href);
   const api=new URL('server/widgets/public/api.php',root).href;

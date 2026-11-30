@@ -34,6 +34,59 @@
    const px=x(today).toFixed(2);
    return '<path class="p2kw-progress-today" d="M'+px+' '+top+'V'+bottom+'" stroke="var(--muted)" stroke-width=".65" opacity=".8" fill="none" pointer-events="none"/>';
  }
+ // Optional calibrated graduations. Keep every minor tick at its true value;
+ // thin only labels when the fixed 256px plot cannot accommodate them.
+ function pointsAxis(settings,min,max,x1,x2,top,bottom){
+   if(settings.showPointsAxis!==true)return null;
+   const step=10000,span=max-min;
+   if(!Number.isFinite(span)||span<=0)return "";
+   const y=v=>bottom-(v-min)/span*(bottom-top),first=Math.ceil(min/step)*step,last=Math.floor(max/step)*step;
+   const count=Math.max(0,Math.floor((last-first)/step)+1),spacing=step/span*(bottom-top);
+   const labelStride=Math.max(1,Math.ceil(13/spacing)),labelStep=step*labelStride;
+   let grid='',labels='';
+   if(count<=200){
+     for(let v=first;v<=last;v+=step){
+       const py=y(v).toFixed(3);
+       grid+='<path data-points-tick="'+v+'" d="M'+(x1-3)+' '+py+'H'+x2+'" stroke="var(--muted)" stroke-width=".45" opacity=".42"/>';
+     }
+   }else{
+     // Exact 10k spacing without generating tens of thousands of SVG nodes.
+     // At subpixel spacing the minor rules fade rather than obscure the data.
+     const opacity=Math.min(.42,spacing*.15);
+     grid='<defs><pattern id="p2kw-points-grid" data-points-step="10000" patternUnits="userSpaceOnUse" x="'+(x1-3)+'" y="'+y(last).toFixed(8)+'" width="'+(x2-x1+3)+'" height="'+spacing.toFixed(8)+'"><path d="M0 0H'+(x2-x1+3)+'" stroke="var(--muted)" stroke-width=".45" opacity="'+opacity+'"/></pattern></defs><rect x="'+(x1-3)+'" y="'+top+'" width="'+(x2-x1+3)+'" height="'+(bottom-top)+'" fill="url(#p2kw-points-grid)"/>';
+   }
+   for(let v=Math.ceil(min/labelStep)*labelStep;v<=last;v+=labelStep){
+     const py=y(v),label=v>=10000000?new Intl.NumberFormat('en-GB',{maximumFractionDigits:2}).format(v/1000000)+'M':format.format(v/1000)+'k';
+     labels+='<text data-points-label="'+v+'" x="'+(x1-5)+'" y="'+(py+3).toFixed(2)+'" text-anchor="end" fill="var(--muted)" font-size="8.5" paint-order="stroke" stroke="var(--card)" stroke-width="1.5">'+xml(label)+'</text>';
+   }
+   return '<g class="p2kw-points-axis" pointer-events="none">'+grid+'<path d="M'+x1+' '+top+'V'+bottom+'" stroke="var(--muted)" stroke-width=".7" opacity=".85"/>'+labels+'</g>';
+ }
+ function endLabels(start,end,x1,x2){
+   return '<text x="'+x1+'" y="244" fill="var(--muted)" font-size="9" paint-order="stroke" stroke="var(--card)" stroke-width="2">'+xml(formatDate(start))+'</text><text x="'+x2+'" y="244" text-anchor="end" fill="var(--muted)" font-size="9" paint-order="stroke" stroke="var(--card)" stroke-width="2">'+xml(formatDate(end))+'</text>';
+ }
+ function monthlyAxis(settings,start,end,x,x1,x2,top,bottom){
+   if(settings.showMonthlyAxis!==true)return null;
+   if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)return "";
+   const d=new Date(start*MS);
+   let year=d.getUTCFullYear(),month=d.getUTCMonth();
+   let day=Date.UTC(year,month,1)/MS;
+   if(day<start){month++;day=Date.UTC(year,month,1)/MS;}
+   const months=[];
+   // Existing forecast horizons are bounded to 5/10 years.
+   for(let i=0;day<=end&&i<240;i++,month++,day=Date.UTC(year,month,1)/MS)months.push({day,px:x(day),stamp:dateOf(day)});
+   let grid='',labels='',right=-Infinity;
+   for(const m of months){
+     const px=m.px.toFixed(3),d=new Date(m.day*MS);
+     grid+='<path data-month-tick="'+m.stamp+'" d="M'+px+' '+top+'V'+(bottom+3)+'" stroke="var(--muted)" stroke-width=".45" opacity=".42"/>';
+     const cx=Math.max(x1+16,Math.min(x2-16,m.px));
+     if(cx-16<right+3)continue;
+     right=cx+16;
+     const label=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getUTCMonth()]+' '+String(d.getUTCFullYear()).slice(-2);
+     labels+='<text data-month-label="'+m.stamp+'" x="'+cx.toFixed(2)+'" y="239" text-anchor="middle" fill="var(--muted)" font-size="8.5" paint-order="stroke" stroke="var(--card)" stroke-width="1.5">'+xml(label)+'</text>';
+   }
+   if(!months.length)labels=endLabels(start,end,x1,x2);
+   return '<g class="p2kw-month-axis" pointer-events="none">'+grid+'<path d="M'+x1+' '+bottom+'H'+x2+'" stroke="var(--muted)" stroke-width=".7" opacity=".85"/>'+labels+'</g>';
+ }
  function render(raw,settings={},logoUrl="",now=new Date()){
    const all=normalize(raw);
    if(all.length<2)return {svg:"",message:"Historical club points are not yet available.",last:null,forecast:null};
@@ -95,13 +148,12 @@
    const logo=logoUrl?'<image href="'+xml(logoUrl)+'" x="0" y="0" width="256" height="256" opacity="1" preserveAspectRatio="xMidYMid meet"/>':"";
    const svg='<svg class="p2kw-progress-chart" viewBox="0 0 256 256" role="img" aria-label="Historical club points with distinct blue projection and reference targets" xmlns="http://www.w3.org/2000/svg">'+
      '<rect x="0.75" y="0.75" width="254.5" height="254.5" fill="var(--card)"/>'+logo+
-     ticks+refs+todayMarker(settings,now,visibleStart,xEnd,x,top,bottom)+
+     (pointsAxis(settings,yMin,yMax,x1,x2,top,bottom)??ticks)+(monthlyAxis(settings,visibleStart,xEnd,x,x1,x2,top,bottom)??'')+refs+todayMarker(settings,now,visibleStart,xEnd,x,top,bottom)+
      '<path d="'+ppath+'" fill="none" stroke="var(--card)" stroke-width="5.4" opacity=".85" stroke-linecap="round" stroke-linejoin="round"/>'+
      '<path d="'+ppath+'" fill="none" stroke="var(--gold)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>'+
      futureLine+
      '<circle cx="'+x(current.day).toFixed(1)+'" cy="'+y(current.value).toFixed(1)+'" r="2.9" fill="var(--gold)"/>'+
-     '<text x="'+x1+'" y="244" fill="var(--muted)" font-size="9" paint-order="stroke" stroke="var(--card)" stroke-width="2">'+xml(formatDate(visibleStart))+'</text>'+
-     '<text x="'+x2+'" y="244" text-anchor="end" fill="var(--muted)" font-size="9" paint-order="stroke" stroke="var(--card)" stroke-width="2">'+xml(formatDate(xEnd))+'</text>'+
+     (settings.showMonthlyAxis===true?'':endLabels(visibleStart,xEnd,x1,x2))+
      '<rect x="0.75" y="0.75" width="254.5" height="254.5" fill="none" stroke="var(--border)" stroke-width="1.5" pointer-events="none"/></svg>';
    let message="";
    if(upper!==null&&upper<=current.value)message=(upperLabel||"Upper reference")+" reached";
@@ -187,7 +239,7 @@
      markers.push('<path d="M'+px.toFixed(1)+' '+py.toFixed(1)+'L'+cx.toFixed(1)+' '+cy.toFixed(1)+'" stroke="'+l.color+'" stroke-width=".65" opacity=".8" pointer-events="none"/><a href="https://www.chess.com/club/'+xml(c.slug)+'" target="_blank" rel="noopener noreferrer" data-lppm-club="'+xml(c.slug)+'" aria-label="'+xml('Open '+c.name)+'"><circle cx="'+cx+'" cy="'+cy+'" r="8" fill="var(--card)" stroke="'+l.color+'" stroke-width="1.2"/><text x="'+cx+'" y="'+(cy+2.6)+'" text-anchor="middle" fill="'+l.color+'" font-size="7.5" font-weight="800">'+initial+'</text>'+icon+'<circle cx="'+cx+'" cy="'+cy+'" r="9" fill="transparent"/></a>');
    }
    const crossing='<circle cx="'+x(anchor+next.days).toFixed(2)+'" cy="'+y(next.points).toFixed(2)+'" r="3.6" fill="var(--green)" stroke="var(--card)" stroke-width="1.2" data-lppm-club="'+xml(next.slug)+'" tabindex="0"/>';
-   const svg='<svg class="p2kw-progress-chart" viewBox="0 0 256 256" role="img" aria-label="Club Points and moving leaderboard objectives" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="p2kw-lppm-plot"><rect x="'+x1+'" y="'+top+'" width="'+(x2-x1)+'" height="'+(bottom-top)+'"/></clipPath></defs><rect x=".75" y=".75" width="254.5" height="254.5" fill="var(--card)"/>'+logo+ticks+ref+todayMarker(settings,now,start,end,x,top,bottom)+'<g clip-path="url(#p2kw-lppm-plot)">'+trajectories+crossing+'</g>'+markers.join('')+'<text x="'+x1+'" y="244" fill="var(--muted)" font-size="9" paint-order="stroke" stroke="var(--card)" stroke-width="2">'+xml(formatDate(start))+'</text><text x="'+x2+'" y="244" text-anchor="end" fill="var(--muted)" font-size="9" paint-order="stroke" stroke="var(--card)" stroke-width="2">'+xml(formatDate(end))+'</text><rect x=".75" y=".75" width="254.5" height="254.5" fill="none" stroke="var(--border)" stroke-width="1.5" pointer-events="none"/></svg>';
+   const svg='<svg class="p2kw-progress-chart" viewBox="0 0 256 256" role="img" aria-label="Club Points and moving leaderboard objectives" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="p2kw-lppm-plot"><rect x="'+x1+'" y="'+top+'" width="'+(x2-x1)+'" height="'+(bottom-top)+'"/></clipPath></defs><rect x=".75" y=".75" width="254.5" height="254.5" fill="var(--card)"/>'+logo+(pointsAxis(settings,min,max,x1,x2,top,bottom)??ticks)+(monthlyAxis(settings,start,end,x,x1,x2,top,bottom)??'')+ref+todayMarker(settings,now,start,end,x,top,bottom)+'<g clip-path="url(#p2kw-lppm-plot)">'+trajectories+crossing+'</g>'+markers.join('')+(settings.showMonthlyAxis===true?'':endLabels(start,end,x1,x2))+'<rect x=".75" y=".75" width="254.5" height="254.5" fill="none" stroke="var(--border)" stroke-width="1.5" pointer-events="none"/></svg>';
    return {svg,model,visible:lines.map(l=>l.club.slug),forecast:dateOf(anchor+next.days)};
  }
  function bindLppm(host,result){

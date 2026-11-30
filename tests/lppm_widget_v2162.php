@@ -16,6 +16,7 @@ check($svc->model('30d')['next']['name']==='Let s Be Fair','trend changes object
 check(WidgetConfigStore::normalize('club-progress',[])['upperReferenceMode']==='manual','manual default');
 check(WidgetConfigStore::normalize('club-progress',[])['showTodayLine']===false,'today line off by default');
 check(WidgetConfigStore::normalize('club-progress',['showTodayLine'=>true])['showTodayLine']===true,'today line option');
+foreach(['showPointsAxis','showMonthlyAxis'] as $field){check(WidgetConfigStore::normalize('club-progress',[])[$field]===false,'axis default');check(WidgetConfigStore::normalize('club-progress',[$field=>true])[$field]===true,'axis option');try{WidgetConfigStore::normalize('club-progress',[$field=>'true']);throw new RuntimeException('invalid axis boolean accepted');}catch(InvalidArgumentException $e){}}
 try{WidgetConfigStore::normalize('club-progress',['showTodayLine'=>'true']);throw new RuntimeException('invalid boolean accepted');}catch(InvalidArgumentException $e){}
 check(WidgetConfigStore::normalize('club-progress',['upperReferenceMode'=>'lppm','lppmWindow'=>'6m'])['lppmWindow']==='6m','new config');
 try{WidgetConfigStore::normalize('club-progress',['lppmWindow'=>'invalid']);throw new RuntimeException('invalid accepted');}catch(InvalidArgumentException $e){}

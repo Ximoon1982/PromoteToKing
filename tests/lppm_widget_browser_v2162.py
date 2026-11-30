@@ -23,6 +23,8 @@ try:
             page=browser.new_page(viewport={'width':390,'height':650},has_touch=touch,is_mobile=touch)
             page.clock.set_fixed_time(datetime(2026,11,30,12,tzinfo=timezone.utc))
             show_today=(theme=='dark' and window in ('90d','7d'))
+            points_axis=theme=='dark' and window!='30d'
+            month_axis=theme=='light' or window in ('90d','30d')
             errors=[];requests=[];page.on('pageerror',lambda e:errors.append(str(e)))
             def route(r):
                 u=r.request.url
@@ -31,7 +33,7 @@ try:
                 if not u.startswith(origin):return r.abort()
                 if u.endswith('/frame-fixture'):return r.fulfill(content_type='text/html',body='<meta name="viewport" content="width=device-width,initial-scale=1"><iframe width="260" height="430" style="border:0" src="/widget-fixture"></iframe>')
                 if u.endswith('/widget-fixture'):return r.fulfill(content_type='text/html',body=page_html(theme))
-                if 'api.php?action=config' in u:return r.fulfill(json={'ok':True,'settings':{'enabled':True,'title':'Grinding the leaderboard','upperReferenceMode':'manual' if mode=='manual' else 'lppm','lppmWindow':window,'upperReferencePoints':'455000','upperReferenceLabel':'#9','showTodayLine':show_today}})
+                if 'api.php?action=config' in u:return r.fulfill(json={'ok':True,'settings':{'enabled':True,'title':'Grinding the leaderboard','upperReferenceMode':'manual' if mode=='manual' else 'lppm','lppmWindow':window,'upperReferencePoints':'455000','upperReferenceLabel':'#9','showTodayLine':show_today,'showPointsAxis':points_axis,'showMonthlyAxis':month_axis}})
                 if 'team-insights.php?section=progression' in u:return r.fulfill(json={'ok':True,'data':{'graphs':{'scoreProgression':{'actual':actual}}}})
                 if 'lppm-data.php' in u:
                     requests.append(u)
@@ -44,6 +46,15 @@ try:
             box=chart.bounding_box();assert abs(box['width']-box['height'])<=1
             root=frame.locator('.p2kw-root').bounding_box();assert root['height']==430 and root['width']==260
             assert chart.locator('.p2kw-progress-today').count()==int(show_today)
+            assert chart.locator('.p2kw-points-axis').count()==int(points_axis)
+            assert chart.locator('.p2kw-month-axis').count()==int(month_axis)
+            if points_axis:
+                ticks=[int(el.get_attribute('data-points-tick')) for el in chart.locator('[data-points-tick]').all()]
+                assert all(v%10000==0 for v in ticks) and all(b-a==10000 for a,b in zip(ticks,ticks[1:]))
+            if month_axis:
+                assert all(el.get_attribute('data-month-tick').endswith('-01') for el in chart.locator('[data-month-tick]').all())
+            for label in chart.locator('[data-month-label],[data-points-label]').all():
+                lb=label.bounding_box();assert lb['x']>=box['x']-1 and lb['x']+lb['width']<=box['x']+box['width']+1,(box,lb)
             if mode=='lppm':
                 below=[c['slug'] for c in models[window]['clubs'] if c['rank']>models[window]['own']['rank']]
                 for slug in below:assert not chart.locator('[data-lppm-club="'+slug+'"]').count()
@@ -61,7 +72,7 @@ try:
                 tb=tip.bounding_box();assert tb['x']>=box['x']-1 and tb['x']+tb['width']<=box['x']+box['width']+1 and tb['y']>=box['y']-1 and tb['y']+tb['height']<=box['y']+box['height']+1,(box,tb)
                 frame.locator('#p2kwTitle').tap() if touch else frame.locator('#p2kwTitle').click()
                 expect(tip).to_be_hidden()
-                assert chart.locator('text').count()<15 # axis ticks and avatar initials, no permanent competitor labels
+                assert chart.locator('text:not([data-month-label]):not([data-points-label])').count()<15 # no permanent competitor labels
             else:
                 assert not frame.locator('.p2kw-lppm-tooltip').count()
                 assert not frame.locator('[data-lppm-club]').count()

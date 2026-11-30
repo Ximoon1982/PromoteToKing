@@ -34,3 +34,25 @@ assert(!chart.renderLppm(actual,{showTodayLine:true},'',model,new Date(2040,0,1)
 assert(chart.render(actual,{showTodayLine:true,upperReferencePoints:450000},'',now).svg.includes('p2kw-progress-today'),'manual mode supports marker');
 assert(!chart.render(actual,{upperReferencePoints:450000},'',now).svg.includes('p2kw-progress-today'),'manual default remains unchanged');
 console.log('PASS LPPM square plot, solid history, dashed forecast, rank filter, optional viewer-local today line, avatar links and manual regression');
+
+const graduated={showPointsAxis:true,showMonthlyAxis:true,showTodayLine:true};
+function checkAxes(svg){
+ assert(svg.includes('class="p2kw-points-axis"')&&svg.includes('class="p2kw-month-axis"'));
+ const values=[...svg.matchAll(/data-points-tick="(\d+)"/g)].map(m=>Number(m[1]));
+ assert(values.length>1&&values.every((v,i)=>v%10000===0&&(!i||v-values[i-1]===10000)));
+ const months=[...svg.matchAll(/data-month-tick="(\d{4}-\d{2}-01)"/g)].map(m=>m[1]);
+ assert(months.length>1);
+ for(let i=1;i<months.length;i++){const d=new Date(months[i-1]+'T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+1);assert.equal(d.toISOString().slice(0,10),months[i]);}
+ assert(svg.includes('viewBox="0 0 256 256"'));
+}
+checkAxes(chart.renderLppm(actual,graduated,'',model,now).svg);
+checkAxes(chart.render(actual,{...graduated,upperReferencePoints:450000},'',now).svg);
+assert(!result.svg.includes('p2kw-points-axis')&&!result.svg.includes('p2kw-month-axis'));
+const onlyY=chart.renderLppm(actual,{showPointsAxis:true},'',model,now).svg;
+assert(onlyY.includes('p2kw-points-axis')&&!onlyY.includes('p2kw-month-axis'));
+const onlyX=chart.renderLppm(actual,{showMonthlyAxis:true},'',model,now).svg;
+assert(onlyX.includes('p2kw-month-axis')&&!onlyX.includes('p2kw-points-axis'));
+const huge=chart.render(actual,{showPointsAxis:true,upperReferencePoints:999999999},'',now).svg;
+assert(huge.includes('data-points-step="10000"')&&huge.length<50000,'dense scale bounded');
+assert(!huge.includes('NaN'));
+console.log('PASS independent optional axes, exact 10000-point and calendar-month graduations, dense-range protection');
