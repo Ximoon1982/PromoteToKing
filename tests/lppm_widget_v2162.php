@@ -27,10 +27,15 @@ try{
  $r=$svc->collect(microtime(true)+6,fn()=>$html,$now);
  check($r['status']==='collected','collect first');
  $q=$svc->model('90d',$now);check($q['snapshot_count']===2&&$q['own']['points']===$p['own']['points']+100,'independent observation');
+ check($q['own']['rate_source']==='hybrid','rolling hybrid after first production sample');
+ check($q['own']['rate']<$p['own']['rate'],'new slower observation incorporated');
+ check($q['health']['last_success']===gmdate('c',$now)&&$q['health']['production_samples']===1,'production health');
+ check($q['health']['next_due']===gmdate('c',$now+21600),'next due');
  check($q['own']['avatar']==='https://images.chesscomfiles.com/club-test.png','avatar');
  check($svc->collect(microtime(true)+6,fn()=>throw new RuntimeException('not due'),$now+60)['status']==='not_due','cadence');
  check($svc->collect(microtime(true)+6,fn()=>'<html>partial</html>',$now+21601)['status']==='failed','reject incomplete');
  check($svc->model('90d')['snapshot_count']===2,'last valid retained');
+ check($svc->health($now+21601)['consecutive_failures']===1,'failure count');
  check($svc->collect(microtime(true)+6,fn()=>$html,$now+21602)['status']==='not_due','retry hold');
  // One exact six-hour observation every six hours through 7 days.
  for($i=2;$i<=29;$i++){
@@ -40,5 +45,19 @@ try{
  }
  $q=$svc->model('7d',$now+29*21600);
  check($q['own']['rate_source']==='official'&&$q['own']['rate']===0.0,'complete observed window replaces seed');
- echo "PASS LPPM seed, selected window, config, avatar, strict sample validation, cadence and complete official rate\n";
+ $end=$now+29*21600;
+ check($q['health']['consecutive_failures']===0,'recovery clears failures');
+ $queued=$svc->requestRefresh($end+60);
+ check($queued['status']==='queued'&&$queued['health']['next_due']===gmdate('c',$end+1800),'manual queue cooldown');
+ check($svc->requestRefresh($end+61)['status']==='already_queued','idempotent manual queue');
+ check($svc->collect(microtime(true)+6,fn()=>throw new RuntimeException('unexpected network'),$end+1799)['status']==='not_due','no early network');
+ $r=$svc->collect(microtime(true)+6,fn()=>$html,$end+1800);
+ check($r['status']==='collected'&&$r['source']==='manual','manual queued sample');
+ check($svc->health($end+1800)['pending_refresh_at']===null,'queue consumed');
+ // Negative official corrections invalidate the contiguous hybrid rather than
+ // being interpreted as sporting losses or zero activity.
+ $negative=str_replace((string)($p['own']['points']+100),(string)($p['own']['points']-200),$html);
+ $svc->collect(microtime(true)+6,fn()=>$negative,$end+1800+21600);
+ check($svc->model('90d')['own']['rate_source']==='dma-seed-fallback','negative correction fallback');
+ echo "PASS LPPM seed, rolling hybrid, qualified official rate, production health, queue cooldown and idempotence, failure recovery and correction protection\n";
 }finally{foreach(glob($dir.'/*')?:[] as $f)unlink($f);if(is_dir($dir))rmdir($dir);}

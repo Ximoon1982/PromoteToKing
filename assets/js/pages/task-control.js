@@ -365,7 +365,19 @@
     state.taskDetailLoads.set(key, pending);
     return pending;
   }
+  async function refreshLppmHealth(){
+    if(!$("lppmTaskMetrics")||$("lppmTaskHealth")?.hidden)return;
+    try{
+      const response=await fetch("server/team-points/public/lppm-data.php?view=health",{credentials:"same-origin",cache:"no-store"});
+      const p=await response.json();if(!response.ok||!p.ok||!p.health)throw Error("LPPM status unavailable");
+      const h=p.health,local=v=>v?new Date(v).toLocaleString("en-GB"):"—",status=h.status;
+      const badge=$("lppmTaskBadge");badge.className="status-pill "+healthClass(status==="healthy"?"healthy":status==="failed"||status==="overdue"?"critical":"warning");badge.textContent=status.replaceAll("_"," ");
+      setHTML("lppmTaskMetrics",[["Last production success",local(h.last_success)],["Last attempt",local(h.last_attempt)],["Next eligible acquisition",local(h.next_due)],["Production samples",number(h.production_samples)],["Consecutive failures",number(h.consecutive_failures)],["Clubs in snapshot",number(h.rows)]].map(([k,v])=>greenMetric(k,v)).join(""));
+      setFeedback("lppmTaskMessage",h.last_error|| (h.pending_refresh_at?"Manual acquisition queued.":"Existing maintenance worker · 6-hour schedule · no separate CRON process."),h.last_error?"error":"");
+    }catch(error){const badge=$("lppmTaskBadge");badge.className="status-pill is-bad";badge.textContent="Unavailable";setFeedback("lppmTaskMessage",error.message,"error");}
+  }
   async function refresh({ logs = true, refreshSelectedDetail = true } = {}) {
+    void refreshLppmHealth();
     const payload = await endpoint("status", { timeoutMs: 15000 });
     state.payload = payload; gatewayMetrics(payload.gateway); renderTasks(); renderDetail(); refreshGreenControl().catch(()=>{});
     // v2.9.22.10: preserve lazy detail snapshots across the 60-second status pulse
@@ -429,7 +441,7 @@
       if(green)trackedHistory.hidden=true;
     }
     document.querySelectorAll("[data-task-tab]").forEach(btn=>{const active=btn.dataset.taskTab===key;btn.classList.toggle("is-active",active);btn.setAttribute("aria-selected",active?"true":"false");});
-    if(green)refreshGreenControl();
+    if(green)refreshGreenControl();else void refreshLppmHealth();
     if(updateHistory){const u=new URL(location.href);u.searchParams.set("tab",key);if(window.parent!==window){history.replaceState({tab:key},"",u);window.parent.postMessage({type:"p2k-embedded-tab-change",tool:"task-control",tab:key},window.location.origin)}else history.pushState({tab:key},"",u);}
   }
   document.querySelectorAll("[data-task-tab]").forEach(btn=>btn.addEventListener("click",()=>setTaskSurfaceTab(btn.dataset.taskTab||"scheduled")));

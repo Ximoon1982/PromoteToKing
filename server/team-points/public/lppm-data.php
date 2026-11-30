@@ -8,6 +8,7 @@ try {
     $window=(string)($_GET['window']??'90d');
     if(!isset(LppmService::WINDOWS[$window]))Http::json(['ok'=>false,'error'=>['message'=>'Invalid trend window']],400);
     $service=new LppmService(p2k_tp_config());
+    if(($_GET['view']??'')==='health')Http::json(['ok'=>true,'health'=>$service->health()]);
     $result=$service->model($window);
     // All values are public club aggregates; no admin credentials or database data.
     Http::json($result);

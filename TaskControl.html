@@ -52,6 +52,10 @@
     <button class="task-surface-tab" type="button" data-task-tab="green" aria-selected="false">Green Team Points</button>
   </nav>
 
+  <section class="control-card" id="lppmTaskHealth">
+    <div class="section-head"><div><p class="eyebrow">Scheduled task · six hours</p><h2>Leaderboard Progression &amp; Projection (LPPM)</h2><p>Independent leaderboard acquisition through the existing active-slot maintenance worker.</p></div><div class="control-actions"><span class="status-pill is-loading" id="lppmTaskBadge">Loading</span><a class="control-button" href="server/team-points/public/lppm.php" target="_blank" rel="noopener">Open LPPM</a></div></div>
+    <div class="metric-grid" id="lppmTaskMetrics"></div><p id="lppmTaskMessage" class="control-feedback" aria-live="polite"></p>
+  </section>
   <section class="control-card gateway-card" id="gateway">
     <div class="section-head">
       <div>
@@ -320,6 +324,6 @@
   </section>
 </main>
 <script src="assets/js/pages/fresh-points-reconstruction.js?v=2.11.5-bf6a828490f57"></script>
-<script src="assets/js/pages/task-control.js?v=p2k-2.15.0-task-tab-isolation-1"></script>
+<script src="assets/js/pages/task-control.js?v=p2k-2.16.2-lppm-health-1"></script>
 </body>
 </html>

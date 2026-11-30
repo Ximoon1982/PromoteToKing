@@ -31,7 +31,7 @@ const ADMIN_DETAIL_DEFS = {
       {key:"snapshots",label:"Snapshots",src:"ClubIntelligence.html?embedded=1&tab=snapshots&release=2.10.6.14"},
       {key:"anomalies",label:"Anomalies",src:"ClubIntelligence.html?embedded=1&tab=anomalies&release=2.10.6.14"}
     ]},
-    lppm: { title:"Leaderboard Progression and Projection Monitor", tabs:[{key:"overview",label:"Overview & projections",src:"server/team-points/public/lppm.php?embedded=1&release=2.16.2-lppm-4"}]},
+    lppm: { title:"Leaderboard Progression and Projection Monitor", tabs:[{key:"overview",label:"Overview & projections",src:"server/team-points/public/lppm.php?embedded=1&release=2.16.2-lppm-5"}]},
     trophies: { title:"Trophy Gallery", tabs:[{key:"gallery",label:"Trophy Gallery",mode:"native",nativeKey:"trophy-gallery"}]},
     widgets: { title:"Widgets", tabs:[
       {key:"match-showcase",label:"Match Showcase",mode:"native",nativeKey:"match-showcase"},
@@ -60,7 +60,7 @@ const ADMIN_DETAIL_DEFS = {
       {key:"reconciliation",label:"Data reconciliation",src:"DataReconciliation.html?embedded=1&release=2.10.6.14"}
     ]},
     tasks: { title:"Scheduled Task Control", tabs:[
-      {key:"control",label:"Task Control",src:"TaskControl.html?embedded=1&tab=scheduled&release=2.10.6.16"},
+      {key:"control",label:"Task Control",src:"TaskControl.html?embedded=1&tab=scheduled&release=2.16.2-lppm-5"},
       {key:"migration",label:"Production migration",src:"TeamPointsMigration.html?embedded=1&release=2.10.6.14"}
     ]},
     logs: { title:"Task logs", tabs:[{key:"logs",label:"Task logs",src:"TaskLogs.html?embedded=1&release=2.10.6.14"}]},
@@ -293,7 +293,7 @@ const lp=results.lppm.ok?results.lppm.payload:null;
 adminShellSet("adminLppmRank",lp?.own?'#'+lp.own.rank:"—");
 adminShellSet("adminLppmTarget",lp?.next?.name||"—");
 adminShellSet("adminLppmCoverage",lp?lp.known+"/50":"—");
-adminShellStatus("lppm",!lp?"Unavailable":lp.stale?"Stale":lp.last_error?"Last attempt failed":"Current",!lp?"bad":lp.stale||lp.last_error?"warn":"good",adminShellAge(lp?.observed_at));
+adminShellStatus("lppm",!lp?"Unavailable":lp.health?.status==="healthy"?"Current":(lp.health?.status||"Unknown").replaceAll("_"," "),!lp?"bad":lp.health?.status==="healthy"?"good":"warn",adminShellAge(lp?.health?.last_success));
 const team=results.team.ok?(results.team.payload?.team||results.team.payload||{}):{};const live=results.live.ok?(results.live.payload?.team||results.live.payload||{}):{};const tour=results.tournaments.ok?results.tournaments.payload:{};const overview=results.overview.ok?(results.overview.payload?.data||{}):{};const fresh=results.freshness.ok?(results.freshness.payload?.data||{}):{};const aliases=results.aliases.ok?(results.aliases.payload?.data||{}):{};const opponents=results.opponents.ok?(results.opponents.payload||{}):{};const chronology=results.chronology.ok?(results.chronology.payload||{}):{};const perf=results.performance.ok?(results.performance.payload?.data||{}):{};const traffic=results.traffic.ok?(results.traffic.payload?.data||{}):{};
 adminShellSet("adminShellDailyRegistered",adminShellNumber(team.registered_matches));adminShellSet("adminShellDailyOngoing",adminShellNumber(team.in_progress_matches??team.ongoing_matches));adminShellSet("adminShellDailyPoints",adminShellNumber(team.club_points));adminShellStatus("daily",results.team.ok?"Healthy":"Unavailable",results.team.ok?"good":"bad",adminShellAge(team.cache_updated_at),team.data_source==="green_native_core"?"Green Core · live":"Team Points database");
 adminShellSet("adminShellMcaArenas",adminShellNumber(live.arenas));adminShellSet("adminShellMcaPlayers",adminShellNumber(live.current_players));adminShellSet("adminShellMcaPoints",adminShellNumber(live.aggregate_points));adminShellStatus("mca",results.live.ok?"Current":"Unavailable",results.live.ok?"good":"bad",results.live.ok?"live database read":"—","Green Analytics · MCA results CSV");

@@ -28,6 +28,7 @@ jobs:
           node --check assets/js/admin/widgets-v2153.js
           node --check assets/js/widgets/p2k-embed-v2153.js
           node --check assets/js/admin/lppm.js
+          node --check assets/js/pages/task-control.js
           node --check assets/js/admin/admin-shell.js
           python3 -m pip install --user --break-system-packages playwright
           python3 tests/lppm_v2162.py
@@ -35,7 +36,7 @@ jobs:
       - name: Build and verify Release Control package
         run: |
           python3 tools/build-p2k-v2162-lppm.py
-          php -r 'require "server/release-control/src/ReleaseSlotPolicy.php"; require "server/release-control/src/ReleaseCandidatePackage.php"; $m=(new \P2K\ReleaseControl\ReleaseCandidatePackage($argv[1]))->validate(); if($m["version"]!=="2.16.2" || $m["overlay_file_count"]!==19)exit(2); echo "PASS ".$m["release_id"].PHP_EOL;' dist/P2K_2.16.2_LPPM_RC
+          php -r 'require "server/release-control/src/ReleaseSlotPolicy.php"; require "server/release-control/src/ReleaseCandidatePackage.php"; $m=(new \P2K\ReleaseControl\ReleaseCandidatePackage($argv[1]))->validate(); if($m["version"]!=="2.16.2" || $m["overlay_file_count"]!==21)exit(2); echo "PASS ".$m["release_id"].PHP_EOL;' dist/P2K_2.16.2_LPPM_RC
       - uses: actions/upload-artifact@v4
         with:
           name: p2k-v2162-lppm-rc

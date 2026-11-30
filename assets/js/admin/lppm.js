@@ -17,7 +17,7 @@ function legend(clubs){return clubs.map((c,i)=>`<span><i class="dot" style="back
 function render(){const n=+$('window').value,h=+$('horizon').value,historical=model(n),historicalOwn=historical.find(c=>c.slug===own.slug),manual=$('projectionMode').value==='manual',cohort=historical.map(c=>manual&&c.slug===own.slug?{...c,rate:manualRate}:c).concat(manual&&!historicalOwn?[{...own,rate:manualRate}]:[]),rates=new Map(cohort.map(c=>[c.slug,c.rate])),known=cohort.length,unknown=data.filter(c=>!rates.has(c.slug)),p=cohort.find(c=>c.slug===own.slug),events=crossings(cohort,h),gains=events.filter(e=>e.direction==='gain'),losses=events.filter(e=>e.direction==='loss'),next=gains[0],latest=seed.to,full=known===50;
 const baselineNext=crossings(historical,h).find(e=>e.direction==='gain');
 $('manualRate').disabled=!manual;$('simBadge').textContent=manual?'Manual simulation':'Historical forecast';$('baselineRate').textContent=historicalOwn?historicalOwn.rate.toFixed(1)+' /day':'Unknown';$('effectiveRate').textContent=p?p.rate.toFixed(1)+' /day':'Unknown';const difference=p&&historicalOwn?p.rate-historicalOwn.rate:null;const signed=v=>(v>0?'+':'')+v.toFixed(1);$('rateDelta').textContent=difference===null?'No historical comparison':signed(difference)+' points/day vs history';$('simEndPoints').textContent=p?fmt(p.points+p.rate*h):'—';$('endDelta').textContent=difference===null?'No historical comparison':(difference>0?'+':'')+fmt(difference*h)+' points vs historical forecast';$('baselineNext').textContent=baselineNext?baselineNext.club.name:'None within horizon';$('baselineNextDate').textContent=baselineNext?date(baselineNext.t):'Known rivals only';$('simNext').textContent=next?next.club.name:'None within horizon';$('simNextDate').textContent=next?date(next.t):'Known rivals only';$('simRank').textContent=rankRange(cohort,own.slug,h);$('simRankNote').textContent=unknown.length?'Range includes '+unknown.length+' unknown rivals':'Among observed top 50';
-$('notice').textContent=(!localSeed&&liveModel?(liveModel.stale?'STALE official observation · ':'Official observation · ')+at.toLocaleString('en-GB')+' · '+historical.filter(c=>c.rate_source==='official').length+' official trend rates; remaining known rates DMA-initialized. ':'')+(manual?`MANUAL SIMULATION · P2K ${manualRate.toFixed(1)} points/day. `:'')+`DMA seed · ${historical.length}/50 clubs with history; ${n}-day trend ending ${latest} UTC. ${unknown.length} missing modeled rates remain unknown. Forecasts are conditional; acquisition completeness has not been independently established. Official points remain separate.`;
+$('notice').textContent=(!localSeed&&liveModel?(liveModel.stale?'STALE official observation · ':'Official observation · ')+at.toLocaleString('en-GB')+' · '+historical.filter(c=>c.rate_source==='official').length+' official / '+historical.filter(c=>c.rate_source==='hybrid').length+' rolling hybrid / '+historical.filter(c=>c.rate_source==='dma-seed'||c.rate_source==='dma-seed-fallback').length+' provisional DMA rates. ':'')+(manual?'MANUAL SIMULATION · P2K '+manualRate.toFixed(1)+' points/day. ':'')+(!localSeed&&liveModel?historical.length+'/50 qualified or provisional rates; '+n+'-day rolling window. ': 'DMA seed · '+historical.length+'/50 clubs with history; '+n+'-day trend ending '+latest+' UTC. ')+unknown.length+' missing modeled rates remain unknown. Forecasts are conditional; official points remain separate.';
 $('nextDate').textContent=next?date(next.t):'—';$('nextClub').textContent=next?next.club.name+' · conditional':'No crossing modeled';$('objectiveTitle').textContent=next?next.club.name:'Not determined';$('objectiveDetail').textContent=next?`Current rank #${next.club.rank}; P2K ${p.rate.toFixed(1)} vs rival ${next.club.rate.toFixed(1)} points/day. First modeled individual overtake among ${known} clubs. ${unknown.length} rivals lack rates. ${losses.length?losses.length+' known rival(s) could pass P2K within the horizon.':'No known rival below P2K is projected to pass it within the horizon.'}`:'No crossing within selected horizon or insufficient history.';
 $('targetPoints').textContent=next?fmt(next.club.points):'—';$('crossPoints').textContent=next?fmt(p.points+p.rate*next.t):'—';$('chartCaption').textContent=manual?`Official snapshot + manual P2K rate (${manualRate.toFixed(1)}/day); rival ${n}-day slopes`:`Official snapshot + ${n}-day historical slopes${liveModel&&!localSeed?' · official where qualified':' · DMA seed ending '+latest}`;$('seedStatus').textContent=`${seed.source}; generated ${new Date(seed.generated_at).toLocaleString('en-GB')}; ${seed.from} to ${seed.to}; ${seed.rows.length.toLocaleString()} observed club-day rows. ${seed.coverage_note||''}`;
 $('unknownStatus').textContent=`No qualified progression rate: ${unknown.map(c=>c.name).join(', ')||'none'}. Absence does not prove inactivity.`;$('shardRows').innerHTML=(seed.shards||[]).map(r=>`<tr><td>${esc(r.role)}</td><td>${fmt(r.rows)}</td><td>${esc(r.latest_rebuilt_at_utc?new Date(r.latest_rebuilt_at_utc.replace(' ','T')+'Z').toLocaleString('en-GB'):'—')}</td></tr>`).join('');
@@ -52,7 +52,7 @@ async function loadStored(){
   $('lppmGapLabel').textContent=above?'Gap to current #'+above.rank:'Current position';
   $('lppmGap').textContent=above?fmt(above.points-own.points):'Leader';$('lppmGapClub').textContent=above?.name||'';
   $('lppmCount').textContent=String(p.snapshot_count);
-  $('lppmStatus').textContent=p.last_error?'Last attempt failed':p.stale?'Stale':p.snapshot_count>1?'Collecting':'Awaiting first sample';
+  renderHealth(p.health);
   $('lppmSnapshots').innerHTML=p.snapshot_times.slice(-20).reverse().map(t=>'<tr><td>'+esc(new Date(t).toLocaleString('en-GB'))+'</td><td>Official club matches</td><td>200</td><td>50</td><td>Stored observation</td></tr>').join('');
   render();
  }catch(err){
@@ -62,11 +62,37 @@ async function loadStored(){
   const above=data.find(c=>c.rank===own.rank-1);
   $('lppmGapLabel').textContent=above?'Gap to current #'+above.rank:'Current position';
   $('lppmGap').textContent=above?fmt(above.points-own.points):'Leader';$('lppmGapClub').textContent=above?.name||'';
-  $('lppmCount').textContent='1';$('lppmStatus').textContent='Stored data unavailable';
+  $('lppmCount').textContent='1';$('lppmStatus').textContent='Stored data unavailable';$('lppmQueueRefresh').disabled=true;
   $('lppmSnapshots').innerHTML='<tr><td>'+esc(at.toLocaleString('en-GB'))+'</td><td>Official club matches</td><td>200</td><td>50</td><td>Original probe</td></tr>';
   render();$('notice').textContent='Stored observations unavailable; showing original seed. '+$('notice').textContent;
  }
 }
+function renderHealth(h){
+ if(!h)return;
+ const time=v=>v?new Date(v).toLocaleString('en-GB'):'—';
+ const names={healthy:'Healthy',due:'Due',overdue:'Overdue',failed:'Last attempt failed',queued:'Queued',running:'Running',awaiting_first_sample:'Awaiting first sample'};
+ $('lppmStatus').textContent=names[h.status]||h.status;
+ $('lppmLastAttempt').textContent=time(h.last_attempt);$('lppmAttemptSource').textContent=h.last_attempt_source||'';
+ $('lppmLastSuccess').textContent=time(h.last_success);$('lppmNextDue').textContent=time(h.next_due);
+ $('lppmFailures').textContent=String(h.consecutive_failures);
+ $('lppmError').textContent=h.last_error||'No acquisition error recorded.';
+ $('lppmWindowCoverage').innerHTML=Object.entries(h.coverage||{}).map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+esc(v.samples)+'</td><td>'+esc(v.expected)+'</td><td>'+esc(v.percent)+'%</td></tr>').join('');
+ $('lppmQueueRefresh').disabled=Boolean(h.pending_refresh_at)||h.status==='running';
+ if(h.pending_refresh_at)$('lppmQueueMessage').textContent='Acquisition queued; eligible '+time(h.next_due)+'.';
+}
+$('lppmQueueRefresh').onclick=async()=>{
+ const button=$('lppmQueueRefresh');button.disabled=true;
+ try{
+   const url=new URL('server/team-points/public/lppm.php',document.baseURI);url.searchParams.set('command','token');
+   const token=await fetch(url.href,{credentials:'same-origin',cache:'no-store'});const t=await token.json();
+   if(!token.ok||!t.ok||!t.csrf)throw Error(t.message||'Administrator verification unavailable');
+   url.searchParams.set('command','refresh');
+   const response=await fetch(url.href,{method:'POST',credentials:'same-origin',headers:{'X-P2K-CSRF':t.csrf,'Content-Type':'application/json'},body:'{}'});
+   const p=await response.json();if(!response.ok||!p.ok)throw Error(p.message||'Refresh request failed');
+   renderHealth(p.health);
+   $('lppmQueueMessage').textContent=p.status==='busy'?'Acquisition worker is busy; refresh stored data to check status.':p.status==='already_queued'?'Acquisition already queued.':'Acquisition queued for the existing maintenance worker.';
+ }catch(error){$('lppmQueueMessage').textContent=error.message;button.disabled=false;}
+};
 $('lppmReadRefresh').onclick=()=>{localSeed=false;seed=originalSeed;void loadStored();};
 void loadStored();
 
