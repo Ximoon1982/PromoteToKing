@@ -21,9 +21,9 @@ final class DashboardLayoutStore {
         'club-progress'=>['2x2','3x3'],
         'achievements'=>['3x1','3x2'],
         'club-pulse'=>['2x2'],
-        'player-daily-points'=>['2x3','3x3'],
-        'player-live-points'=>['2x3','3x3'],
-        'latest-achievement'=>['2x2','3x2'],
+        'player-daily-points'=>['1x1','2x2','3x2'],
+        'player-live-points'=>['1x1','2x2','3x2'],
+        'latest-achievement'=>['1x1','2x2','3x2'],
         'recruitment-radar'=>['2x5','3x5'],
         'rivalry-spotlight'=>['2x4','3x4'],
         'around-the-world'=>['2x6','3x6'],
@@ -88,6 +88,7 @@ final class DashboardLayoutStore {
         foreach ($raw as $item) {
             if (!is_array($item)) throw new InvalidArgumentException('Invalid dashboard tile.');
             $key=trim((string)($item['key']??''));$size=trim((string)($item['size']??''));
+            if($key==='player-daily-points'||$key==='player-live-points')$size=['2x3'=>'2x2','3x3'=>'3x2'][$size]??$size;
             if (isset($seen[$key]) || (!isset(self::SIZES[$key]) && !in_array($key,self::FLEXIBLE,true))) throw new InvalidArgumentException('Unknown or duplicate dashboard tile.');
             if (in_array($key,self::FLEXIBLE,true)) {
                 if (!preg_match('/^(\d+)x(\d+)$/D',$size,$m) || (int)$m[1]<1 || (int)$m[1]>self::COLUMNS || (int)$m[2]<1 || (int)$m[2]>self::MAX_ROWS) throw new InvalidArgumentException('Invalid event tile size.');
