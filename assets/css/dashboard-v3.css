@@ -21,9 +21,42 @@
 .dashboard-v3 .v3-tile > iframe { display:block; width:100%; height:100%; border:0; }
 .dashboard-v3 .v3-tile > .dashboard-personal-card { margin:0; height:100%; overflow:auto; }
 .dashboard-v3 .v3-tile[data-widget="achievements"] { margin:0; }
-.dashboard-v3 .v3-tile[data-widget="achievements"] > h3 { margin-top:0; color:#ffd078; }
+.dashboard-v3 .v3-tile[data-widget="achievements"] > h3,
+.dashboard-v3 .v3-tile[data-widget="achievements"] .dashboard-achievement-heading { display:none; }
+.dashboard-v3 .v3-tile[data-widget="achievements"] .dashboard-achievement-challenges { gap:3px; }
 .dashboard-v3 .v3-tile[data-widget="achievements"]:has(#personalizedHome:not([hidden])) > .v3-achievement-hint { display:none; }
-.dashboard-v3 .v3-tile[data-size="2x3"] .dashboard-player-overview { grid-template-columns:72px minmax(0,1fr); gap:8px; }
+.dashboard-v3 .v3-tile[data-widget="achievements"][data-size="3x1"] .p2k-challenge-row { padding-block:2px; }
+.dashboard-v3 .v3-tile[data-size="2x3"] .dashboard-player-overview,
+.dashboard-v3 .v3-tile[data-size="3x2"] .dashboard-player-overview { grid-template-columns:72px minmax(0,1fr); gap:8px; }
+.dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] { overflow:hidden; }
+.dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] > .dashboard-personal-card { padding:9px; overflow:hidden; }
+.dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] .dashboard-card-head { margin:0 0 5px; }
+.dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] .dashboard-card-head h3 { font-size:14px; }
+.dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] .dashboard-rank-image { width:68px; height:68px; flex-basis:68px; padding:2px; }
+.dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] .dashboard-team-points-copy > strong { font-size:20px; margin-top:1px; }
+.dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] .dashboard-team-points-copy > small { font-size:8px; }
+.dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] .dashboard-rank-actions { gap:4px; }
+.dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] .dashboard-rank-link { font-size:8px; margin-top:2px; }
+.dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] .dashboard-result-counters { margin-top:3px; gap:4px; }
+.dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] .dashboard-player-activity { gap:3px; margin-top:5px; }
+.dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] .dashboard-player-activity > div { padding:4px; }
+.dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] .dashboard-player-activity strong { font-size:11px; margin-top:2px; }
+.dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] .dashboard-player-activity small { font-size:7px; }
+.dashboard-v3 .v3-player-widget { box-sizing:border-box; width:100%; height:100%; min-width:0; min-height:0; display:flex; flex-direction:column; padding:10px; border:1px solid #ffffff18; border-radius:11px; background:radial-gradient(circle at 15% 0%,rgba(246,183,60,.09),transparent 58%),#211e1b; color:#f1ece5; overflow:hidden; }
+.dashboard-v3 .v3-player-chart-head { display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex:0 0 auto; }
+.dashboard-v3 .v3-player-chart-head strong { color:#ffd078; font-size:12px; }
+.dashboard-v3 .v3-player-chart-head span { font-size:17px; font-weight:850; white-space:nowrap; }
+.dashboard-v3 .v3-player-chart { width:100%; min-height:0; flex:1 1 auto; overflow:visible; }
+.dashboard-v3 .v3-player-gridline { stroke:#ffffff20; stroke-width:1; }
+.dashboard-v3 .v3-player-path { fill:none; stroke:#f6b73c; stroke-width:3; stroke-linecap:round; stroke-linejoin:round; vector-effect:non-scaling-stroke; }
+.dashboard-v3 .v3-player-dot { fill:#ffd078; stroke:#211e1b; stroke-width:1.5; vector-effect:non-scaling-stroke; }
+.dashboard-v3 .v3-player-bar { fill:#6992df; opacity:.72; }
+.dashboard-v3 .v3-player-axis { fill:#aaa198; font-size:9px; }
+.dashboard-v3 .v3-player-empty,.dashboard-v3 .v3-player-loading { margin:auto; padding:10px; text-align:center; color:#aaa198; font-size:12px; }
+.dashboard-v3 .v3-latest-achievement-image { display:block; min-height:0; flex:1 1 auto; width:100%; object-fit:contain; }
+.dashboard-v3 .v3-latest-achievement-info { display:flex; align-items:center; justify-content:space-between; gap:8px; flex:0 0 auto; min-width:0; padding-top:6px; border-top:1px solid #ffffff20; }
+.dashboard-v3 .v3-latest-achievement-info strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#ffd078; font-size:12px; }
+.dashboard-v3 .v3-latest-achievement-info time { flex:0 0 auto; color:#aaa198; font-size:10px; }
 @container (min-width:1124px) {
   .dashboard-v3 .v3-tile {
     grid-column:var(--start-col) / span var(--span);

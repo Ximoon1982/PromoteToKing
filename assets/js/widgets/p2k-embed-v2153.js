@@ -91,22 +91,26 @@
         main.querySelector('[data-prev]').onclick=()=>{index=(index-1+selected.length)%selected.length;drawLegacy();};main.querySelector('[data-next]').onclick=()=>{index=(index+1)%selected.length;drawLegacy();};notifySize();
       };drawLegacy();setFoot('');return;
     }
-    const sideBySide=document.body.dataset.size==='4x3',perPage=sideBySide?2:1,pages=Math.max(1,Math.ceil(selected.length/perPage));
+    const size=document.body.dataset.size||'2x3',sideBySide=size==='4x3',stacked=size==='2x4',perPage=(sideBySide||stacked)?2:1,pages=Math.max(1,Math.ceil(selected.length/perPage));
     let page=0;
     const draw=()=>{
       const historical={'owl-2024-swiss4all':'owl-2024-swiss4all.jpg','owl-2024-grand-prix-candidates':'owl-2024-grand-prix-candidates.png','owl-2024-vote-g1':'owl-2024-vote-g1.png','owl-2024-classic-u1700':'owl-2024-classic-u1700.png','pcl-super-bingo-2025':'pcl-super-bingo-2025.png','tcmac-centurion-s4':'tcmac-centurion-s4.png','club-wars-galactic-conflict':'club-wars-galactic-conflict.png'};
       const media=id=>id?new URL('server/trophy-gallery/public/media.php?id='+encodeURIComponent(id),ROOT).href:'';
       const renderTrophy=t=>{
         const art=[media(t.vignette_media_id),link(t.vignette_url),media(t.modal_media_id),link(t.modal_url),historical[t.id]?new URL('assets/trophy-gallery/legacy-r4/'+historical[t.id],ROOT).href:''].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i);
-        const title=t.title||t.competition||'Trophy',badge=t.award_date?date(t.award_date+'T12:00:00Z'):'Achievement';
+        const title=t.title||t.competition||'Trophy',badge=t.award_date?date(t.award_date+'T12:00:00Z'):'Date unavailable';
         const galleryUrl=new URL('trophies/',ROOT);if(t.id)galleryUrl.searchParams.set('trophyId',String(t.id));
         const safeLink=t.id?galleryUrl.href:link(t.award_page||t.competition_page||'');
-        return {art,html:`<article class="p2kw-trophy-slot"><div class="p2kw-label">${esc(t.league||t.competition||'Club achievement')}</div><div class="p2kw-trophy">${art.length?`<img src="${esc(art[0])}" data-trophy-image alt="${esc(title)}" loading="lazy">`:'<span class="p2kw-trophy-fallback" aria-hidden="true">🏆</span>'}</div><div class="p2kw-trophy-name">${esc(title)}</div><div class="p2kw-small">${esc(badge)}</div>${safeLink?`<a class="p2kw-action" href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">View achievement</a>`:''}</article>`};
+        const image=`<div class="p2kw-trophy">${art.length?`<img src="${esc(art[0])}" data-trophy-image alt="${esc(title)}" loading="lazy">`:'<span class="p2kw-trophy-fallback" aria-hidden="true">🏆</span>'}</div>`;
+        const nav=perPage===1?`<button type="button" class="p2kw-trophy-nav" data-prev aria-label="Previous trophy">‹</button>${image}<button type="button" class="p2kw-trophy-nav" data-next aria-label="Next trophy">›</button>`:image;
+        const meta=`<div class="p2kw-trophy-meta"><strong title="${esc(title)}">${esc(title)}</strong><time>${esc(badge)}</time>${safeLink?`<a href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(title)}">Open ↗</a>`:''}</div>`;
+        return {art,html:`<article class="p2kw-trophy-slot">${perPage===1?`<div class="p2kw-trophy-stage">${nav}</div>`:image}${meta}</article>`};
       };
       const pageItems=selected.slice(page*perPage,(page+1)*perPage),cards=pageItems.map(renderTrophy);
-      main.innerHTML=(sideBySide?'<div class="p2kw-trophy-duo">':'')+cards.map(card=>card.html).join('')+(sideBySide?'</div>':'')+`<div class="p2kw-toolbar"><button type="button" data-prev aria-label="Previous trophies">‹</button><span class="p2kw-small">${page+1} / ${pages}</span><button type="button" data-next aria-label="Next trophies">›</button></div>`;
+      const multiple=sideBySide||stacked,containerClass=sideBySide?'p2kw-trophy-duo':'p2kw-trophy-stack';
+      main.innerHTML=(multiple?`<div class="${containerClass}">`: '')+cards.map(card=>card.html).join('')+(multiple?'</div>':'')+(multiple?`<div class="p2kw-toolbar"><button type="button" data-prev aria-label="Previous trophy page">‹</button><span class="p2kw-small">${page+1} / ${pages}</span><button type="button" data-next aria-label="Next trophy page">›</button></div>`:`<div class="p2kw-trophy-page-count">${page+1} / ${pages}</div>`);
       main.querySelectorAll('[data-trophy-image]').forEach((image,imageIndex)=>{let alternative=1;const art=cards[imageIndex].art;image.onerror=()=>{if(alternative<art.length)image.src=art[alternative++];else{image.onerror=null;image.replaceWith(Object.assign(document.createElement('span'),{className:'p2kw-trophy-fallback',textContent:'🏆'}));}};});
-      main.querySelector('[data-prev]').onclick=()=>{page=(page-1+pages)%pages;draw();};main.querySelector('[data-next]').onclick=()=>{page=(page+1)%pages;draw();};notifySize();
+      main.querySelectorAll('[data-prev]').forEach(button=>button.onclick=()=>{page=(page-1+pages)%pages;draw();});main.querySelectorAll('[data-next]').forEach(button=>button.onclick=()=>{page=(page+1)%pages;draw();});notifySize();
     };draw();setFoot('');
   }
 

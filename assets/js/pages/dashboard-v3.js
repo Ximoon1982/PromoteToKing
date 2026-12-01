@@ -34,15 +34,18 @@ function mount() {
  const $ = id => document.getElementById(id);
  const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);
  const catalog = {
-  profile:{title:"Member Profile",sizes:["3x4","3x3","2x3"]},
+  profile:{title:"Member Profile",sizes:["3x2","3x4","3x3","2x3"]},
   "arena-showcase":{title:"Upcoming Arenas",dimensions:true},
   "league-daily-matches":{title:"League Daily Matches",dimensions:true},
   "friendly-daily-matches":{title:"Friendly Daily Matches",dimensions:true},
   "hall-of-fame":{title:"Hall of Fame",sizes:["2x3","2x4"]},
-  "trophy-spotlight":{title:"Trophy Spotlight",sizes:["2x3","2x2","4x3"]},
-  "club-progress":{title:"Grinding the leaderboard",sizes:["3x3"]},
-  achievements:{title:"Achievements & challenges",sizes:["2x2","2x3"]},
+  "trophy-spotlight":{title:"Trophy Spotlight",sizes:["2x2","2x3","2x4","4x3"]},
+  "club-progress":{title:"Grinding the leaderboard",sizes:["2x2","3x3"]},
+  achievements:{title:"Achievements & challenges",sizes:["3x1","3x2"]},
   "club-pulse":{title:"Club Pulse",sizes:["2x2"]},
+  "player-daily-points":{title:"Daily points progression",sizes:["2x3","3x3"]},
+  "player-live-points":{title:"Live points progression",sizes:["2x3","3x3"]},
+  "latest-achievement":{title:"Latest achievement",sizes:["2x2","3x2"]},
   "recruitment-radar":{title:"Recruitment Radar",sizes:["2x5","3x5"]},
   "rivalry-spotlight":{title:"Rivalry Spotlight",sizes:["2x4","3x4"]},
   "around-the-world":{title:"P2K Around the World",sizes:["2x6","3x6"]},
@@ -51,9 +54,9 @@ function mount() {
   competition:{title:"Competition",sizes:["2x4","3x4"]},
   administrator:{title:"Club Operations",sizes:["2x6","3x6"]}
  };
- const defaultWidgets = ["profile","arena-showcase","league-daily-matches","friendly-daily-matches","hall-of-fame","trophy-spotlight","club-progress"];
+ const defaultWidgets = ["profile","arena-showcase","league-daily-matches","friendly-daily-matches","hall-of-fame","trophy-spotlight","club-progress","player-daily-points","player-live-points","latest-achievement"];
  const preferredSize = key => catalog[key].dimensions ? "1x1" : catalog[key].sizes[0];
- let current = null, draft, selectedWidget = "", settings = {}, settingsLoaded = false, layoutRevision = 0, layoutUsername = "", previewMode = false;
+ let current = null, draft, selectedWidget = "", settings = {}, settingsLoaded = false, layoutRevision = 0, layoutUsername = "", previewMode = false, playerDataPromise = null;
 
  const desktopColumns=8;
  const footprint=item=>item.size.split('x').map(Number);
@@ -144,6 +147,55 @@ function mount() {
   return frame;
  }
 
+ async function loadPlayerData(){
+  if(playerDataPromise)return playerDataPromise;
+  playerDataPromise=(async()=>{
+   await window.P2K_REAL_OAUTH_READY;
+   if(window.P2K_AUTH?.mode!=="real-oauth"||!window.P2K_AUTH?.getSession?.()?.username)throw new Error("Sign in with Chess.com to see your player widgets.");
+   const url=new URL("server/widgets/public/api.php?action=player-dashboard&ui=v3",location.href);
+   const response=await fetch(url,{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
+   const payload=await response.json().catch(()=>({}));
+   if(!response.ok||payload?.ok!==true)throw new Error(payload?.error?.message||"Player data is temporarily unavailable.");
+   return payload;
+  })().catch(error=>{playerDataPromise=null;throw error;});
+  return playerDataPromise;
+ }
+ function progressSvg(rows,live){
+  const clean=(rows||[]).filter(row=>Number.isFinite(Number(row.cumulative))&&Number.isFinite(Date.parse(row.day)));
+  if(clean.length<2)return '<p class="v3-player-empty">Not enough dated history for a progression plot yet.</p>';
+  const width=360,height=190,left=34,right=12,top=12,bottom=28,plotW=width-left-right,plotH=height-top-bottom;
+  const values=clean.map(row=>Number(row.cumulative)),min=Math.min(0,...values),max=Math.max(...values),span=Math.max(1,max-min);
+  const points=clean.map((row,index)=>({x:left+(clean.length===1?plotW/2:index*plotW/(clean.length-1)),y:top+plotH-(Number(row.cumulative)-min)/span*plotH,row}));
+  const path=points.map((point,index)=>(index?'L':'M')+point.x.toFixed(1)+' '+point.y.toFixed(1)).join(' ');
+  const baseline=top+plotH;
+  const bars=!live?clean.map((row,index)=>{const x=points[index].x,barW=Math.min(18,plotW/clean.length*.58),h=Math.max(2,Number(row.points)/span*plotH);return '<rect x="'+(x-barW/2).toFixed(1)+'" y="'+(baseline-h).toFixed(1)+'" width="'+barW.toFixed(1)+'" height="'+h.toFixed(1)+'" rx="2" class="v3-player-bar"/>';}).join(''):'';
+  const first=clean[0].day, last=clean.at(-1).day;
+  return '<svg class="v3-player-chart" viewBox="0 0 '+width+' '+height+'" preserveAspectRatio="none" role="img" aria-label="'+(live?'Live arena':'Daily match')+' points progression">'+[0,.5,1].map(f=>{const y=top+plotH*f;return '<line x1="'+left+'" y1="'+y.toFixed(1)+'" x2="'+(width-right)+'" y2="'+y.toFixed(1)+'" class="v3-player-gridline"/>';}).join('')+bars+'<path d="'+path+'" class="v3-player-path"/>'+points.map(p=>'<circle cx="'+p.x.toFixed(1)+'" cy="'+p.y.toFixed(1)+'" r="2.8" class="v3-player-dot"/>').join('')+'<text x="'+left+'" y="'+(height-5)+'" class="v3-player-axis">'+esc(first)+'</text><text x="'+(width-right)+'" y="'+(height-5)+'" text-anchor="end" class="v3-player-axis">'+esc(last)+'</text></svg>';
+ }
+ function playerWidget(item){
+  const card=document.createElement('section');card.className='v3-player-widget';card.dataset.playerWidget=item.key;
+  card.setAttribute('aria-live','polite');card.innerHTML='<div class="v3-player-loading">Loading player data…</div>';
+  loadPlayerData().then(payload=>{
+   const player=payload.player||{},live=item.key==='player-live-points',latest=item.key==='latest-achievement';
+   if(latest){
+    const earned=Array.isArray(player.achievements)?player.achievements:[];
+    const dated=earned.map(a=>({...a,_date:a.earned_at||a.first_recorded_at||null})).filter(a=>a._date&&Number.isFinite(Date.parse(a._date))).sort((a,b)=>Date.parse(b._date)-Date.parse(a._date));
+    const achievement=dated[0]||earned.at(-1);
+    if(!achievement){card.innerHTML='<div class="v3-player-empty">No earned achievement is available yet.</div>';return;}
+    const image=String(achievement.miniature||achievement.thumbnail||achievement.icon||achievement.image||'');
+    const imageUrl=image?new URL(image.replace(/^\//,''),location.href).href:'';
+    const date=achievement._date||achievement.earned_at||achievement.first_recorded_at||'';
+    const label=achievement.name||achievement.title||achievement.label||'Achievement';
+    card.innerHTML=(imageUrl?'<img class="v3-latest-achievement-image" src="'+esc(imageUrl)+'" alt="'+esc(label)+'" loading="lazy">':'<div class="v3-latest-achievement-image v3-achievement-fallback" aria-hidden="true">🏅</div>')+'<div class="v3-latest-achievement-info"><strong>'+esc(label)+'</strong><time>'+esc(date?new Intl.DateTimeFormat(undefined,{dateStyle:'medium'}).format(new Date(date)):'Date unavailable')+'</time></div>';
+    return;
+   }
+   const rows=live?(payload.live_progression||[]):(payload.daily_progression||[]);
+   const current=live?Number(player.live?.points||0):Number(player.points||0);
+   card.innerHTML='<div class="v3-player-chart-head"><strong>'+esc(live?'Live points':'Daily points')+'</strong><span>'+esc(Number.isFinite(current)?current.toLocaleString(undefined,{maximumFractionDigits:1}):'—')+'</span></div>'+progressSvg(rows,live);
+  }).catch(error=>{card.innerHTML='<p class="v3-player-empty">'+esc(error.message||'Player data is temporarily unavailable.')+'</p>';});
+  return card;
+ }
+
  function render() {
   const grid = $("p2k-v3-grid");
   const parking = $("p2k-v3-parking");
@@ -166,12 +218,13 @@ function mount() {
    if (item.key === "profile") tile.append(profile);
    else if (item.key === "achievements") {
     tile.classList.add("dashboard-card");
-    const title = document.createElement("h3");
-    title.textContent = catalog.achievements.title;
     const hint = document.createElement("p");
     hint.className = "v3-achievement-hint";
     hint.textContent = "Sign in to see your achievement challenges.";
-    tile.append(title,hint,achievements);
+    tile.append(hint,achievements);
+    tile.classList.add("v3-achievements-compact");
+   } else if (["player-daily-points","player-live-points","latest-achievement"].includes(item.key)) {
+    tile.append(playerWidget(item));
    } else if (settingsLoaded) tile.append(widgetFrame(item));
    else tile.textContent = "Loading widget…";
    fragment.append(tile);

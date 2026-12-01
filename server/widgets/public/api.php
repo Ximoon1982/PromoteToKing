@@ -44,6 +44,62 @@ try {
         if ($revision===false||$revision<0) throw new InvalidArgumentException('Revision must be a non-negative integer.');
         json_response(200,['ok'=>true]+$layouts->save($username,$body['layout']??null,(int)$revision));
     }
+    if ($v3 && $action === 'player-dashboard' && $method === 'GET') {
+        $session=OAuthSession::sessionInfo();
+        $username=trim((string)($session['profile']['username']??''));
+        if (($session['authenticated']??false)!==true || !preg_match('/^[a-zA-Z0-9_-]{1,80}$/D',$username)) {
+            throw new ApiException('Sign in with Chess.com to load your player widgets.',401,'OAUTH_SESSION_REQUIRED');
+        }
+        $config=p2k_tp_config();
+        $club=strtolower(trim((string)($config['app']['club_slug']??'promote-to-king')));
+        $core=PublicReadDatabase::core();
+        $analytics=PublicReadDatabase::analytics();
+        $repository=new \P2K\TeamPoints\Repository($core,$analytics);
+        if(!$repository->schemaInstalled())api_error(503,'SCHEMA_NOT_INSTALLED','Team Points data is not available.');
+        $generation=$repository->publicReadGenerationToken($club,true,true);
+        $cache=new ResponseCache(is_array($config['storage']??null)?$config['storage']:[]);
+        $key='dashboard-v3-player-v1|'.$club.'|'.hash('sha256',strtolower($username)).'|'.$generation;
+        $entry=$cache->remember($key,120,static function()use($repository,$core,$analytics,$club,$username):array{
+            $player=$repository->publicPlayerProfile($club,$username,'modal');
+            $aliases=array_values(array_unique(array_filter(array_map('strval',is_array($player['identity_aliases']??null)?$player['identity_aliases']:[]))));
+            $aliases[] = \p2k_tp_username_key((string)($player['username']??$username));
+            $aliases=array_values(array_unique(array_filter($aliases)));
+            $marks=implode(',',array_fill(0,count($aliases),'?'));
+            $dailyQuery=$core->prepare(
+                "SELECT DATE(e.game_end_utc) AS day,ROUND(SUM(e.points),1) AS points
+                 FROM p2k_tp_point_events e
+                 WHERE e.club_slug=? AND e.username_key IN ({$marks})
+                    AND NOT EXISTS (SELECT 1 FROM p2k_tp_match_metadata m WHERE m.club_slug=e.club_slug AND m.match_id=e.match_id AND m.is_void=1)
+                 GROUP BY DATE(e.game_end_utc) ORDER BY DATE(e.game_end_utc)"
+            );
+            $dailyQuery->execute(array_merge([$club],$aliases));
+            $dailyCumulative=0.0;$daily=[];
+            foreach($dailyQuery->fetchAll(\PDO::FETCH_ASSOC)?:[] as $row){
+                $dailyCumulative=round($dailyCumulative+(float)$row['points'],1);
+                $daily[]=['day'=>(string)$row['day'],'points'=>(float)$row['points'],'cumulative'=>$dailyCumulative];
+            }
+            $query=$analytics->prepare(
+                "SELECT f.actual_event_date AS day,ROUND(SUM(r.score),2) AS points
+                 FROM p2k_lr_source_rows r
+                 JOIN p2k_lr_attributions a ON a.club_slug=r.club_slug AND a.file_id=r.file_id
+                    AND a.source_row_no=r.source_row_no AND a.conflict=0
+                 JOIN p2k_lr_files f ON f.club_slug=r.club_slug AND f.id=r.file_id
+                 WHERE r.club_slug=? AND a.canonical_username_key IN ({$marks})
+                    AND f.status='processed' AND f.actual_event_date IS NOT NULL
+                 GROUP BY f.actual_event_date ORDER BY f.actual_event_date"
+            );
+            $query->execute(array_merge([$club],$aliases));
+            $cumulative=0.0;$live=[];
+            foreach($query->fetchAll(\PDO::FETCH_ASSOC)?:[] as $row){
+                $cumulative=round($cumulative+(float)$row['points'],2);
+                $live[]=['day'=>(string)$row['day'],'points'=>(float)$row['points'],'cumulative'=>$cumulative];
+            }
+            return ['ok'=>true,'username'=>(string)($player['username']??$username),'player'=>$player,'daily_progression'=>$daily,'live_progression'=>$live];
+        },600);
+        // The payload is personalized. Keep the server-side response cache, but
+        // never allow a shared browser/CDN cache to serve one member's data to another.
+        \P2K\TeamPoints\Http::json($entry['payload'],200);
+    }
     if($action==='config' && $method==='GET') {
         $id=trim((string)($_GET['widget']??''));
         $settings=$store->get($id);
