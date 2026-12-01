@@ -18,10 +18,10 @@
     const source = document.currentScript.src;
     const link = document.createElement("link");
     link.rel = "stylesheet";
-    link.href = new URL("../../css/dashboard-v3.css?v=2.16.3-1", source).href;
+    link.href = new URL("../../css/dashboard-v3.css?v=2.16.3-2", source).href;
     document.head.append(link);
     const script = document.createElement("script");
-    script.src = new URL("dashboard-v3.js?v=2.16.3-1", source).href;
+    script.src = new URL("dashboard-v3.js?v=2.16.3-2", source).href;
     document.head.append(script);
     return;
   }

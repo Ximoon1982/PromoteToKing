@@ -2,10 +2,16 @@
 declare(strict_types=1);
 require_once dirname(__DIR__,3).'/api/_common.php';
 require_once dirname(__DIR__).'/src/WidgetConfigStore.php';
+require_once dirname(__DIR__).'/src/DashboardLayoutStore.php';
 
 use P2K\Widgets\WidgetConfigStore;
+use P2K\Widgets\DashboardLayoutStore;
+use P2K\Widgets\DashboardLayoutConflict;
 use P2K\Widgets\RevisionConflict;
 use P2K\TeamPoints\Auth;
+use P2K\TeamPoints\ApiException;
+use P2K\TeamPoints\OAuthSession;
+use P2K\TeamPoints\PreviewIsolation;
 use P2K\TeamPoints\PublicReadDatabase;
 use P2K\TeamPoints\ResponseCache;
 
@@ -17,6 +23,26 @@ $method=strtoupper((string)($_SERVER['REQUEST_METHOD']??'GET'));
 try {
     if ($v3 && $action === 'dashboard-config' && $method === 'GET') {
         json_response(200, ['ok'=>true, 'widgets'=>$store->read()['widgets']]);
+    }
+    if ($v3 && $action === 'dashboard-layout' && in_array($method,['GET','PUT','POST'],true)) {
+        $layouts=new DashboardLayoutStore(root_dir());
+        if (PreviewIsolation::active()) {
+            if ($method!=='GET') api_error(403,'PREVIEW_READ_ONLY','Dashboard layout saving is disabled in candidate preview.');
+            $username=PreviewIsolation::adminReadAuthorized()?PreviewIsolation::username():'';
+            json_response(200,['ok'=>true,'username'=>$username,'revision'=>0,'updatedAt'=>null,'layout'=>null,'preview'=>true]);
+        }
+        if ($method!=='GET') Auth::enforceSameOrigin();
+        $session=OAuthSession::sessionInfo();
+        $username=strtolower(trim((string)($session['profile']['username']??'')));
+        if (($session['authenticated']??false)!==true || !preg_match('/^[a-z0-9_-]{1,80}$/D',$username)) {
+            throw new ApiException('Sign in with Chess.com to load or save your dashboard layout.',401,'OAUTH_SESSION_REQUIRED');
+        }
+        if ($method==='GET') json_response(200,['ok'=>true]+$layouts->read($username));
+        OAuthSession::assertCsrf((string)($_SERVER['HTTP_X_P2K_OAUTH_CSRF']??''));
+        $body=body_json(32768);
+        $revision=filter_var($body['revision']??null,FILTER_VALIDATE_INT);
+        if ($revision===false||$revision<0) throw new InvalidArgumentException('Revision must be a non-negative integer.');
+        json_response(200,['ok'=>true]+$layouts->save($username,$body['layout']??null,(int)$revision));
     }
     if($action==='config' && $method==='GET') {
         $id=trim((string)($_GET['widget']??''));
@@ -207,7 +233,8 @@ try {
         \P2K\TeamPoints\Http::jsonCacheable($entry['payload'],200,60,300,$entry['etag']);
     }
     api_error(405,'METHOD_NOT_ALLOWED','Method/action not allowed');
-} catch(RevisionConflict $e){api_error(409,'REVISION_CONFLICT',$e->getMessage(),['current'=>$e->current]);}
+} catch(DashboardLayoutConflict $e){api_error(409,'DASHBOARD_LAYOUT_CONFLICT',$e->getMessage());}
+catch(RevisionConflict $e){api_error(409,'REVISION_CONFLICT',$e->getMessage(),['current'=>$e->current]);}
 catch(InvalidArgumentException $e){api_error(400,'INVALID_REQUEST',$e->getMessage());}
 catch(\P2K\TeamPoints\ApiException $e){api_error($e->httpStatus,$e->errorCode,$e->getMessage(),$e->details);}
 catch(Throwable $e){error_log('P2K widgets API: '.$e);api_error(500,'WIDGETS_ERROR','Widget service is temporarily unavailable.');}

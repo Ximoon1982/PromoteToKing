@@ -21,7 +21,7 @@ function mount() {
  <dialog class="v3-dialog" id="p2k-v3-layout-dialog">
   <form method="dialog">
    <h2>Customize widgets</h2>
-   <p>Drag a widget or select it and choose a highlighted cell. The grid previews the desktop layout.</p>
+   <p>Drag a widget or select it and choose a highlighted square. Your arrangement is saved to your Chess.com account.</p>
    <div id="p2k-v3-placement-grid" class="placement-grid" role="group" aria-label="Desktop widget placement"></div>
    <p id="p2k-v3-placement-status" class="placement-status" role="status"></p>
    <div id="p2k-v3-widget-options"></div>
@@ -35,12 +35,14 @@ function mount() {
  const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);
  const catalog = {
   profile:{title:"Member Profile",sizes:["3x4","3x3","2x3"]},
-  "match-showcase":{title:"Upcoming Match Showcase",sizes:["5x2","6x2","4x2","3x2"]},
+  "arena-showcase":{title:"Upcoming Arenas",dimensions:true},
+  "league-daily-matches":{title:"League Daily Matches",dimensions:true},
+  "friendly-daily-matches":{title:"Friendly Daily Matches",dimensions:true},
   "hall-of-fame":{title:"Hall of Fame",sizes:["2x3","2x4"]},
-  "trophy-spotlight":{title:"Trophy Spotlight",sizes:["2x3","2x2","2x4"]},
-  "club-progress":{title:"Club Progress",sizes:["2x3","2x2","4x4"]},
+  "trophy-spotlight":{title:"Trophy Spotlight",sizes:["2x3","2x2","4x3"]},
+  "club-progress":{title:"Grinding the leaderboard",sizes:["3x3"]},
   achievements:{title:"Achievements & challenges",sizes:["2x2","2x3"]},
-  "club-pulse":{title:"Club Points",sizes:["2x3","2x4"]},
+  "club-pulse":{title:"Club Pulse",sizes:["2x2"]},
   "recruitment-radar":{title:"Recruitment Radar",sizes:["2x5","3x5"]},
   "rivalry-spotlight":{title:"Rivalry Spotlight",sizes:["2x4","3x4"]},
   "around-the-world":{title:"P2K Around the World",sizes:["2x6","3x6"]},
@@ -49,16 +51,15 @@ function mount() {
   competition:{title:"Competition",sizes:["2x4","3x4"]},
   administrator:{title:"Club Operations",sizes:["2x6","3x6"]}
  };
- const defaultWidgets = ["profile","match-showcase","hall-of-fame","trophy-spotlight","club-progress"];
- const preferredSize = key => catalog[key].sizes[0];
- const preferenceKey = "p2k.dashboard.v3.layout";
- let current = null, draft, selectedWidget = "", settings = {}, settingsLoaded = false;
+ const defaultWidgets = ["profile","arena-showcase","league-daily-matches","friendly-daily-matches","hall-of-fame","trophy-spotlight","club-progress"];
+ const preferredSize = key => catalog[key].dimensions ? "1x1" : catalog[key].sizes[0];
+ let current = null, draft, selectedWidget = "", settings = {}, settingsLoaded = false, layoutRevision = 0, layoutUsername = "", previewMode = false;
 
  const desktopColumns=8;
  const footprint=item=>item.size.split('x').map(Number);
  function fits(item,x,y,placements){
   const [width,height]=footprint(item);
-  if(x<0||y<0||x+width>desktopColumns)return false;
+  if(x<0||y<0||x+width>desktopColumns||y+height>200)return false;
   return placements.every(other=>{
    if(other.key===item.key)return true;
    const [w,h]=footprint(other);
@@ -81,34 +82,60 @@ function mount() {
  }
  const layout=()=>current ?? defaultLayout();
 
- function loadPreferences() {
-  try {
-   const saved = JSON.parse(localStorage.getItem(preferenceKey));
-   if (!Array.isArray(saved)) return;
-   const placements = [];
-   for (const item of saved) {
-    if (!item || !Object.hasOwn(catalog, item.key) || !catalog[item.key].sizes.includes(item.size) ||
-        !Number.isInteger(item.x) || !Number.isInteger(item.y) || item.y > 200 ||
-        placements.some(other => other.key === item.key) || !fits(item,item.x,item.y,placements)) return;
-    placements.push(item);
-   }
-   current = placements;
-  } catch { /* Storage is optional. */ }
+ function validLayout(saved) {
+  if (!Array.isArray(saved)) return null;
+  const placements=[];
+  for (const item of saved) {
+   const validSize=item&&Object.hasOwn(catalog,item.key)&&(
+    catalog[item.key].dimensions ? /^([1-8])x([1-9]|1\d|20)$/.test(item.size) : catalog[item.key].sizes.includes(item.size)
+   );
+   if (!validSize||!Number.isInteger(item.x)||!Number.isInteger(item.y)||item.y>200||placements.some(other=>other.key===item.key)||!fits(item,item.x,item.y,placements)) return null;
+   placements.push({key:item.key,size:item.size,x:item.x,y:item.y});
+  }
+  return placements;
  }
- const persist = () => {
-  try { localStorage.setItem(preferenceKey, JSON.stringify(current)); } catch { /* Storage is optional. */ }
- };
+ async function loadUserLayout() {
+  try {
+   await window.P2K_REAL_OAUTH_READY;
+   if (window.P2K_AUTH?.mode !== "real-oauth") return;
+   const session=window.P2K_AUTH?.getSession?.();
+   if (!session?.username) return;
+   const url=new URL("server/widgets/public/api.php?action=dashboard-layout&ui=v3",location.href);
+   const response=await fetch(url,{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
+   const payload=await response.json().catch(()=>({}));
+   if (!response.ok||payload?.ok!==true) throw new Error(payload?.error?.message||"Could not load your saved layout.");
+   layoutUsername=String(payload.username||session.username).toLowerCase();
+   layoutRevision=Number(payload.revision)||0;
+   previewMode=payload.preview===true;
+   current=validLayout(payload.layout);
+  } catch(error) { console.warn("P2K Dashboard v3 layout:",error.message); }
+ }
+ async function saveUserLayout(layout) {
+  if(!layoutUsername)throw new Error("Sign in with Chess.com to save your dashboard layout.");
+  if(previewMode)throw new Error("Layout saving is disabled in candidate preview.");
+  const csrf=String(window.P2K_AUTH?.getCsrf?.()||"");
+  if(!csrf)throw new Error("Your Chess.com session needs to be refreshed before saving.");
+  const url=new URL("server/widgets/public/api.php?action=dashboard-layout&ui=v3",location.href);
+  const response=await fetch(url,{method:"PUT",credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json","Content-Type":"application/json","X-P2K-OAuth-CSRF":csrf},body:JSON.stringify({revision:layoutRevision,layout})});
+  const payload=await response.json().catch(()=>({}));
+  if(!response.ok||payload?.ok!==true)throw new Error(payload?.error?.message||"Could not save your dashboard layout.");
+  layoutRevision=Number(payload.revision)||layoutRevision+1;
+ }
 
  function widgetFrame(item) {
-  const showcase = item.key === "match-showcase";
+  const showcase = ["arena-showcase","league-daily-matches","friendly-daily-matches"].includes(item.key);
   const url = new URL(showcase ? "server/events-showcase/public/embed-card.php" : "server/widgets/public/embed.php", location.href);
   url.searchParams.set("ui", "v3");
   url.searchParams.set("theme", settings[item.key]?.theme || "auto");
   if (showcase) {
+   const section=item.key==="arena-showcase"?"arenas":item.key==="league-daily-matches"?"league":"friendly";
    url.searchParams.set("surface","dashboard");
+   url.searchParams.set("section",section);
    url.searchParams.set("columns",String(footprint(item)[0]));
+   url.searchParams.set("rows",String(footprint(item)[1]));
   } else {
    url.searchParams.set("widget",item.key);
+   url.searchParams.set("size",item.size);
   }
   const frame = document.createElement("iframe");
   frame.title = settings[item.key]?.title || catalog[item.key].title;
@@ -154,6 +181,8 @@ function mount() {
  }
  function drawPlan(message){
   const grid=$('p2k-v3-placement-grid');
+  const cell=Math.floor((grid.clientWidth-28)/desktopColumns);
+  grid.style.setProperty('--placement-cell',Math.max(28,cell)+'px');
   const selected=draft.find(item=>item.key===selectedWidget);
   const rows=Math.max(5,...draft.map(item=>item.y+footprint(item)[1]))+1;
   const widgetsByAnchor=new Map(draft.map(item=>[item.x+','+item.y,item]));
@@ -178,7 +207,14 @@ function mount() {
  function options(){
   $('p2k-v3-widget-options').innerHTML=Object.entries(catalog).filter(([key])=>settings[key]?.enabled!==false).map(([key,config])=>{
    const item=draft.find(entry=>entry.key===key);
-   return '<div class="config-row"><label><input type="checkbox" data-enable="'+key+'" '+(item?'checked':'')+'>'+config.title+'</label><select data-size-control="'+key+'" aria-label="Size for '+config.title+'" '+(!item||config.sizes.length===1?'disabled':'')+'>'+config.sizes.map(size=>'<option '+((item?.size||preferredSize(key))===size?'selected':'')+'>'+size+'</option>').join('')+'</select><button class="widget-button" type="button" data-select-widget="'+key+'" '+(item?'':'disabled')+'>Place</button></div>';
+   let sizeControl='';
+   if(config.dimensions){
+    const [w,h]=footprint(item||{size:preferredSize(key)});
+    sizeControl='<label class="dimension-label">Cols <select data-dimension-control="'+key+':width" '+(!item?'disabled':'')+'>'+Array.from({length:8},(_,i)=>i+1).map(n=>'<option value="'+n+'" '+(w===n?'selected':'')+'>'+n+'</option>').join('')+'</select></label><label class="dimension-label">Rows <select data-dimension-control="'+key+':height" '+(!item?'disabled':'')+'>'+Array.from({length:20},(_,i)=>i+1).map(n=>'<option value="'+n+'" '+(h===n?'selected':'')+'>'+n+'</option>').join('')+'</select></label>';
+   }else{
+    sizeControl='<select data-size-control="'+key+'" aria-label="Size for '+config.title+'" '+(!item||config.sizes.length===1?'disabled':'')+'>'+config.sizes.map(size=>'<option '+((item?.size||preferredSize(key))===size?'selected':'')+'>'+size+'</option>').join('')+'</select>';
+   }
+   return '<div class="config-row"><label><input type="checkbox" data-enable="'+key+'" '+(item?'checked':'')+'>'+config.title+'</label>'+sizeControl+'<button class="widget-button" type="button" data-select-widget="'+key+'" '+(item?'':'disabled')+'>Place</button></div>';
   }).join('');
  }
  function chooseWidget(key){
@@ -193,15 +229,25 @@ function mount() {
   return true;
  }
  $('p2k-v3-customize').onclick=()=>{
+  if(!layoutUsername){window.P2K_AUTH?.login?.();return;}
   draft=layout().filter(item=>settings[item.key]?.enabled!==false).map(item=>({...item}));
   selectedWidget='';
   options();
-  drawPlan();
   $('p2k-v3-layout-dialog').returnValue='';
   $('p2k-v3-layout-dialog').showModal();
+  drawPlan();
  };
  $('p2k-v3-reset-layout').onclick=()=>{draft=defaultLayout();selectedWidget='';options();drawPlan('Default layout restored.')};
- $('p2k-v3-layout-dialog').addEventListener('close',()=>{if($('p2k-v3-layout-dialog').returnValue==='save'){current=draft;persist();render()}});
+ $('p2k-v3-layout-dialog').querySelector('form').addEventListener('submit',async event=>{
+  if(event.submitter?.value!=='save')return;
+  event.preventDefault();
+  const saveButton=event.submitter;saveButton.disabled=true;
+  if(previewMode){current=draft.map(item=>({...item}));render();$('p2k-v3-layout-dialog').close('preview');saveButton.disabled=false;return;}
+  $('p2k-v3-placement-status').textContent='Saving your layout…';
+  try{await saveUserLayout(draft);current=draft.map(item=>({...item}));render();$('p2k-v3-layout-dialog').close('saved');}
+  catch(error){$('p2k-v3-placement-status').textContent=error.message||'Unable to save your layout.';}
+  finally{saveButton.disabled=false;}
+ });
  $('p2k-v3-widget-options').addEventListener('change',event=>{
   const {enable,sizeControl}=event.target.dataset;
   if(enable){
@@ -225,6 +271,13 @@ function mount() {
    selectedWidget=sizeControl;
    drawPlan(moved?'Moved '+catalog[sizeControl].title+' to the first space that fits.':'');
   }
+  const dimensionControl=event.target.dataset.dimensionControl;
+  if(dimensionControl){
+   const [key,axis]=dimensionControl.split(':');const item=draft.find(entry=>entry.key===key);if(!item)return;
+   const [w,h]=footprint(item);item.size=(axis==='width'?event.target.value:w)+'x'+(axis==='height'?event.target.value:h);
+   const moved=!fits(item,item.x,item.y,draft);if(moved)Object.assign(item,firstSpace(item,draft));
+   selectedWidget=key;options();drawPlan(moved?'Moved '+catalog[key].title+' to the first space that fits.':'');
+  }
  });
  $('p2k-v3-widget-options').addEventListener('click',event=>{
   const key=event.target.dataset.selectWidget;
@@ -246,7 +299,8 @@ function mount() {
  function dropCell(event){
   const rect=placementGrid.getBoundingClientRect();
   const x=Math.floor((event.clientX-rect.left)/(rect.width+4)*desktopColumns);
-  const y=Math.floor((event.clientY-rect.top)/38);
+  const cell=parseFloat(getComputedStyle(placementGrid).gridAutoRows)||34;
+  const y=Math.floor((event.clientY-rect.top)/(cell+4));
   return {x,y};
  }
  placementGrid.addEventListener('pointerdown',event=>{
@@ -280,7 +334,6 @@ function mount() {
   placementGrid.querySelector('.is-drop-target')?.classList.remove('is-drop-target');
  });
 
- loadPreferences();
  render();
  const config = new URL("server/widgets/public/api.php?action=dashboard-config&ui=v3", location.href);
  fetch(config,{credentials:"same-origin",headers:{Accept:"application/json"}})
@@ -289,7 +342,7 @@ function mount() {
    settings = (await response.json()).widgets || {};
   })
   .catch(error=>console.warn("P2K Dashboard v3:",error.message))
-  .finally(()=>{settingsLoaded=true;$("p2k-v3-customize").disabled=false;render()});
+  .finally(async()=>{settingsLoaded=true;await loadUserLayout();$("p2k-v3-customize").disabled=false;render()});
 }
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mount, {once:true});
