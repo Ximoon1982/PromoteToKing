@@ -104,6 +104,7 @@
     const pane=main.querySelector('#p2kwCompetitionPanel-'+mode.id);
     const childUrl=new URL(mode.path,root);
     childUrl.searchParams.set('theme',explicitTheme);
+    if(document.body.dataset.ui==='v3')childUrl.searchParams.set('ui','v3');
     if(mode.id==='showcase')childUrl.searchParams.set('via','competition');
     if(mode.child){
       childUrl.searchParams.set('widget',mode.child);

@@ -206,7 +206,7 @@
   const renderers={'club-pulse':clubPulse,'recruitment-radar':recruitmentRadar,'trophy-spotlight':trophySpotlight,'rivalry-spotlight':rivalrySpotlight,'club-progress':clubProgress,'around-the-world':aroundWorld};
   async function init(){
     try{
-      const response=await get(`${WIDGET_API}?action=config&widget=${encodeURIComponent(id)}`);
+      const response=await get(`${WIDGET_API}?action=config&widget=${encodeURIComponent(id)}${document.body.dataset.ui==='v3'?'&ui=v3':''}`);
       settings=response.settings||{};
       const title=document.getElementById('p2kwTitle');if(title)title.textContent=settings.title||id;
       if(!settings.enabled && document.body.dataset.preview!=='1')return;

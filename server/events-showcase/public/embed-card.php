@@ -3,6 +3,11 @@ declare(strict_types=1);
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: same-origin');
 header('Cache-Control: no-cache, max-age=30');
+$v3 = ($_GET['ui'] ?? '') === 'v3';
+$dashboard = $v3 && ($_GET['surface'] ?? '') === 'dashboard';
+$columns = $dashboard ? max(2, min(6, (int)($_GET['columns'] ?? 5))) : 2;
+$stateUrl = 'api.php?action=state' . ($v3 ? '&ui=v3' : '');
+$cardLimit = $dashboard ? $columns : 4;
 $theme = strtolower(trim((string)($_GET['theme'] ?? 'auto')));
 if (!in_array($theme, ['auto', 'light', 'dark'], true)) $theme = 'auto';
 $section = strtolower(trim((string)($_GET['section'] ?? 'all')));
@@ -37,18 +42,42 @@ html.pc-competition-embed .pc-footer{display:none!important}
 </style>
 </head>
 <body>
+<?php if ($dashboard): ?>
+<style>
+.pc-page{width:100%;padding:8px}.pc-grid{width:100%;grid-template-columns:repeat(<?=$columns?>,minmax(0,1fr))}
+.pc-card .pc-visual{height:67px}.pc-section{min-width:0}.pc-empty{grid-column:1/-1}
+@media(max-width:480px){.pc-grid{display:flex;overflow-x:auto;scroll-snap-type:x mandatory}.pc-card{flex:0 0 calc((100% - 6px)/2);scroll-snap-align:start}}
+</style>
+<?php endif; ?>
 <main class="pc-page"><div class="pc-widget">
-<section class="pc-section"<?= $section === 'daily' ? ' hidden' : '' ?>><header class="pc-head"><div class="pc-title">⚔️ Arenas ⚔️</div><nav class="pc-links" aria-label="Chess.com multi-club arenas"><a href="https://www.chess.com/clubs/currentevents/promote-to-king?type=multi-club-arena" target="_blank" rel="noopener noreferrer">On-going</a><a href="https://www.chess.com/clubs/upcomingevents/promote-to-king?type=multi-club-arena" target="_blank" rel="noopener noreferrer">Upcoming</a></nav></header><div class="pc-grid" data-arenas><div class="pc-empty">Loading arenas…</div></div></section>
+<?php if ($dashboard): ?>
+<nav class="pc-tabs" aria-label="Showcase category">
+<button class="pc-tab is-active" type="button" data-v3-showcase="daily" aria-pressed="true">Daily</button>
+<button class="pc-tab" type="button" data-v3-showcase="arenas" aria-pressed="false">Live</button>
+</nav>
+<?php endif; ?>
+<section class="pc-section"<?= ($dashboard || $section === 'daily') ? ' hidden' : '' ?>><header class="pc-head"><div class="pc-title">⚔️ Arenas ⚔️</div><nav class="pc-links" aria-label="Chess.com multi-club arenas"><a href="https://www.chess.com/clubs/currentevents/promote-to-king?type=multi-club-arena" target="_blank" rel="noopener noreferrer">On-going</a><a href="https://www.chess.com/clubs/upcomingevents/promote-to-king?type=multi-club-arena" target="_blank" rel="noopener noreferrer">Upcoming</a></nav></header><div class="pc-grid" data-arenas><div class="pc-empty">Loading arenas…</div></div></section>
 <section class="pc-section"<?= $section === 'arenas' ? ' hidden' : '' ?>><header class="pc-head"><div class="pc-title">⚔️ Daily Matches ⚔️</div><nav class="pc-tabs" role="tablist" aria-label="Match type"><button class="pc-tab" type="button" role="tab" data-filter="league">League</button><button class="pc-tab" type="button" role="tab" data-filter="friendly">Friendly</button></nav></header><div class="pc-grid" data-daily><div class="pc-empty">Loading matches…</div></div><div class="pc-footer"><a href="https://www.promotetoking.org/" target="_blank" rel="noopener noreferrer">Open P2K match selection assistant</a></div></section>
 </div></main>
 <script>
 (async()=>{"use strict";
+const cardLimit=<?=$cardLimit?>;
+const stateUrl=<?=json_encode($stateUrl, JSON_HEX_TAG)?>;
+document.querySelectorAll('[data-v3-showcase]').forEach(button=>button.addEventListener('click',()=>{
+  const daily=button.dataset.v3Showcase==='daily';
+  document.querySelector('[data-daily]').closest('.pc-section').hidden=!daily;
+  document.querySelector('[data-arenas]').closest('.pc-section').hidden=daily;
+  document.querySelectorAll('[data-v3-showcase]').forEach(tab=>{
+    tab.classList.toggle('is-active',tab===button);
+    tab.setAttribute('aria-pressed',String(tab===button));
+  });
+}));
 const CORE=window.P2K_EVENTS_SHOWCASE_CORE,SITE=()=>window.P2K_SITE_CONFIG||{},esc=CORE?.escapeHTML||((v)=>String(v??""));
 const arenasHost=document.querySelector("[data-arenas]"),dailyHost=document.querySelector("[data-daily]");let matches=[],filter="league",arenas=[],hydratePromises=new Map(),logoPromises=new Map();
 function initials(name){return(String(name||"?").trim().split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0]||"").join("")||"?").toUpperCase()}
 function needClass(count){const n=Number(count);return !Number.isFinite(n)?"pc-gold":n<=0?"pc-green":n>=8?"pc-red":"pc-gold"}
 function chooseFilter(rows){return rows.some(m=>m.joinable!==false&&m.category==="league")?"league":rows.some(m=>m.joinable!==false&&m.category==="friendly")?"friendly":"league"}
-function visibleMatches(category=filter){return matches.filter(m=>m.joinable!==false&&m.category===category).slice(0,4)}
+function visibleMatches(category=filter){return matches.filter(m=>m.joinable!==false&&m.category===category).slice(0,cardLimit)}
 function logoKey(slug){return String(slug||"").trim().toLowerCase()}
 async function fetchOpponentLogo(slug){const key=logoKey(slug),client=window.P2K_API_CLIENT;if(!key||!client?.json)return"";if(logoPromises.has(key))return logoPromises.get(key);const promise=Promise.resolve().then(()=>client.json(`https://api.chess.com/pub/club/${encodeURIComponent(String(slug).trim())}`,{attempts:SITE().api?.defaultAttempts||3,priority:"foreground"})).then(club=>String(club?.icon||club?.image||"").trim()).catch(error=>{console.warn(`Events Showcase opponent logo ${key} unavailable.`,error);return""});logoPromises.set(key,promise);void promise.then(logo=>{if(!logo&&logoPromises.get(key)===promise)logoPromises.delete(key)});return promise}
 async function hydrateMissingLogos(category){const targets=visibleMatches(category).filter(match=>!match.opponentLogo&&match.opponentSlug);if(!targets.length)return;await Promise.all(targets.map(async match=>{const logo=await fetchOpponentLogo(match.opponentSlug);if(!logo)return;const key=logoKey(match.opponentSlug);let changed=false;matches=matches.map(item=>{if(!item.opponentLogo&&logoKey(item.opponentSlug)===key){changed=true;return{...item,opponentLogo:logo}}return item});if(changed&&filter===category)renderDaily()}))}
@@ -64,9 +93,9 @@ function formatStartsIn(ms){return`Starts in ${Math.max(1,Math.ceil(ms/60000))} 
 function arenaCard(arena,timing,now){const speed=parseArenaControl(arena.timeControl),status=timing.phase==="upcoming"?"Upcoming":timing.phase==="registration"?"Registration":"On-going",startText=formatArenaStart(timing.start),liveText=timing.phase==="ongoing"?formatCountdown(timing.end-now):timing.phase==="registration"?formatStartsIn(timing.start-now):startText,duration=arena.duration||"Duration —",control=arena.timeControl||"—",title=arena.name||"Arena",fullStart=CORE.formatStart(timing.start/1000);return`<a class="pc-card pc-arena-card" href="${esc(arena.link)}" target="_blank" rel="noopener noreferrer" title="${esc(`${title} · ${fullStart}`)}" aria-label="${esc(`${title} · ${fullStart} · ${status} · ${duration} · ${control} (${speed.label})`)}" data-arena-start="${timing.start}" data-arena-end="${timing.end}" data-arena-phase="${esc(timing.phase)}"><div class="pc-visual">${speedIcon(speed.kind)}<span class="pc-badge ${timing.phase}" data-arena-status>${esc(status)}</span></div><div class="pc-info"><div class="pc-arena-start-line ${timing.phase}" data-arena-live title="${esc(fullStart)}">${esc(liveText)}</div><div class="pc-arena-meta-line" title="Duration ${esc(duration)} · Time control ${esc(control)}"><strong>${esc(duration)}</strong> · ${esc(control)}</div></div></a>`}
 function renderArenas(){const now=Date.now(),visible=arenas.map(a=>({a,t:arenaTiming(a,now)})).filter(x=>x.a?.active===true&&x.a?.name&&x.a?.link&&x.t).sort((a,b)=>a.t.start-b.t.start).slice(0,2);arenasHost.innerHTML=visible.map(x=>arenaCard(x.a,x.t,now)).join("")||'<div class="pc-empty">No active non-expired arena configured.</div>'}
 function tickArenaClock(){const now=Date.now();let rerender=false;document.querySelectorAll(".pc-arena-card[data-arena-start]").forEach(card=>{const start=Number(card.dataset.arenaStart),end=Number(card.dataset.arenaEnd);if(!Number.isFinite(start)||!Number.isFinite(end)||now>=end){rerender=true;return}const phase=now<start-3600000?"upcoming":now<start?"registration":"ongoing";if(phase!==card.dataset.arenaPhase){rerender=true;return}if(phase==="upcoming")return;const live=card.querySelector("[data-arena-live]");if(!live)return;live.textContent=phase==="registration"?formatStartsIn(start-now):formatCountdown(end-now)});if(rerender)renderArenas()}
-async function hydrateFilter(category){if(hydratePromises.has(category))return hydratePromises.get(category);const task=(async()=>{const targets=matches.filter(m=>m.category===category).slice(0,4);if(!targets.length)return;const applyUpdate=updated=>{const id=String(updated?.matchId||"");if(!id)return;matches=matches.map(m=>String(m.matchId)===id?updated:m);renderDaily()};const enriched=await CORE.enrichMatches(targets,{onUpdate:applyUpdate}),byId=new Map(enriched.map(m=>[String(m.matchId),m]));matches=matches.map(m=>byId.get(String(m.matchId))||m);await hydrateMissingLogos(category)})();hydratePromises.set(category,task);try{return await task}finally{if(hydratePromises.get(category)===task)hydratePromises.delete(category)}}
+async function hydrateFilter(category){if(hydratePromises.has(category))return hydratePromises.get(category);const task=(async()=>{const targets=matches.filter(m=>m.category===category).slice(0,cardLimit);if(!targets.length)return;const applyUpdate=updated=>{const id=String(updated?.matchId||"");if(!id)return;matches=matches.map(m=>String(m.matchId)===id?updated:m);renderDaily()};const enriched=await CORE.enrichMatches(targets,{onUpdate:applyUpdate}),byId=new Map(enriched.map(m=>[String(m.matchId),m]));matches=matches.map(m=>byId.get(String(m.matchId))||m);await hydrateMissingLogos(category)})();hydratePromises.set(category,task);try{return await task}finally{if(hydratePromises.get(category)===task)hydratePromises.delete(category)}}
 async function selectFilter(category){filter=category;renderDaily();void hydrateMissingLogos(category);await hydrateFilter(category);renderDaily()}
-async function load(){if(!CORE)throw Error("Events Showcase core unavailable.");const stateResponse=await fetch("api.php?action=state",{credentials:"same-origin",cache:"no-store"}),state=await stateResponse.json();if(!stateResponse.ok||state?.ok===false)throw Error(state?.error?.message||`HTTP ${stateResponse.status}`);arenas=Array.isArray(state.arenas)?state.arenas:[];renderArenas();hydratePromises=new Map();const localCatalog=CORE.normalizeCatalog(state.catalog||[]),byId=new Map(localCatalog.map(m=>[String(m.matchId),m]));matches=(state.items||[]).filter(i=>i?.enabled!==false).map(i=>{const m=byId.get(String(i.matchId));return m?{...m,urgent:i?.urgent===true}:null}).filter(Boolean);filter=chooseFilter(matches);renderDaily();void hydrateMissingLogos(filter);await hydrateFilter(filter);let settled=chooseFilter(matches);if(settled!==filter){filter=settled;renderDaily();void hydrateMissingLogos(filter);await hydrateFilter(filter)}filter=chooseFilter(matches);renderDaily()}
+async function load(){if(!CORE)throw Error("Events Showcase core unavailable.");const stateResponse=await fetch(stateUrl,{credentials:"same-origin",cache:"no-store"}),state=await stateResponse.json();if(!stateResponse.ok||state?.ok===false)throw Error(state?.error?.message||`HTTP ${stateResponse.status}`);arenas=Array.isArray(state.arenas)?state.arenas:[];renderArenas();hydratePromises=new Map();const localCatalog=CORE.normalizeCatalog(state.catalog||[]),byId=new Map(localCatalog.map(m=>[String(m.matchId),m]));matches=(state.items||[]).filter(i=>i?.enabled!==false).map(i=>{const m=byId.get(String(i.matchId));return m?{...m,urgent:i?.urgent===true}:null}).filter(Boolean);filter=chooseFilter(matches);renderDaily();void hydrateMissingLogos(filter);await hydrateFilter(filter);let settled=chooseFilter(matches);if(settled!==filter){filter=settled;renderDaily();void hydrateMissingLogos(filter);await hydrateFilter(filter)}filter=chooseFilter(matches);renderDaily()}
 document.querySelectorAll("[data-filter]").forEach(button=>button.addEventListener("click",()=>{void selectFilter(button.dataset.filter)}));
 window.addEventListener("message",event=>{if(event.data?.type==="p2k-events-showcase-refresh")void load().catch(()=>{})});
 window.setInterval(tickArenaClock,1000);

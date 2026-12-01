@@ -4,6 +4,7 @@
   if(document.body.dataset.widget!=='rivalry-spotlight')return;
   const ROOT=new URL('../../../',document.currentScript.src);
   const API=new URL('server/widgets/public/api.php',ROOT);
+if(document.body.dataset.ui==='v3')API.searchParams.set('ui','v3');
   const main=document.getElementById('p2kwContent');
   const status=document.getElementById('p2kwStatus');
   const foot=document.getElementById('p2kwFoot');

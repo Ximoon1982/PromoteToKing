@@ -16,10 +16,11 @@ final class WidgetConfigStore {
     private string $path;
     private string $lock;
 
-    public function __construct(string $root) {
+    public function __construct(private readonly string $root, private readonly bool $v3 = false) {
         $dir = rtrim($root, '/\\') . '/data/widgets';
-        $this->path = $dir . '/config.json';
-        $this->lock = $dir . '/config.lock';
+        $name = $v3 ? 'config-v3' : 'config';
+        $this->path = $dir . '/' . $name . '.json';
+        $this->lock = $dir . '/' . $name . '.lock';
     }
 
     public static function defaults(string $id): array {
@@ -114,35 +115,68 @@ final class WidgetConfigStore {
         } else foreach (self::IDS as $id) $data['widgets'][$id]=self::defaults($id);
         return $data;
     }
-    public function read(): array {return $this->readUnlocked();}
+    private function initialV3(): array {
+        $seed = (new self($this->root))->readUnlocked();
+        return ['widgets'=>$seed['widgets']] + $this->base();
+    }
+
+    public function read(): array {
+        if (!$this->v3 || is_file($this->path)) return $this->readUnlocked();
+        if (class_exists(\P2K\TeamPoints\PreviewIsolation::class) && \P2K\TeamPoints\PreviewIsolation::active()) {
+            return $this->initialV3();
+        }
+        return $this->withLock(function (): array {
+            if (is_file($this->path)) return $this->readUnlocked();
+            $data = $this->initialV3();
+            $this->writeUnlocked($data);
+            return $data;
+        });
+    }
+
     public function get(string $id): array {
         if (!in_array($id,self::IDS,true)) throw new InvalidArgumentException('Unknown widget');
-        $data=$this->readUnlocked();return $data['widgets'][$id];
+        return $this->read()['widgets'][$id];
     }
+
     public function save(string $id, array $settings, int $revision): array {
-        if (!in_array($id,self::IDS,true)) throw new InvalidArgumentException('Unknown widget');
-        // Validate input before acquiring the exclusive file lock.
-        $valid=self::normalize($id,$settings);
-        $dir=dirname($this->path);
-        if(!is_dir($dir)&&!@mkdir($dir,0775,true)&&!is_dir($dir))throw new RuntimeException('Cannot create widget settings directory');
-        $handle=@fopen($this->lock,'c+');if(!$handle)throw new RuntimeException('Cannot open widget settings lock');
-        try {
-            if(!flock($handle,LOCK_EX))throw new RuntimeException('Cannot lock widget settings');
-            $data=$this->readUnlocked();
-            if($data['revision']!==$revision)throw new RevisionConflict($data);
-            $data['widgets'][$id]=$valid;
+        $valid = self::normalize($id, $settings);
+        return $this->withLock(function () use ($id, $valid, $revision): array {
+            $data = $this->v3 && !is_file($this->path) ? $this->initialV3() : $this->readUnlocked();
+            if ($data['revision'] !== $revision) throw new RevisionConflict($data);
+            $data['widgets'][$id] = $valid;
             $data['revision']++;
-            $data['updatedAt']=gmdate('Y-m-d\TH:i:s\Z');
-            $json=json_encode($data,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
-            if($json===false)throw new RuntimeException('Cannot encode widget settings');
-            $tmp=tempnam($dir,'.widgets.');if($tmp===false)throw new RuntimeException('Cannot create widget settings temp file');
-            try{
-                if(file_put_contents($tmp,$json."\n")===false)throw new RuntimeException('Cannot write widget settings');
-                @chmod($tmp,0640);
-                if(is_file($this->path))@copy($this->path,$this->path.'.bak');
-                if(!rename($tmp,$this->path))throw new RuntimeException('Cannot commit widget settings');
-            } finally {if(is_file($tmp))@unlink($tmp);}
+            $data['updatedAt'] = gmdate('Y-m-d\TH:i:s\Z');
+            $this->writeUnlocked($data);
             return $data;
-        } finally {flock($handle,LOCK_UN);fclose($handle);}
+        });
+    }
+
+    private function withLock(callable $callback): array {
+        $dir = dirname($this->path);
+        if (!is_dir($dir) && !@mkdir($dir,0775,true) && !is_dir($dir)) throw new RuntimeException('Cannot create widget settings directory');
+        $handle = @fopen($this->lock,'c+');
+        if (!$handle) throw new RuntimeException('Cannot open widget settings lock');
+        try {
+            if (!flock($handle, LOCK_EX)) throw new RuntimeException('Cannot lock widget settings');
+            return $callback();
+        } finally {
+            flock($handle, LOCK_UN);
+            fclose($handle);
+        }
+    }
+
+    private function writeUnlocked(array $data): void {
+        $dir = dirname($this->path);
+        $json = json_encode($data,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+        $tmp = tempnam($dir,'.widgets.');
+        if ($tmp === false) throw new RuntimeException('Cannot create widget settings temp file');
+        try {
+            if (file_put_contents($tmp,$json."\n") !== strlen($json)+1) throw new RuntimeException('Cannot write widget settings');
+            @chmod($tmp,0640);
+            if (is_file($this->path)) @copy($this->path,$this->path.'.bak');
+            if (!rename($tmp,$this->path)) throw new RuntimeException('Cannot commit widget settings');
+        } finally {
+            if (is_file($tmp)) @unlink($tmp);
+        }
     }
 }

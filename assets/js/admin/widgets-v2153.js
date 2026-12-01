@@ -19,6 +19,8 @@
   const labels={period:'Time period',showMembers:'Show member count',window:'Recruitment window',limit:'Items to display',mode:'Trophy order',opponent:'Opponent slug (blank = most frequent)',metric:'Primary metric',showArena:'Include MCA arena scoring',showMedals:'Show tournament medals',medalPageSize:'Medalists per page',lowerReferencePoints:'Lower reference · Club Points',lowerReferenceLabel:'Lower reference label',upperReferencePoints:'Upper reference · Club Points',upperReferenceLabel:'Upper reference label',upperReferenceMode:'Upper reference source',lppmWindow:'LPPM historical trend window',showTodayLine:'Show current day (thin vertical line)',showPointsAxis:'Vertical axis · 10,000 points',showMonthlyAxis:'Horizontal axis · calendar months'};
   const names={'club-pulse':'Club Points · Pulse','recruitment-radar':'Recruitment Radar','trophy-spotlight':'Trophy Spotlight','rivalry-spotlight':'Rivalry Spotlight','club-progress':'Club Progress','around-the-world':'P2K Around the World','player-spotlight':'Player Spotlight','tournament-winners':'Tournament Winners','hall-of-fame':'Hall of Fame','competition':'Competition','administrator':'Administrator'};
   const root=new URL('../../../',document.currentScript?.src||location.href);
+  const v3=new URLSearchParams(location.search).get('ui')==='v3';
+  const scope=v3?'&ui=v3':'';
   const api=new URL('server/widgets/public/api.php',root).href;
   const embed=new URL('server/widgets/public/embed.php',root).href;
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
@@ -30,7 +32,7 @@
     `;document.head.appendChild(style);
   }
   async function json(url){const response=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});const data=await response.json().catch(()=>({}));if(!response.ok||data.ok===false)throw new Error(data?.error?.message||`HTTP ${response.status}`);return data;}
-  async function load(){if(state)return state;if(promise)return promise;promise=json(`${api}?action=admin-state`).then(x=>{state=x;return x;}).finally(()=>{promise=null;});return promise;}
+  async function load(){if(state)return state;if(promise)return promise;promise=json(`${api}?action=admin-state${scope}`).then(x=>{state=x;return x;}).finally(()=>{promise=null;});return promise;}
   function host(){return document.querySelector('#adminShellNativeDetailHost[data-native-detail^="p2k-widget-"]');}
   function message(value,ok=''){const n=host()?.querySelector('[data-widgets-message]');if(n){n.textContent=value||'';n.className='p2kw-admin-status'+(ok?' '+ok:'');}}
   function opts(name,value){const alternatives=defaults[active]?.[name];if(alternatives==='text')return`<input type="text" maxlength="160" data-setting="${name}" value="${esc(value)}" placeholder="Leave empty for the most frequent rival">`;
@@ -42,7 +44,7 @@
     }
     return'';
   }
-  function iframeUrl(id,theme,preview=false){const u=new URL(embed);u.searchParams.set('widget',id);u.searchParams.set('theme',theme||'auto');if(preview)u.searchParams.set('preview','1');return u.href;}
+  function iframeUrl(id,theme,preview=false){const u=new URL(embed);u.searchParams.set('widget',id);if(v3)u.searchParams.set('ui','v3');u.searchParams.set('theme',theme||'auto');if(preview)u.searchParams.set('preview','1');return u.href;}
   // All embed snippets are standalone iframe-only HTML. The host must not need
   // inline scripts or postMessage resizing; previews use the same fixed heights.
   const heights={'club-pulse':350,'recruitment-radar':650,'trophy-spotlight':490,'rivalry-spotlight':540,'club-progress':430,'around-the-world':780,'player-spotlight':760,'tournament-winners':1050,'hall-of-fame':680,'competition':565,'administrator':750};
@@ -88,12 +90,12 @@
       const client=window.P2K_TEAM_POINTS_CLIENT;
       if(!client?.endpointRequest)throw new Error('P2K administrator request client unavailable.');
       if(client.connect)await client.connect();
-      const result=await client.endpointRequest(`${api}?action=save`,{method:'PUT',body:{widget:id,revision:state.revision,settings:drafts[id]},requestKind:'widgets',timeoutMs:30000});
+      const result=await client.endpointRequest(`${api}?action=save${scope}`,{method:'PUT',body:{widget:id,revision:state.revision,settings:drafts[id]},requestKind:'widgets',timeoutMs:30000});
       state={...result};delete drafts[id];dirty.delete(id);
       if(active===id)layout();message('Saved. Preview can be refreshed to see the published settings.','good');
     }catch(error){
       if(error.status===409){
-        try{state=await json(`${api}?action=admin-state`);delete drafts[id];dirty.delete(id);if(active===id)layout();message('Another administrator changed widget settings. Current server settings have been reloaded.','bad');}catch(e){message(e.message,'bad');}
+        try{state=await json(`${api}?action=admin-state${scope}`);delete drafts[id];dirty.delete(id);if(active===id)layout();message('Another administrator changed widget settings. Current server settings have been reloaded.','bad');}catch(e){message(e.message,'bad');}
       }else{button.disabled=false;message(error.message||'Unable to save widget settings','bad');}
     }
   }

@@ -17,10 +17,14 @@ final class ArenaDiscoveryAdminService {
     private const LOCAL_TZ = 'Europe/Luxembourg';
     public const MAX_PAGES = 20;
 
-    public function __construct(private readonly string $root) {}
+    public function __construct(private readonly string $root, private readonly bool $v3 = false) {}
+
+    private function statePath(): string {
+        return $this->root . '/data/events-showcase-admin-discovery' . ($this->v3 ? '-v3' : '') . '.json';
+    }
 
     private function dataPath(): string {
-        $path = $this->root . '/data/events-showcase-admin-discovery.json';
+        $path = $this->statePath();
         return \P2K\TeamPoints\PreviewIsolation::active()
             ? \P2K\TeamPoints\PreviewIsolation::mapWritablePath($path, $this->root) : $path;
     }
@@ -39,7 +43,14 @@ final class ArenaDiscoveryAdminService {
     }
 
     private function readUnlocked(): array {
-        $data = \read_json_file($this->dataPath(), []);
+        $path = $this->dataPath();
+        if ($this->v3 && !is_file($path)) {
+            $seed = \read_json_file($this->root . '/data/events-showcase-admin-discovery.json', []);
+            $data = ['revision'=>0, 'organizers'=>$seed['organizers'] ?? [], 'scan'=>null];
+            $this->writeUnlocked($data);
+        } else {
+            $data = \read_json_file($path, []);
+        }
         return [
             'revision' => max(0, (int) ($data['revision'] ?? 0)),
             'organizers' => is_array($data['organizers'] ?? null) ? $data['organizers'] : [],
@@ -49,7 +60,7 @@ final class ArenaDiscoveryAdminService {
 
     private function writeUnlocked(array $state): void {
         // atomic_json provides PreviewIsolation-aware, atomic persistence.
-        \atomic_json($this->root . '/data/events-showcase-admin-discovery.json', $state, true);
+        \atomic_json($this->statePath(), $state, true);
     }
 
     public function read(): array { return $this->withLock(fn(): array => $this->readUnlocked()); }

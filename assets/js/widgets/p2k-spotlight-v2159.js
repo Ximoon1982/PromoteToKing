@@ -11,6 +11,7 @@ if(!main||!status||!foot)return;
 document.querySelector('.p2kw-panel')?.classList.add('p2kw-widget-panel');
 const ROOT=new URL('../../../',document.currentScript.src);
 const SPOT=new URL('server/widgets/public/api.php',ROOT);
+if(document.body.dataset.ui==='v3')SPOT.searchParams.set('ui','v3');
 const HALL=new URL('server/team-points/public/hall-search.php',ROOT);
 const MEMBERS=new URL('server/team-points/public/members-insights.php',ROOT);
 const ARENAS=new URL('server/team-points/public/arenas-insights.php',ROOT);

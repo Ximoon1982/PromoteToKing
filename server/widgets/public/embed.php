@@ -16,7 +16,8 @@ $theme=trim((string)($_GET['theme']??'auto'));
 if(!in_array($theme,['dark','light','auto'],true))$theme='auto';
 $preview=(string)($_GET['preview']??'')==='1';
 if($preview){try{Auth::requireAdmin();}catch(Throwable $e){http_response_code(403);exit('Administrator preview requires authentication');}}
-$store=new WidgetConfigStore(root_dir());
+$v3 = ($_GET['ui'] ?? '') === 'v3';
+$store=new WidgetConfigStore(root_dir(), $v3);
 $settings=$store->get($widget);
 // Publishing Competition also makes its two composed child views available,
 // even when their independent standalone widgets are unpublished.
@@ -44,7 +45,8 @@ header('Cache-Control: private, no-cache, max-age=30');
 /* The parent Competition header already displays the title and LIVE state. */
 .p2kw-head{display:none!important}
 </style><?php endif; ?>
-</head><body data-widget="<?=htmlspecialchars($widget,ENT_QUOTES)?>" data-preview="<?=($preview||$viaCompetition)?'1':'0'?>">
+<?php if ($v3): ?><style>.p2kw-root{width:100%}.p2kw-progress-chart{max-width:100%;margin-inline:auto}</style><?php endif; ?>
+</head><body data-widget="<?=htmlspecialchars($widget,ENT_QUOTES)?>" data-preview="<?=($preview||$viaCompetition)?'1':'0'?>"<?=$v3 ? ' data-ui="v3"' : ''?>>
 <main class="p2kw-root" id="p2kwRoot" aria-live="polite">
 <?php if(!$published&&!$preview): ?>
 <div class="p2kw-unavailable">Widget not published</div>
@@ -55,14 +57,14 @@ header('Cache-Control: private, no-cache, max-age=30');
 <?php if($published||$preview): ?>
 <?php if(!$competitionChild): ?><script src="../../../assets/js/shared/traffic-analytics.js?v=2.15.10-widgets-activity-1" data-p2k-traffic-analytics data-p2k-widget-collector defer></script><?php endif; ?>
 <?php if($widget==='competition'): ?>
-<script src="../../../assets/js/widgets/p2k-competition-v2159.js?v=p2k-2159-competition-3" defer></script>
+<script src="../../../assets/js/widgets/p2k-competition-v2159.js?v=p2k-2159-competition-3<?=$v3 ? '-ui-v3-1' : ''?>" defer></script>
 <?php elseif($widget==='recruitment-radar'): ?>
 <script src="../../../assets/js/shared/recruitment-lineup-core.js?v=p2k-2159-rivalry-green-1" defer></script>
-<script src="../../../assets/js/widgets/p2k-recruitment-radar-v2159.js?v=p2k-2.15.10-local-time-1" defer></script>
+<script src="../../../assets/js/widgets/p2k-recruitment-radar-v2159.js?v=p2k-2.15.10-local-time-1<?=$v3 ? '-ui-v3-1' : ''?>" defer></script>
 <?php elseif($widget==='rivalry-spotlight'): ?>
-<script src="../../../assets/js/widgets/p2k-rivalry-v2159.js?v=p2k-2159-rival-linked-2" defer></script>
+<script src="../../../assets/js/widgets/p2k-rivalry-v2159.js?v=p2k-2159-rival-linked-2<?=$v3 ? '-ui-v3-1' : ''?>" defer></script>
 <?php elseif(in_array($widget,['player-spotlight','tournament-winners','hall-of-fame'],true)): ?>
-<script src="../../../assets/js/widgets/p2k-spotlight-v2159.js?v=p2k-2159-hof-profile-labels-1" defer></script>
+<script src="../../../assets/js/widgets/p2k-spotlight-v2159.js?v=p2k-2159-hof-profile-labels-1<?=$v3 ? '-ui-v3-1' : ''?>" defer></script>
 <?php else: ?>
 <?php if($widget==='club-progress'):
 // Chart scripts are cached as immutable for one year by PublicRouter.php.
@@ -74,7 +76,7 @@ $progressChartVersion=is_string($progressChartSha)&&preg_match('/^[a-f0-9]{64}$/
 ?>
 <script src="../../../assets/js/widgets/p2k-progress-chart-v2159.js?v=<?=rawurlencode($progressChartVersion)?>" defer></script>
 <?php endif; ?>
-<script src="../../../assets/js/widgets/p2k-embed-v2153.js?v=p2k-2159-progress-square-2<?=$widget==='club-progress'?'-lppm-2':''?>" defer></script>
+<script src="../../../assets/js/widgets/p2k-embed-v2153.js?v=p2k-2159-progress-square-2<?=$widget==='club-progress'?'-lppm-2':''?><?=$v3 ? '-ui-v3-1' : ''?>" defer></script>
 <?php endif; ?>
 <?php endif; ?>
 </body></html>

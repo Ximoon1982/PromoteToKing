@@ -9,11 +9,15 @@ use P2K\TeamPoints\Auth;
 use P2K\TeamPoints\PublicReadDatabase;
 use P2K\TeamPoints\ResponseCache;
 
-$store=new WidgetConfigStore(root_dir());
+$v3 = ($_GET['ui'] ?? '') === 'v3';
+$store=new WidgetConfigStore(root_dir(), $v3);
 $action=strtolower(trim((string)($_GET['action']??'config')));
 $method=strtoupper((string)($_SERVER['REQUEST_METHOD']??'GET'));
 
 try {
+    if ($v3 && $action === 'dashboard-config' && $method === 'GET') {
+        json_response(200, ['ok'=>true, 'widgets'=>$store->read()['widgets']]);
+    }
     if($action==='config' && $method==='GET') {
         $id=trim((string)($_GET['widget']??''));
         $settings=$store->get($id);

@@ -17,8 +17,8 @@ $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
 try {
     // Admin authentication is required even for reads; unlike the separate public API.
     \P2K\TeamPoints\Auth::requireAdmin();
-    $discovery = new ArenaDiscoveryAdminService(root_dir());
-    $store = new EventsShowcaseStore(root_dir());
+    $discovery = new ArenaDiscoveryAdminService(root_dir(), ($_GET['ui'] ?? '') === 'v3');
+    $store = new EventsShowcaseStore(root_dir(), ($_GET['ui'] ?? '') === 'v3');
 
     if ($action === 'config' && $method === 'GET') {
         json_response(200, array_merge(['ok' => true], $discovery->read()));
