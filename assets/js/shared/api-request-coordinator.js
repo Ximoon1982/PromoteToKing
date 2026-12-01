@@ -43,7 +43,12 @@
         counters.requests += 1;
         const cache = window.P2K_API_CACHE || null;
         const requestedMode = String(options.cacheMode || (options.networkOnly ? "network-only" : "default")).toLowerCase();
-        let cachedEntry = requestedMode === "no-store" ? null : await cache?.get?.(normalizedUrl);
+        let cachedEntry = null;
+        if (requestedMode !== "no-store") {
+          cachedEntry = options.cacheProbe && typeof options.cacheProbe === "object"
+            ? options.cacheProbe.entry
+            : await cache?.get?.(normalizedUrl);
+        }
         const policy = cache?.policyFor?.(normalizedUrl, cachedEntry) || {
           freshFor: 0, usableFor: 0, staleIfErrorFor: 0, networkPreferred: false
         };
@@ -94,6 +99,10 @@
             cachedEntry = null;
             age = Infinity;
           }
+        }
+
+        if (options.cacheProbe) {
+          throw apiError("No usable cached response.", {category:"cache",code:"CACHE_MISS",url:normalizedUrl});
         }
 
         counters.cacheMisses += 1;
@@ -156,6 +165,7 @@
                 counters.cancellations += 1;
                 throw abortError(normalizedUrl);
               }
+              if (options.cacheProbe && normalized.code === "CACHE_MISS") throw normalized;
               if (normalized.deferred === true) {
                 deferrals++;
                 counters.deferredRequests = (counters.deferredRequests || 0) + 1;

@@ -4,7 +4,7 @@ const fs = require("node:fs"), vm = require("node:vm"), path = require("node:pat
 const ROOT = path.join(__dirname, "../assets/js/shared");
 const scripts = ["api-request-semantics.js", "api-oauth-context.js", "api-transport.js", "api-request-coordinator.js", "api-client.js"];
 const url = name => `https://api.chess.com/pub/club/fixture-${name}`;
-function fixture(handler, { bearer = true, search = "", cache = null, publicHandler = null, requireOAuth = false } = {}) {
+function fixture(handler, { bearer = true, search = "", cache = null, publicHandler = null, requireOAuth = false, oauthReady = Promise.resolve() } = {}) {
   const epoch = Date.UTC(2026, 10, 27, 9), timers = new Map(), posts = [], publicCalls = [], events = [];
   let now = epoch, nextTimer = 0, jsonps = 0;
   const math = Object.create(Math); math.random = () => 0; // worst-case downward jitter
@@ -14,7 +14,7 @@ function fixture(handler, { bearer = true, search = "", cache = null, publicHand
   const window = {
     location: {href: "https://p2k.test/FindMatch.htm" + search, search},
     P2K_AUTH: {realOAuth: bearer, getSession: () => bearer ? {oauthVerified:true} : null, getCsrf: () => "fixture-csrf"},
-    P2K_REAL_OAUTH_READY: Promise.resolve(), P2K_API_CACHE: cache,
+    P2K_REAL_OAUTH_READY: oauthReady, P2K_API_CACHE: cache,
     setTimeout, clearTimeout, addEventListener() {}, dispatchEvent(e) { events.push(e); },
     fetch: async (target, options) => {
       const u = new URL(target);
@@ -47,13 +47,56 @@ function fixture(handler, { bearer = true, search = "", cache = null, publicHand
     }
     throw Error("Timer loop did not converge");
   }
-  return {api,posts,publicCalls,events,advance,epoch,get now(){return now;},get jsonps(){return jsonps;}};
+  return {api,window,posts,publicCalls,events,advance,epoch,get now(){return now;},get jsonps(){return jsonps;}};
 }
 const row=(r,status=200,extra={})=>({id:r.id,status,body:status===200?'{"ok":true}':'',headers:{},...extra});
 const batch=(entry,rows,controller={})=>new Response(JSON.stringify({ok:true,mode:"oauth-bearer",controller:{rate_target_cps:24, ...controller},results:rows||entry.body.requests.map(r=>row(r))}),{status:200});
 const outcome = p => { const x={done:false,value:null,error:null}; p.then(v=>{x.done=true;x.value=v;},e=>{x.done=true;x.error=e;}); return x; };
 const opts={cacheMode:"no-store",attempts:1};
 (async()=>{
+  // Match details can be rendered from usable cache during OAuth bootstrap.
+  const warm = "https://api.chess.com/pub/match/1001";
+  const cold = "https://api.chess.com/pub/match/1002";
+  const badCache = "https://api.chess.com/pub/match/1003";
+  let releaseOAuth;
+  const oauthReady = new Promise(resolve => { releaseOAuth = resolve; });
+  const entries = new Map([
+    [warm, {body:'{"cached":true}',fetchedAt:Date.UTC(2026,10,27,9)}],
+    [badCache, {body:'malformed cache',fetchedAt:Date.UTC(2026,10,27,9)}]
+  ]);
+  const individualReads = [];
+  const detailCache = {
+    get: async key => { individualReads.push(key); return entries.get(key); },
+    getMany: async keys => new Map(keys.map(key=>[key,entries.get(key)])),
+    remove: async key => entries.delete(key),
+    policyFor: () => ({freshFor:300000,usableFor:86400000,networkPreferred:false})
+  };
+  const m = fixture(e=>batch(e), {bearer:false,requireOAuth:true,cache:detailCache,oauthReady});
+  const read = (key, _index, _key, cacheProbe) => m.api.json(key, {cacheProbe});
+  const cacheFirst = {cacheFirst:true,getKey:key=>key};
+  const onlyCached = outcome(m.api.processPriority([warm],read,cacheFirst));
+  const progress = [];
+  const mixed = outcome(m.api.processPriority([cold,warm,badCache],read,{...cacheFirst,onProgress:p=>progress.push(p)}));
+  const stop = new AbortController();
+  const stopped = outcome(m.api.processPriority([cold],read,{...cacheFirst,signal:stop.signal}));
+  await m.advance(5000);
+  assert(onlyCached.done && onlyCached.value.succeeded[0].value.cached);
+  assert(!mixed.done && progress.some(p=>p.item===warm && p.settled===1));
+  assert.equal(m.posts.length+m.publicCalls.length,0);
+  assert.deepEqual(individualReads,[warm,cold], "Bulk preloading avoids duplicate cache reads in a mixed scan");
+  assert.equal(m.api.diagnostics().recentErrors.length,0);
+  stop.abort();
+  await m.advance();
+  assert(stopped.done && stopped.value.cancelled && stopped.value.pending.length===1);
+  m.window.P2K_AUTH = {realOAuth:true,getSession:()=>({oauthVerified:true}),getCsrf:()=> "fixture-csrf"};
+  m.api.setOAuthBearerMode(true);
+  releaseOAuth();
+  await m.advance();
+  assert(mixed.done && mixed.value.succeeded.length===3);
+  assert.deepEqual(m.posts.flatMap(post=>post.body.requests.map(request=>request.url)),[cold,badCache]);
+  assert.equal(m.publicCalls.length,0);
+  console.log("PASS cached Match Creation results before OAuth readiness, only cold or corrupt details use the verified gateway");
+
   // In one actual shared client POST, separate real errors and never-launched rows.
   const f=fixture((e,n)=>n===1?batch(e,e.body.requests.map(r=>r.url.endsWith("-limited")?row(r,429,{headers:{"retry-after":"120"}}):r.url.endsWith("-deferred")?row(r,503,{deferred:true,headers:{"retry-after":"120"}}):r.url.endsWith("-server")?row(r,503):row(r)),{cooldown_remaining_ms:120000}):batch(e));
   const ok=outcome(f.api.jsonDetailed(url("ok"),opts)), limited=outcome(f.api.jsonDetailed(url("limited"),opts)), deferred=outcome(f.api.jsonDetailed(url("deferred"),opts)), server=outcome(f.api.jsonDetailed(url("server"),opts));

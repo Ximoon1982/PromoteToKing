@@ -465,16 +465,8 @@
     if (!Array.isArray(items)) throw new TypeError("items must be an array.");
     if (typeof worker !== "function") throw new TypeError("worker must be a function.");
     const signal = options.signal || null;
-    // A cold authenticated page must not freeze its feeder depth at serial
-    // simply because the same-origin session bootstrap has not settled yet.
-    await oauthContext.waitForRealDecision();
-    const transportConcurrency = effectiveBatchConcurrency();
-    const requestedConcurrency = integer(options.concurrency, transportConcurrency, 1, oauthContext.logicalConcurrency);
-    // In bearer mode `concurrency` is logical feeder depth, not a physical
-    // cURL connection cap. The OAuth gateway and server-side coordinator own
-    // the real transport concurrency/rate. This lets callers deliberately keep
-    // the gateway supplied even before the first batch has returned telemetry.
-    const concurrency = oauthContext.isBearerMode() ? requestedConcurrency : Math.min(requestedConcurrency, transportConcurrency);
+    const cacheFirst = options.cacheFirst === true;
+    if (!cacheFirst) await oauthContext.waitForRealDecision();
     const getKey = typeof options.getKey === "function" ? options.getKey : (_item, index) => String(index);
     const getPriority = typeof options.getPriority === "function" ? options.getPriority : inferItemPriority;
     const onProgress = typeof options.onProgress === "function" ? options.onProgress : null;
@@ -486,22 +478,28 @@
     // All entries enter this batch at the same time, so priority aging adds the
     // same value to every item. Sorting once is equivalent to the old repeated
     // full-queue scan, while avoiding O(N^2) feeder work on 600+ match histories.
-    const queue = [...entries].sort((a, b) => b.priority - a.priority || a.index - b.index);
+    let queue = [...entries].sort((a, b) => b.priority - a.priority || a.index - b.index);
     let cursor = 0;
     const interrupted = [];
+    const cacheMisses = new Set();
     const succeeded = [];
     const failures = [];
     let cancelled = Boolean(signal?.aborted);
 
     // Large analyzers used to open one IndexedDB transaction per worker as it
     // reached each URL. Warm all URL-shaped keys in one transaction first.
+    let cachedEntries;
+    const cacheKeys = new Set();
     try {
       const urls = entries.map(entry => entry.key).filter(key => /^https:\/\/api\.chess\.com\/pub\//i.test(key));
-      if (urls.length > 1 && typeof window.P2K_API_CACHE?.getMany === "function") await window.P2K_API_CACHE.getMany(urls);
+      if (!cancelled && urls.length > 1 && typeof window.P2K_API_CACHE?.getMany === "function") {
+        cachedEntries = await window.P2K_API_CACHE.getMany(urls);
+        if (cacheFirst) for (const url of urls) cacheKeys.add(url);
+      }
     } catch (_) { /* Cache warmup is an optimisation; normal per-key reads remain. */ }
 
     function takeNext() { return cursor < queue.length ? queue[cursor++] : null; }
-    function pendingEntries() { return [...interrupted, ...queue.slice(cursor)]; }
+    function pendingEntries() { return [...interrupted, ...cacheMisses, ...queue.slice(cursor)]; }
 
     function report(entry = null, state = "pending") {
       if (!onProgress) return;
@@ -511,7 +509,7 @@
           settled: succeeded.length + failures.length,
           succeeded: succeeded.length,
           failed: failures.length,
-          pending: interrupted.length + Math.max(0, queue.length - cursor),
+          pending: interrupted.length + cacheMisses.size + Math.max(0, queue.length - cursor),
           cancelled,
           state,
           item: entry?.item,
@@ -522,13 +520,16 @@
       } catch (error) { console.warn("P2K API client: progress callback failed", error); }
     }
 
-    async function runWorker() {
+    async function runWorker(cacheProbe) {
       while (!cancelled) {
         if (signal?.aborted) { cancelled = true; break; }
         const entry = takeNext();
         if (!entry) break;
         try {
-          const value = await worker(entry.item, entry.index, entry.key);
+          const preloaded = cacheProbe && cacheKeys.has(entry.key) && typeof cachedEntries?.get === "function"
+            ? {entry:cachedEntries.get(normalizeUrl(entry.key))}
+            : cacheProbe;
+          const value = await worker(entry.item, entry.index, entry.key, preloaded);
           succeeded.push({ ...entry, value });
           report(entry, "succeeded");
         } catch (error) {
@@ -539,6 +540,10 @@
             break;
           }
           const normalized = normalizeError(error, error?.url || "", signal);
+          if (cacheProbe && normalized.code === "CACHE_MISS") {
+            cacheMisses.add(entry);
+            continue;
+          }
           if (normalized.deferred === true) {
             interrupted.push(entry);
             report({ ...entry, error: normalized }, "deferred");
@@ -551,7 +556,38 @@
     }
 
     report(null, cancelled ? "cancelled" : "started");
-    await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, queue.length)) }, () => runWorker()));
+    if (cacheFirst && !cancelled) {
+      await Promise.all(Array.from({length:Math.min(16,queue.length)}, () => runWorker(true)));
+      cachedEntries = null;
+      if (!cancelled) {
+        queue = queue.filter(entry => cacheMisses.has(entry));
+        cacheMisses.clear();
+        cursor = 0;
+      }
+    }
+    if (!cancelled && cursor < queue.length) {
+      if (cacheFirst) {
+        const ready = oauthContext.waitForRealDecision();
+        if (signal && !signal.aborted) {
+          let onAbort;
+          try {
+            await new Promise((resolve, reject) => {
+              onAbort = resolve;
+              signal.addEventListener("abort", onAbort, { once: true });
+              ready.then(resolve, reject);
+            });
+          } finally {
+            signal.removeEventListener("abort", onAbort);
+          }
+        } else if (!signal) await ready;
+        if (signal?.aborted) cancelled = true;
+      }
+      const transportConcurrency = effectiveBatchConcurrency();
+      const requestedConcurrency = integer(options.concurrency, transportConcurrency, 1, oauthContext.logicalConcurrency);
+      // The OAuth gateway owns physical concurrency. The feeder only supplies work.
+      const concurrency = oauthContext.isBearerMode() ? requestedConcurrency : Math.min(requestedConcurrency, transportConcurrency);
+      await Promise.all(Array.from({length:Math.min(concurrency,queue.length-cursor)}, () => runWorker(false)));
+    }
     return makeBatchResult({ entries, succeeded, failures, pending: pendingEntries(), cancelled, worker, options });
   }
 

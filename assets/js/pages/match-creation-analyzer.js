@@ -175,13 +175,14 @@
         return window.CLUB_ANALYSIS_FAILURE_UI?.attach?.(statusText, failures, { title });
       }
 
-      async function loadJSON(url, runId = null, signal = null) {
+      async function loadJSON(url, runId = null, signal = null, cacheProbe = false) {
         throwIfCancelled(runId);
         if (!window.P2K_API_CLIENT) throw new Error("P2K_API_CLIENT is not loaded.");
         try {
           return await window.P2K_API_CLIENT.json(url, {
             signal,
-            attempts: REQUEST_ATTEMPTS
+            attempts: REQUEST_ATTEMPTS,
+            cacheProbe
           });
         } catch (error) {
           if (signal?.aborted || error?.category === "cancelled") throw new CancelledError();
@@ -716,7 +717,7 @@
         let lastProgressStage = "";
         const detailBatch = await window.P2K_API_CLIENT.processPriority(
           queue,
-          async record => {
+          async (record, _index, _key, cacheProbe) => {
             throwIfCancelled(runId);
             let detail = null;
             let error = null;
@@ -724,10 +725,11 @@
               detail = await loadJSON(
                 record.summary["@id"],
                 runId,
-                activeController?.signal || null
+                activeController?.signal || null,
+                cacheProbe
               );
             } catch (caughtError) {
-              if (caughtError instanceof CancelledError || caughtError?.deferred === true) throw caughtError;
+              if (caughtError instanceof CancelledError || caughtError?.deferred === true || (cacheProbe && caughtError?.code === "CACHE_MISS")) throw caughtError;
               console.error(caughtError);
               error = caughtError;
               records.failed += 1;
@@ -737,6 +739,7 @@
           },
           {
             signal: activeController?.signal || null,
+            cacheFirst: true,
             getKey: record => String(record?.summary?.["@id"] || record?.apiUrl || ""),
             getPriority: record => Number(record?.priority || 0),
             onProgress: progressState => {
@@ -2238,12 +2241,13 @@
         onProgress?.({ current: 0, total, message: `Loading board detail 0 / ${total}` });
         const detailBatch = await window.P2K_API_CLIENT.processPriority(
           missing,
-          async record => {
+          async (record, _index, _key, cacheProbe) => {
             if (record.detailState === "failed") Object.assign(record, createRecord(record.summary, record.status, null, null));
-            const detail = await loadJSON(record.summary?.["@id"] || record.apiUrl, null, null);
+            const detail = await loadJSON(record.summary?.["@id"] || record.apiUrl, null, null, cacheProbe);
             return { record, detail };
           },
           {
+            cacheFirst: true,
             getKey: (record, index) => String(record.summary?.["@id"] || record.apiUrl || index),
             onProgress: progress => onProgress?.({ current: progress.settled, total: progress.total, message: `Loading board detail ${progress.settled} / ${progress.total}` })
           }
