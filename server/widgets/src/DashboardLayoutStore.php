@@ -47,7 +47,7 @@ final class DashboardLayoutStore {
             return [
                 'revision'=>max(0,(int)($data['revision']??0)),
                 'updatedAt'=>$data['updatedAt']??null,
-                'layout'=>$this->normalize($data['layout']??null),
+                'layout'=>$this->normalize($data['layout']??null, true),
                 'username'=>strtolower(trim($username)),
             ];
         });
@@ -82,17 +82,18 @@ final class DashboardLayoutStore {
         });
     }
 
-    private function normalize(mixed $raw): array {
+    private function normalize(mixed $raw, bool $migrateSaved = false): array {
         if (!is_array($raw) || count($raw)>count(self::SIZES)+count(self::FLEXIBLE)) throw new InvalidArgumentException('Invalid dashboard layout.');
-        $placements=[];$seen=[];
+        $placements=[];$seen=[];$legacyChallengeIndex=null;
         foreach ($raw as $item) {
             if (!is_array($item)) throw new InvalidArgumentException('Invalid dashboard tile.');
             $key=trim((string)($item['key']??''));$size=trim((string)($item['size']??''));
             if($key==='player-daily-points'||$key==='player-live-points')$size=['2x3'=>'2x2','3x3'=>'3x2'][$size]??$size;
+            $legacyChallenge = $migrateSaved && $key === 'achievements' && in_array($size, ['2x2','2x3'], true);
             if (isset($seen[$key]) || (!isset(self::SIZES[$key]) && !in_array($key,self::FLEXIBLE,true))) throw new InvalidArgumentException('Unknown or duplicate dashboard tile.');
             if (in_array($key,self::FLEXIBLE,true)) {
                 if (!preg_match('/^(\d+)x(\d+)$/D',$size,$m) || (int)$m[1]<1 || (int)$m[1]>self::COLUMNS || (int)$m[2]<1 || (int)$m[2]>self::MAX_ROWS) throw new InvalidArgumentException('Invalid event tile size.');
-            } elseif (!in_array($size,self::SIZES[$key],true)) throw new InvalidArgumentException('Invalid dashboard tile size.');
+            } elseif (!$legacyChallenge && !in_array($size,self::SIZES[$key],true)) throw new InvalidArgumentException('Invalid dashboard tile size.');
             $x=filter_var($item['x']??null,FILTER_VALIDATE_INT);$y=filter_var($item['y']??null,FILTER_VALIDATE_INT);
             if ($x===false||$y===false||$x<0||$y<0||$y>self::MAX_ROWS) throw new InvalidArgumentException('Invalid dashboard tile position.');
             [$width,$height]=array_map('intval',explode('x',$size));
@@ -102,7 +103,37 @@ final class DashboardLayoutStore {
                 if (!($x+$width<=$other['x']||$other['x']+$ow<=$x||$y+$height<=$other['y']||$other['y']+$oh<=$y)) throw new InvalidArgumentException('Dashboard tiles cannot overlap.');
             }
             $seen[$key]=true;
+            if ($legacyChallenge) $legacyChallengeIndex = count($placements);
             $placements[]=['key'=>$key,'size'=>$size,'x'=>$x,'y'=>$y];
+        }
+        if ($legacyChallengeIndex !== null) {
+            $legacy = $placements[$legacyChallengeIndex];
+            $occupied = [];
+            foreach ($placements as $index => $tile) {
+                if ($index === $legacyChallengeIndex) continue;
+                [$width, $height] = array_map('intval', explode('x', $tile['size']));
+                for ($y = $tile['y']; $y < $tile['y'] + $height; $y++) {
+                    for ($x = $tile['x']; $x < $tile['x'] + $width; $x++) $occupied[$y][$x] = true;
+                }
+            }
+
+            // Preserve the saved anchor if a supported size fits there.
+            for ($offset = -1; $offset < self::MAX_ROWS * self::COLUMNS; $offset++) {
+                $x = $offset < 0 ? $legacy['x'] : $offset % self::COLUMNS;
+                $y = $offset < 0 ? $legacy['y'] : intdiv($offset, self::COLUMNS);
+                if ($x + 3 > self::COLUMNS || isset($occupied[$y][$x]) ||
+                    isset($occupied[$y][$x + 1]) || isset($occupied[$y][$x + 2])) continue;
+                $canUseTwoRows = $y + 1 < self::MAX_ROWS &&
+                    !isset($occupied[$y + 1][$x]) && !isset($occupied[$y + 1][$x + 1]) &&
+                    !isset($occupied[$y + 1][$x + 2]);
+                $placements[$legacyChallengeIndex] = [
+                    'key'=>'achievements', 'size'=>$canUseTwoRows ? '3x2' : '3x1', 'x'=>$x, 'y'=>$y,
+                ];
+                return $placements;
+            }
+
+            // A completely packed older layout has no room for the wider widget.
+            array_splice($placements, $legacyChallengeIndex, 1);
         }
         return $placements;
     }

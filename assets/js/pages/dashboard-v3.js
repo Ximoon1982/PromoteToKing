@@ -27,6 +27,8 @@ function mount() {
    <menu><button class="dashboard-button" id="p2k-v3-reset-layout" type="button">Reset</button><button class="dashboard-button" value="cancel">Cancel</button><button class="dashboard-button dashboard-button-primary" value="save">Apply</button></menu>
   </form>
  </dialog>`;
+ const playingLabel = profile.querySelector("#personalCurrentGames")?.previousElementSibling;
+ if (playingLabel) playingLabel.textContent = "Playing";
  original.before(host);
  original.hidden = true;
 
@@ -55,7 +57,7 @@ function mount() {
  };
  const defaultWidgets = ["profile","achievements","arena-showcase","league-daily-matches","friendly-daily-matches","hall-of-fame","trophy-spotlight","club-progress","player-daily-points","player-live-points","latest-achievement"];
  const preferredSize = key => catalog[key].dimensions ? "1x1" : catalog[key].sizes[0];
- let current = null, draft, selectedWidget = "", settings = {}, settingsLoaded = false, layoutRevision = 0, layoutUsername = "", previewMode = false, playerDataPromise = null;
+ let current = null, draft, selectedWidget = "", settings = {}, settingsLoaded = false, layoutRevision = null, layoutUsername = "", previewMode = false, playerDataPromise = null;
 
  const desktopColumns=8;
  const footprint=item=>item.size.split('x').map(Number);
@@ -106,19 +108,18 @@ function mount() {
    const payload=await response.json().catch(()=>({}));
    if (!response.ok||payload?.ok!==true) throw new Error(payload?.error?.message||"Could not load your saved layout.");
    layoutUsername=String(payload.username||session?.username||"").toLowerCase();
-   layoutRevision=Number(payload.revision)||0;
+   layoutRevision=payload.revision;
    previewMode=payload.preview===true;
-   if(previewMode&&payload.username)layoutUsername=String(payload.username).toLowerCase();
    current=validLayout(payload.layout);
   } catch(error) { console.warn("P2K Dashboard v3 layout:",error.message); }
  }
  async function saveUserLayout(layout) {
   if(!layoutUsername)throw new Error("Sign in with Chess.com to save your dashboard layout.");
-  if(previewMode)throw new Error("Layout saving is disabled in candidate preview.");
+  if(!Number.isInteger(layoutRevision))throw new Error("Your saved layout could not be loaded. Reopen the editor to retry.");
   const csrf=String(window.P2K_AUTH?.getCsrf?.()||"");
   if(!csrf)throw new Error("Your Chess.com session needs to be refreshed before saving.");
   const url=new URL("server/widgets/public/api.php?action=dashboard-layout&ui=v3",location.href);
-  const response=await fetch(url,{method:"PUT",credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json","Content-Type":"application/json","X-P2K-OAuth-CSRF":csrf},body:JSON.stringify({revision:layoutRevision,layout})});
+  const response=await fetch(url,{method:"POST",credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json","Content-Type":"application/json","X-P2K-OAuth-CSRF":csrf},body:JSON.stringify({revision:layoutRevision,layout})});
   const payload=await response.json().catch(()=>({}));
   if(!response.ok||payload?.ok!==true)throw new Error(payload?.error?.message||"Could not save your dashboard layout.");
   layoutRevision=Number(payload.revision)||layoutRevision+1;
@@ -286,7 +287,12 @@ function mount() {
   drawPlan(catalog[key].title+' placed at column '+(x+1)+', row '+(y+1)+'.');
   return true;
  }
- $('p2k-v3-customize').onclick=()=>{
+ $('p2k-v3-customize').onclick=async()=>{
+  const button = $('p2k-v3-customize');
+  if (layoutRevision === null && layoutUsername) {
+   button.disabled = true;
+   try { await loadUserLayout(); } finally { button.disabled = false; }
+  }
   draft=layout().filter(item=>settings[item.key]?.enabled!==false).map(item=>({...item}));
   selectedWidget='';
   options();
