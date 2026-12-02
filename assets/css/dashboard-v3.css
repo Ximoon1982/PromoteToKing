@@ -20,6 +20,31 @@
 }
 .dashboard-v3 .v3-tile > iframe { display:block; width:100%; height:100%; border:0; }
 .dashboard-v3 .v3-tile > .dashboard-personal-card { margin:0; height:100%; overflow:auto; }
+.dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] {
+  --profile-rank-size:124px;
+}
+.dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] > .dashboard-personal-card {
+  box-sizing:border-box;
+  padding:10px 11px;
+}
+.dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] .dashboard-player-overview {
+  grid-template-columns:var(--profile-rank-size) minmax(0,1fr);
+  gap:8px;
+}
+.dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] .dashboard-rank-image {
+  width:var(--profile-rank-size);
+  height:var(--profile-rank-size);
+}
+.dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] .dashboard-player-activity {
+  gap:4px;
+  margin-top:7px;
+}
+.dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] .dashboard-player-activity > div {
+  padding:5px 4px;
+}
+.dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] .dashboard-player-live-activity > div:last-child {
+  grid-column:auto;
+}
 .dashboard-v3 .v3-tile[data-widget="achievements"] { margin:0; }
 .dashboard-v3 .v3-tile[data-widget="achievements"] > h3,
 .dashboard-v3 .v3-tile[data-widget="achievements"] .dashboard-achievement-heading { display:none; }
@@ -70,6 +95,8 @@
   .dashboard-v3 .v3-tile[data-widget="league-daily-matches"],
   .dashboard-v3 .v3-tile[data-widget="friendly-daily-matches"] { grid-column:span 2; }
   .dashboard-v3 .dashboard-player-overview { grid-template-columns:72px minmax(0,1fr); gap:8px; }
+  .dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] { --profile-rank-size:72px; }
+  .dashboard-v3 .v3-tile[data-widget="profile"][data-size="3x2"] .dashboard-points-title-row { gap:3px; }
 }
 .dashboard-v3 .v3-dialog {
   width:min(620px,calc(100% - 24px));

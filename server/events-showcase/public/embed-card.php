@@ -51,7 +51,7 @@ body[data-dashboard-section] .pc-head,body[data-dashboard-section] .pc-footer{di
 body[data-dashboard-section] .pc-grid{width:calc(<?=$columns?> * 130px + <?=max(0,$columns-1)?> * 12px);max-width:100%;grid-template-columns:repeat(<?=$columns?>,130px);gap:12px}
 body[data-dashboard-section] .pc-card{width:130px;height:130px;aspect-ratio:1/1}
 body[data-dashboard-section] .pc-card .pc-visual{height:76px}
-body[data-dashboard-section] .pc-match-card .pc-badge{display:none}
+body[data-dashboard-section] .pc-match-card .pc-visual:has(.pc-priority) .pc-badge{display:block;max-width:calc(100% - 60px)}
 body[data-dashboard-section] .pc-empty{grid-column:1/-1}
 </style>
 <?php endif; ?>
