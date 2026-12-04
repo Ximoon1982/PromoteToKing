@@ -75,7 +75,7 @@ RENDER=r"""
 def run():
     started=time.monotonic();OUT.parent.mkdir(parents=True,exist_ok=True)
     with sync_playwright() as pw:
-        browser=pw.chromium.launch(args=["--no-sandbox"])
+        browser=pw.chromium.launch(args=["--no-sandbox"], **({"executable_path": os.environ["VWE_CHROMIUM_EXECUTABLE"]} if os.environ.get("VWE_CHROMIUM_EXECUTABLE") else {}))
         context=browser.new_context(viewport={"width":W,"height":H},device_scale_factor=2,color_scheme="dark",reduced_motion="reduce")
         page=context.new_page()
         page.route("**/traffic-analytics.js*",lambda route:route.abort())

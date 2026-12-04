@@ -51,7 +51,7 @@ def timeline(assets,duration,step):
 def run():
     started=time.monotonic();OUT.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
-        d=Path(tmp);browser=pw.chromium.launch(args=["--no-sandbox"])
+        d=Path(tmp);browser=pw.chromium.launch(args=["--no-sandbox"], **({"executable_path": os.environ["VWE_CHROMIUM_EXECUTABLE"]} if os.environ.get("VWE_CHROMIUM_EXECUTABLE") else {}))
         context=browser.new_context(viewport={"width":260,"height":290},device_scale_factor=2,color_scheme="dark",reduced_motion="reduce")
         page=context.new_page()
         page.route("**/traffic-analytics.js*",lambda route:route.abort())

@@ -100,7 +100,7 @@ def collect_details(state):
 def render():
     started=time.monotonic();OUT.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
-        d=Path(tmp);browser=pw.chromium.launch(args=["--no-sandbox"])
+        d=Path(tmp);browser=pw.chromium.launch(args=["--no-sandbox"], **({"executable_path": os.environ["VWE_CHROMIUM_EXECUTABLE"]} if os.environ.get("VWE_CHROMIUM_EXECUTABLE") else {}))
         context=browser.new_context(viewport={"width":W,"height":H},device_scale_factor=2,color_scheme="dark",timezone_id="UTC",reduced_motion="reduce")
         config=context.request.get(CONFIG,timeout=30000)
         if not config.ok or not config.json().get("settings",{}).get("enabled"):raise RuntimeError("Competition is not published")

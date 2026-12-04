@@ -17,7 +17,7 @@ OUT=Path(os.environ.get("VWE_OUTPUT","dist/trophy-spotlight.mp4"))
 def run():
     start=time.monotonic();OUT.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
-        d=Path(tmp);browser=pw.chromium.launch(args=["--no-sandbox"])
+        d=Path(tmp);browser=pw.chromium.launch(args=["--no-sandbox"], **({"executable_path": os.environ["VWE_CHROMIUM_EXECUTABLE"]} if os.environ.get("VWE_CHROMIUM_EXECUTABLE") else {}))
         context=browser.new_context(viewport={"width":W,"height":H},device_scale_factor=2,color_scheme="dark",reduced_motion="reduce")
         response=context.request.get(API,timeout=30000)
         if not response.ok:raise RuntimeError("Public trophy catalogue unavailable")

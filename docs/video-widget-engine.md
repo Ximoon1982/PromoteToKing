@@ -20,3 +20,6 @@ this increment. The later P2K consumer must verify the exact expected run, attem
 request ID, source HEAD, widget and hashes before publishing. Retention 7 days.
 Manual dispatch requires registration on main; actual rendering ref is the feature
 branch until a future explicitly approved release integration.
+
+## Increment 4B — rendering preparation optimization
+The hosted runner image contains Chrome/Chromium, but the measured ubuntu-26.04 run needed FFmpeg installed. Probe actual binaries, smoke-test the native browser with Playwright, fall back to the existing managed Chromium installation if necessary. Install FFmpeg only if unavailable or libx264/ffprobe missing; avoid recommended extras and refresh apt indices only if needed. Pin the previously qualified Python package versions. Report setup time and browser/FFmpeg modes in the unified report. Existing standalone POC generators default to managed Chromium unless the VWE workflow sets the executable environment variable. Updated checkout v5 and upload-artifact v6 use Node 24. Baseline selective run 47372882522: 44.36s setup, 5.428s Hall rendering and validation, 69s total user-observed run duration. No scheduling, queue schema, publication or application release changes.

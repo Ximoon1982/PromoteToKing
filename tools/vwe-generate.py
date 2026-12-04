@@ -111,7 +111,10 @@ def main():
     attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
     identity = {"schema": 1, "request_id": args.request_id, "source_head": revision,
                 "run_id": run_id, "run_attempt": attempt}
-    report = {**identity, "requested_widgets": widgets, "started_at_utc": now(), "results": {}}
+    report = {**identity, "requested_widgets": widgets, "started_at_utc": now(), "results": {},
+              "environment": {"browser": os.environ.get("VWE_SETUP_BROWSER_MODE", "default"),
+                              "ffmpeg": os.environ.get("VWE_SETUP_FFMPEG_MODE", "default"),
+                              "setup_ms": int(os.environ.get("VWE_SETUP_MS", "0"))}}
     started = time.monotonic()
     for i, widget in enumerate(widgets, 1):
         print(f"::group::VWE {i}/{len(widgets)} {widget}", flush=True)
