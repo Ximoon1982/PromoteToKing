@@ -8,7 +8,7 @@ from playwright.sync_api import sync_playwright
 ROOT="https://www.promotetoking.org"
 URL=ROOT+"/server/events-showcase/public/embed-card.php?theme=dark&via=competition"
 CONFIG=ROOT+"/server/widgets/public/api.php?action=config&widget=competition"
-W,H=260,610
+W,H=260,640
 FPS=25
 LIMIT=2_000_000
 OUT=Path(os.environ.get("VWE_OUTPUT","dist/competition.mp4"))
