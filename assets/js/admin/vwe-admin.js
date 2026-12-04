@@ -3,7 +3,7 @@
 const ids=["club-progress","trophy-spotlight","hall-of-fame","competition"];
 const labels={"club-progress":"Club Progress","trophy-spotlight":"Trophy Spotlight","hall-of-fame":"Hall of Fame","competition":"Competition"};
 const $=id=>document.getElementById(id);
-const endpoint="server/widgets/public/video-queue.php";
+const endpoint="/server/widgets/public/video-queue.php";
 const selected=new Set(ids);
 let state=null,busy=false,loading=false;
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=String(text);if(cls)e.className=cls;return e};

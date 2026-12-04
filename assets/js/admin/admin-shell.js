@@ -35,6 +35,7 @@ const ADMIN_DETAIL_DEFS = {
     ]},
     lppm: { title:"Leaderboard Progression and Projection Monitor", tabs:[{key:"overview",label:"Overview & projections",src:"server/team-points/public/lppm.php?embedded=1&release=2.16.2-lppm-5"}]},
     trophies: { title:"Trophy Gallery", tabs:[{key:"gallery",label:"Trophy Gallery",mode:"native",nativeKey:"trophy-gallery"}]},
+    "video-widget-engine": { title:"Video Widget Engine", tabs:[{key:"queue",label:"Video Widget Engine",src:"assets/admin/video-widget-engine.html?embedded=1&release=2.16.3-vwe-2"}]},
     [widgetDetail]: { title:v3 ? "UI v3 Widgets" : "Widgets", tabs:[
       {key:"match-showcase",label:"Match Showcase",mode:"native",nativeKey:"match-showcase"},
       {key:"club-pulse",label:"Club Points",mode:"native",nativeKey:"p2k-widget-club-pulse"},
@@ -169,6 +170,7 @@ team: [
   adminShellCard({key:"team",category:"team",eyebrow:"Team",title:"Club intelligence",description:"Authoritative team health, Club Points, snapshots, forecast and current anomalies.",metrics:[{label:"Club points",id:"adminShellTeamPoints"},{label:"Current members",id:"adminShellTeamMembers"},{label:"Open anomalies",id:"adminShellTeamAnomalies"}],source:"Green Core · Club Intelligence",links:[{label:"Open club intelligence",tab:"overview"},{label:"Forecast",tab:"forecast",secondary:true}]}),
   adminShellCard({key:"trophies",category:"team",eyebrow:"Team",title:"Trophy Gallery",description:"Create, publish and maintain the club trophy archive and its managed artwork.",metrics:[{label:"Catalog",id:"adminTrophyCatalog",value:"Persistent",note:"JSON + managed media"}],source:"Trophy Gallery catalog",links:[{label:"Open Trophy Gallery",tab:"gallery"}]}),
   adminWidgetsCard(),
+  adminShellCard({key:"video-widget-engine",category:"team",eyebrow:"Team · Widgets",title:"Video Widget Engine",description:"Manage video generation, inspect the GitHub rendering queue and preview qualified videos before publication.",source:"Private VWE queue · GitHub Actions",links:[{label:"Open Video Widget Engine",tab:"queue"}]}),
   adminShellCard({key:"lppm",category:"team",eyebrow:"Team · LPPM",title:"Leaderboard Progression & Projection",description:"Monitor the worldwide top 50, forecast moving competitive objectives and simulate P2K points per day.",metrics:[{label:"Observed rank",id:"adminLppmRank"},{label:"Next modeled objective",id:"adminLppmTarget"},{label:"History coverage",id:"adminLppmCoverage"}],source:"Official leaderboard · DMA initialization",links:[{label:"Open LPPM",tab:"overview"}]})
 ],
 opponents: [adminShellCard({key:"opponents",category:"opponents",eyebrow:"Opponents",title:"Opponent intelligence",description:"Recurring opponents, historical outcomes and opponent maintenance intelligence.",metrics:[{label:"Profiles",id:"adminShellOpponentProfiles"},{label:"Recent opponents",id:"adminShellOpponentRecent"},{label:"Review needed",id:"adminShellOpponentReview"}],source:"Club Intelligence · Green match history",links:[{label:"Open opponent intelligence",tab:"intelligence"},{label:"Challenge assistant",tab:"challenge",secondary:true}]})],
