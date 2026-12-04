@@ -11,7 +11,7 @@ const VWE_TTL = 21600;
 $method=strtoupper((string)($_SERVER['REQUEST_METHOD']??'GET'));
 $action=(string)($_GET['action']??'video');
 $root=root_dir();
-if(!in_array($videoWidget,['club-progress','trophy-spotlight','hall-of-fame'],true))throw new RuntimeException('Unknown video widget');
+if(!in_array($videoWidget,['club-progress','trophy-spotlight','hall-of-fame','competition'],true))throw new RuntimeException('Unknown video widget');
 $dir=$root.'/data/widgets/video-poc'.($videoWidget==='club-progress'?'':'/'.$videoWidget);
 if(PreviewIsolation::active())$dir=PreviewIsolation::mapWritablePath($dir,$root);
 $file=$dir.'/'.$videoWidget.'.mp4';

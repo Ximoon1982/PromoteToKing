@@ -54,7 +54,7 @@
     return `<iframe src="${url}" width="260" height="${height}" style="display:block;width:260px;max-width:100%;height:${height}px;border:0;overflow:auto" loading="lazy" scrolling="auto" title="${esc(settings.title||names[active])}"></iframe>`;
   }
 
-  const videoSpecs={'club-progress':{height:290,workflow:'p2k-club-progress-video-poc.yml'},'trophy-spotlight':{height:380,workflow:'p2k-trophy-video-poc.yml'},'hall-of-fame':{height:510,workflow:'p2k-hall-video-poc.yml'}};
+  const videoSpecs={'club-progress':{height:290,workflow:'p2k-club-progress-video-poc.yml'},'trophy-spotlight':{height:380,workflow:'p2k-trophy-video-poc.yml'},'hall-of-fame':{height:510,workflow:'p2k-hall-video-poc.yml'},'competition':{height:610,workflow:'p2k-competition-video-poc.yml'}};
   function videoSpec(id){const spec=videoSpecs[id];if(!spec)return null;const endpoint=new URL('server/widgets/public/'+id+'-video.php',root).href;return {...spec,id,endpoint,url:endpoint+'?file='+id+'.mp4',target:id==='trophy-spotlight'?new URL('trophies/',root).href:iframeUrl(id,'auto',false)};}
   function videoCode(spec){
     const url=spec.target;

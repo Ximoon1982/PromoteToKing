@@ -149,7 +149,7 @@ function loadWidgetManagementV2153(){
   if(document.getElementById("p2kWidgetsManagementV2153"))return;
   const script=document.createElement("script");
   script.id="p2kWidgetsManagementV2153";
-  script.src="assets/js/admin/widgets-v2153.js?v=p2k-2.16.3-video-poc-3"+(v3?"-ui-v3-1":"");
+  script.src="assets/js/admin/widgets-v2153.js?v=p2k-2.16.3-video-poc-4"+(v3?"-ui-v3-1":"");
   script.defer=true;
   document.head.appendChild(script);
 }
