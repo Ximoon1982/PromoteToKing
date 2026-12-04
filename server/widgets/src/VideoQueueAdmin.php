@@ -37,6 +37,81 @@ final class VideoQueueAdmin {
         try {$x=$this->read($this->root.'/pump.json');return ['at'=>(int)($x['at']??0),'exit'=>(int)($x['exit']??1)];}
         catch(\Throwable){return null;}
     }
+    public const SCHEDULE_DEFAULTS=[
+        'club-progress'=>['mode'=>'observe','check_minutes'=>360,'min_minutes'=>360,'max_minutes'=>0],
+        'trophy-spotlight'=>['mode'=>'observe','check_minutes'=>60,'min_minutes'=>60,'max_minutes'=>0],
+        'hall-of-fame'=>['mode'=>'observe','check_minutes'=>15,'min_minutes'=>15,'max_minutes'=>0],
+        'competition'=>['mode'=>'observe','check_minutes'=>5,'min_minutes'=>15,'max_minutes'=>30],
+    ];
+    private function schedulerInstalled(): bool {
+        return $this->installed() && is_file($this->root.'/vwe-schedule.py') && is_file($this->root.'/vwe-sources.py');
+    }
+    private static function schedulePolicy(string $widget,array $p): array {
+        if(!in_array($widget,self::WIDGETS,true)||count($p)!==4||
+            !in_array($p['mode']??null,['off','observe','enabled'],true))
+            throw new \InvalidArgumentException('Invalid scheduling policy.');
+        foreach(['check_minutes','min_minutes'] as $k){
+            if(!is_int($p[$k]??null)||$p[$k]<5||$p[$k]>1440)
+                throw new \InvalidArgumentException('Intervals must be whole minutes between 5 and 1440.');
+        }
+        $max=$p['max_minutes']??null;
+        if(!is_int($max)||($max!==0&&($max<$p['min_minutes']||$max>1440))||($widget==='competition'&&$max===0))
+            throw new \InvalidArgumentException('Maximum refresh must be zero or at least the minimum interval; Competition requires a maximum.');
+        return ['mode'=>$p['mode'],'check_minutes'=>$p['check_minutes'],'min_minutes'=>$p['min_minutes'],'max_minutes'=>$max];
+    }
+    private function scheduleConfig(): array {
+        $path=$this->root.'/schedule-config.json';
+        if(!file_exists($path))return self::SCHEDULE_DEFAULTS;
+        $data=$this->read($path);
+        if(($data['schema']??null)!==1||!is_array($data['widgets']??null)||count($data['widgets'])!==4)
+            throw new \RuntimeException('Invalid scheduling configuration.');
+        $result=[];
+        foreach(self::WIDGETS as $w){
+            if(!is_array($data['widgets'][$w]??null))throw new \RuntimeException('Missing scheduling policy.');
+            $result[$w]=self::schedulePolicy($w,$data['widgets'][$w]);
+        }
+        return $result;
+    }
+    public function scheduleStatus(): array {
+        if(!$this->schedulerInstalled())return ['installed'=>false,'policies'=>self::SCHEDULE_DEFAULTS,'widgets'=>[]];
+        try{
+            $config=$this->scheduleConfig();
+            $s=file_exists($this->root.'/schedule-state.json')?$this->read($this->root.'/schedule-state.json'):[];
+            if($s&&($s['schema']??null)!==1)throw new \RuntimeException('Invalid scheduling state.');
+            $widgets=[];
+            foreach(self::WIDGETS as $w){
+                $row=$s['widgets'][$w]??[];
+                if(!is_array($row))throw new \RuntimeException('Invalid widget scheduling state.');
+                $widgets[$w]=array_intersect_key($row,array_flip(['last_check','next_check','decision','change','confidence','note','last_attempt','last_success','last_request','last_error','verification','blocked_request']));
+            }
+            return ['installed'=>true,'policies'=>$config,'widgets'=>$widgets,'at'=>$s['at']??null,
+                'activity'=>$s['activity']??null,'last_activity'=>$s['last_activity']??null];
+        }catch(\Throwable $e){
+            // A scheduling state problem must not block manual generation.
+            error_log('VWE schedule: '.$e->getMessage());
+            return ['installed'=>true,'policies'=>[],'widgets'=>[],'error'=>'Scheduling state unavailable; inspect the private worker configuration.'];
+        }
+    }
+    public function setSchedule(string $widget,array $p): array {
+        if(!$this->schedulerInstalled())throw new \RuntimeException('Scheduling worker not installed.');
+        $p=self::schedulePolicy($widget,$p);
+        $lock=fopen($this->root.'/schedule.lock','c');
+        if(!$lock)throw new \RuntimeException('Scheduling lock unavailable.');
+        if(!flock($lock,LOCK_EX|LOCK_NB)){fclose($lock);throw new \RuntimeException('Scheduling check running; retry shortly.');}
+        try{
+            $cfg=$this->scheduleConfig();
+            $cfg[$widget]=$p;
+            $tmp=tempnam($this->root,'.schedule-');
+            if($tmp===false)throw new \RuntimeException('Scheduling configuration staging unavailable.');
+            try{
+                $data=json_encode(['schema'=>1,'widgets'=>$cfg],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
+                chmod($tmp,0600);
+                if(file_put_contents($tmp,$data,LOCK_EX)!==strlen($data)||!rename($tmp,$this->root.'/schedule-config.json'))
+                    throw new \RuntimeException('Unable to persist scheduling policy.');
+            }finally{if(is_file($tmp))@unlink($tmp);}
+            return ['widget'=>$widget,'policy'=>$p];
+        }finally{flock($lock,LOCK_UN);fclose($lock);}
+    }
     public function status(): array {
         $jobs=$this->jobs();$active=0;$latest=[];
         foreach($jobs as $j){
@@ -55,10 +130,11 @@ final class VideoQueueAdmin {
                 'run_id'=>$j['run_id']??null,'remote_status'=>$j['remote_status']??null,'created_at'=>$j['created_at']??0,
                 'updated_at'=>$j['updated_at']??0,'next_at'=>$j['next_at']??0,'attempt'=>$j['attempt']??1,
                 'retry_of'=>$j['retry_of']??null,'errors'=>$j['errors']??0,'last_error'=>$j['last_error']??null,
-                'widget_errors'=>$j['widget_errors']??[],'report_received'=>isset($j['report']),'staged'=>$staged];
+                'widget_errors'=>$j['widget_errors']??[],'report_received'=>isset($j['report']),'staged'=>$staged,
+                'origin'=>isset($j['schedule'])?'scheduled':'manual','schedule_reasons'=>array_map(static fn($v)=>$v['reason']??'',is_array($j['schedule']??null)?$j['schedule']:[])];
         }
         return ['installed'=>$this->installed(),'head'=>$this->head(),'pump'=>$this->pump(),'active'=>$active,
-            'total'=>count($jobs),'jobs'=>$rows,'latest'=>$latest];
+            'total'=>count($jobs),'jobs'=>$rows,'latest'=>$latest,'schedule'=>$this->scheduleStatus()];
     }
     public function enqueue(array $ws,?string $retry=null): array {
         if(!$this->installed()||!($head=$this->head()))throw new \RuntimeException('Private VWE queue or trusted source revision not configured.');

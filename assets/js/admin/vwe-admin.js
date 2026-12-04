@@ -6,6 +6,7 @@ const $=id=>document.getElementById(id);
 const endpoint="/server/widgets/public/video-queue.php";
 const selected=new Set(ids);
 let state=null,busy=false,loading=false;
+const drafts=new Map();
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=String(text);if(cls)e.className=cls;return e};
 const date=v=>v?new Date(typeof v==="number"?v*1000:v).toLocaleString():"—";
 const size=v=>v?Math.round(v/1024)+" KiB":"—";
@@ -15,8 +16,58 @@ function canWrite(){return !!(state?.installed&&state?.head&&!state.preview&&!bu
 function controls(){ $("vweSelected").disabled=!canWrite()||!selected.size;$("vweAll").disabled=!canWrite(); }
 async function request(action,method="GET",body=null){const client=window.P2K_TEAM_POINTS_CLIENT;if(!client)throw Error("Administrator client unavailable.");return client.endpointRequest(endpoint,{action,method,body,requestKind:"widgets",timeoutMs:30000,serverTrafficClass:method==="GET"?"background":"foreground"})}
 function preview(id,w){const v=$("vwePreview");v.pause();const u=new URL(endpoint,location.href);u.searchParams.set("action","preview");u.searchParams.set("id",id);u.searchParams.set("widget",w);v.src=u.href;v.hidden=false;$("vwePreviewLabel").textContent=labels[w]+" · request "+id;v.load();$("vwePreviewLabel").scrollIntoView({block:"nearest"});}
+function renderSchedule(){
+ const s=state?.schedule||{},host=$("vweSchedule"),bar=$("vweScheduleProgress");
+ if(!host)return;
+ const active=s.activity?.status==="checking"?s.activity:(s.last_activity||s.activity);
+ $("vweScheduleHealth").textContent=state?.preview?"Candidate preview — scheduling controls disabled.":!s.installed?"Install the private scheduling worker first.":s.error?s.error:
+ active?.total?(active.status==="checking"?"Checking ":"Last check cycle: ")+active.done+" / "+active.total+" sources"+(active.widget?" · "+(labels[active.widget]||active.widget):"")+(active.elapsed_seconds!=null?" · "+active.elapsed_seconds+" s":""):
+ "No scheduled checks due; manual generation is available.";
+ bar.hidden=!s.installed||!active?.total;
+ if(!bar.hidden){bar.max=active.total;bar.value=active.done}
+ // Do not steal focus or reset an unsaved policy while automatic status polling.
+ if(host.contains(document.activeElement))return;
+ host.replaceChildren();
+ if(!s.installed||s.error||state.preview)return;
+ for(const w of ids){
+  const cfg=s.policies?.[w],row=s.widgets?.[w]||{};
+  if(!cfg)continue;
+  const draft=drafts.get(w)||{...cfg},card=node("article",null,"vwe-widget vwe-schedule-widget");
+  card.append(node("strong",labels[w]),node("p","Decision: "+(row.decision||"Not checked")+" · "+(row.change||"—")),node("p","Last check: "+date(row.last_check)+" · Next: "+date(row.next_check)),node("p","Last scheduled generation: "+date(row.last_success)));
+  if(row.verification)card.append(node("p","Baseline verification: "+row.verification));
+  if(row.note)card.append(node("p",row.note,"vwe-schedule-note"));
+  if(row.last_error)card.append(node("p",row.last_error,"vwe-error"));
+  if(row.blocked_request)card.append(node("p","Blocked dispatch requires private worker review: "+row.blocked_request,"vwe-error"));
+  const form=node("div",null,"vwe-schedule-fields");
+  const mode=node("select");mode.setAttribute("aria-label",labels[w]+" scheduling mode");
+  for(const [value,text] of [["off","Off"],["observe","Observe only"],["enabled","Enabled"]]){const opt=node("option",text);opt.value=value;mode.append(opt)}
+  mode.value=draft.mode;
+  const track=()=>{drafts.set(w,{...draft})};
+  mode.onchange=()=>{draft.mode=mode.value;track()};
+  const label=node("label","Mode");label.append(mode);form.append(label);
+  for(const [key,text] of [["check_minutes","Check every (min)"],["min_minutes","Minimum gap (min)"],["max_minutes","Maximum gap (min; 0 = off)"]]){
+   const field=node("input");field.type="number";field.min=key==="max_minutes"?"0":"5";field.max="1440";field.step="1";field.value=draft[key];field.setAttribute("aria-label",labels[w]+" "+text);
+   field.oninput=()=>{draft[key]=field.value===""?null:Number(field.value);track()};
+   const l=node("label",text);l.append(field);form.append(l);
+  }
+  card.append(form);
+  const save=button("Save policy",()=>void saveSchedule(w,draft));
+  save.disabled=!canWrite();card.append(save);host.append(card)
+ }
+}
+async function saveSchedule(w,policy){
+ if(!canWrite())return;
+ busy=true;controls();message("Saving "+labels[w]+" scheduling policy…");
+ try{
+  await request("schedule-policy","POST",{widget:w,policy});
+  drafts.delete(w);
+  state=await request("status");
+  message(labels[w]+" scheduling policy saved.");
+ }catch(e){message(e.message,true)}
+ finally{busy=false;document.activeElement?.blur();render()}
+}
 function render(){
- const s=state;const p=s.pump;const age=p?Date.now()/1000-p.at:Infinity;
+ const s=state;renderSchedule();const p=s.pump;const age=p?Date.now()/1000-p.at:Infinity;
  $("vweHealth").textContent=s.preview?"Candidate preview — queue access and writes disabled.":!s.installed?"Private queue installation not visible to web PHP.":!p?"Queue installed; pump has not reported yet.":age>180?"Queue pump heartbeat stale · "+date(p.at):"Queue pump "+(p.exit===0?"active":"reported an error")+" · "+date(p.at);
  $("vweSource").textContent=s.head?"Trusted rendering source: "+s.head.slice(0,12)+" · token expiry not available from local metadata.":"Trusted rendering revision not configured.";
  const grid=$("vweWidgets");grid.replaceChildren();
@@ -27,8 +78,9 @@ function render(){
  $("vweSummary").textContent=s.active+" active · "+s.total+" retained requests · showing latest "+s.jobs.length;
  const list=$("vweJobs");list.replaceChildren();
  for(const j of s.jobs){const e=node("article",null,"vwe-job");const n=Object.keys(j.staged||{}).length,total=j.widgets.length;
- e.append(node("strong",j.status.replaceAll("_"," ")+" · "+j.widgets.map(w=>labels[w]||w).join(", ")),node("p","Request "+j.request_id+" · attempt "+j.attempt+" · created "+date(j.created_at)+" · updated "+date(j.updated_at)));
+ e.append(node("strong",j.status.replaceAll("_"," ")+" · "+j.widgets.map(w=>labels[w]||w).join(", ")+(j.origin==="scheduled"?" · scheduled":"")),node("p","Request "+j.request_id+" · attempt "+j.attempt+" · created "+date(j.created_at)+" · updated "+date(j.updated_at)));
  const bar=node("progress");bar.max=Math.max(1,total);bar.value=n;bar.setAttribute("aria-label","Qualified videos staged");e.append(bar,node("p",n+" / "+total+" videos staged · "+(j.report_received?"report verified":j.remote_status||j.status)));
+ if(j.origin==="scheduled"&&j.schedule_reasons)e.append(node("small",Object.entries(j.schedule_reasons).map(([w,reason])=>(labels[w]||w)+": "+reason).join(" · ")));
  if(j.next_at>Date.now()/1000)e.append(node("small","Next eligible poll: "+date(j.next_at)));
  if(j.run_id&&/^\d+$/.test(j.run_id)){const a=node("a","View GitHub activity");a.href="https://github.com/Ximoon1982/PromoteToKing/actions/runs/"+j.run_id;a.target="_blank";a.rel="noopener noreferrer";e.append(a)}
  if(j.last_error)e.append(node("p",j.last_error,"vwe-error"));

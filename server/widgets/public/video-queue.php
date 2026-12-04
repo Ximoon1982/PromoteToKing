@@ -31,6 +31,11 @@ try{
         header('Content-Type: video/mp4');header('Cache-Control: private, no-store');header('X-Content-Type-Options: nosniff');
         header('Content-Length: '.strlen($b));echo $b;exit;
     }
+    if($method==='POST'&&$action==='schedule-policy'){
+        $d=body_json(4096);
+        if(!is_string($d['widget']??null)||!is_array($d['policy']??null))throw new InvalidArgumentException('Select a widget and scheduling policy.');
+        json_response(200,['ok'=>true]+$q->setSchedule($d['widget'],$d['policy']));
+    }
     if($method==='POST'&&in_array($action,['enqueue','retry'],true)){
         $d=body_json(4096);
         if($action==='enqueue'&&!is_array($d['widgets']??null))throw new InvalidArgumentException('Select widgets.');

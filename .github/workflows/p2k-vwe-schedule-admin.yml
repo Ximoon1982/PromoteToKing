@@ -1,0 +1,38 @@
+name: VWE 5B scheduling administration qualification
+on:
+  push:
+    branches: ['feature/club-progress-video-poc']
+    paths: ['tools/build-vwe-schedule-admin.py','tools/test-vwe-schedule-admin.php','.github/workflows/p2k-vwe-schedule-admin.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Validate administrative policy and routing
+        run: |
+          php -l server/widgets/src/VideoQueueAdmin.php
+          php -l server/widgets/public/video-queue.php
+          php tools/test-vwe-admin.php
+          php tools/test-vwe-schedule-admin.php
+          node --check assets/js/admin/vwe-admin.js
+          node --check assets/js/admin/admin-shell.js
+          node tools/test-vwe-admin-routing.cjs
+          python3 tools/test-vwe-route-surface.py
+          python3 -m py_compile tools/build-vwe-schedule-admin.py
+      - name: Build and verify Release Control candidate
+        run: |
+          python3 tools/build-vwe-schedule-admin.py
+          php -r 'require "server/release-control/src/ReleaseSlotPolicy.php"; require "server/release-control/src/ReleaseCandidatePackage.php"; $m=(new \P2K\ReleaseControl\ReleaseCandidatePackage($argv[1]))->validate(); if($m["overlay_file_count"]!==8)exit(2); echo "PASS ".$m["release_id"].PHP_EOL;' dist/P2K_2.16.3_VWE_Schedule_RC
+      - uses: actions/upload-artifact@v6
+        with:
+          name: vwe-schedule-admin-installer
+          path: |
+            dist/P2K_2.16.3_VWE_Schedule_RC_*.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7

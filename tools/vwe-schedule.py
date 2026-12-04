@@ -177,6 +177,7 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
                 if str(e)!="Queue busy; no changes made":raise
                 for w in ready:state["widgets"][w].update(decision="deferred-queue-busy",next_check=now+60)
         state["activity"].update(status="complete",widget=None,elapsed_seconds=round(time.monotonic()-start,3))
+        if state["activity"]["total"]:state["last_activity"]=dict(state["activity"])
         state["at"]=time.time();save()
         print("SCHEDULE",state["activity"]["done"],"/",len(due),"checked; request",request["request_id"] if request else "-",flush=True)
         return request
