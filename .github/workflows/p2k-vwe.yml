@@ -49,6 +49,11 @@ jobs:
           m.selection(os.environ['WIDGETS'])
           assert re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}',os.environ['REQUEST_ID'])
           PY
+      - name: Restore verified FFmpeg archive cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/p2k-vwe/ffmpeg-8.1.4.tar.xz
+          key: vwe-ffmpeg-linux-x64-e832b4561680cc0980dbeac8f02c6dcdb5a1a5f97ae8f9ea689df280603bc826
       - name: Probe and prepare shared rendering environment
         run: bash tools/vwe-prepare-renderer.sh
       - name: Render and qualify requested widgets

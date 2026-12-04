@@ -43,20 +43,59 @@ if [ "$browser_mode" = playwright ]; then
     python3 -m playwright install --with-deps chromium
 fi
 browser_done=$(date +%s%3N)
+# Reuse a digest-pinned upstream FFmpeg binary distribution. Cache only the
+# verified archive (never trust an executable restored from cache). The dated
+# asset may eventually expire; Ubuntu's signed packages remain the fallback.
 ffmpeg_mode=preinstalled
-if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null || ! ffmpeg -hide_banner -encoders 2>/dev/null | grep -qE 'libx264[[:space:]]'; then
-    ffmpeg_mode=installed
-    # Avoid an unconditional apt index update. If the hosted indices are stale,
-    # retry after refreshing them. Do not install recommended extras.
-    if ! sudo apt-get install -y --no-install-recommends ffmpeg; then
-        sudo apt-get update -qq
-        sudo apt-get install -y --no-install-recommends ffmpeg
-    fi
-fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-ffmpeg -v error -f lavfi -i color=c=black:s=520x580:r=25 -t 0.2 -c:v libx264 -pix_fmt yuv420p -an -movflags +faststart "$tmp/probe.mp4"
-ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height -of json "$tmp/probe.mp4"
+probe_ffmpeg() {
+    command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null &&
+    ffmpeg -v error -y -f lavfi -i color=c=black:s=520x580:r=25 -t 0.2 -c:v libx264 -pix_fmt yuv420p -an -movflags +faststart "$tmp/probe.mp4" &&
+    ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height -of json "$tmp/probe.mp4"
+}
+if ! probe_ffmpeg; then
+    archive="$HOME/.cache/p2k-vwe/ffmpeg-8.1.4.tar.xz"
+    sha="e832b4561680cc0980dbeac8f02c6dcdb5a1a5f97ae8f9ea689df280603bc826"
+    asset="https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-03-12-48/ffmpeg-n8.1.4-linux64-gpl-8.1.tar.xz"
+    mkdir -p "$(dirname "$archive")"
+    verified() { test -f "$archive" && printf '%s  %s\n' "$sha" "$archive" | sha256sum --check --status; }
+    ffmpeg_mode=static-cache
+    if ! verified; then
+        rm -f "$archive"
+        ffmpeg_mode=static-download
+        if curl --fail --location --silent --show-error --proto '=https' --connect-timeout 8 --max-time 40 --output "$archive.part" "$asset"; then
+            mv -f "$archive.part" "$archive"
+        else
+            rm -f "$archive.part"
+        fi
+    fi
+    native_path="$PATH"
+    bin="$RUNNER_TEMP/p2k-vwe-ffmpeg"
+    mkdir -p "$bin"
+    if verified &&
+        tar -xJf "$archive" -C "$bin" --strip-components=2 --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' &&
+        test -x "$bin/ffmpeg" && test -x "$bin/ffprobe"; then
+        export PATH="$bin:$PATH"
+        if probe_ffmpeg; then
+            printf '%s\n' "$bin" >> "$GITHUB_PATH"
+        else
+            export PATH="$native_path"
+            ffmpeg_mode=apt-fallback
+        fi
+    else
+        if ! verified; then rm -f "$archive"; fi
+        ffmpeg_mode=apt-fallback
+    fi
+    if [ "$ffmpeg_mode" = apt-fallback ]; then
+        echo "Static bundle unavailable or incompatible; using Ubuntu signed packages."
+        if ! sudo apt-get install -y --no-install-recommends ffmpeg; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+        fi
+        probe_ffmpeg
+    fi
+fi
 end=$(date +%s%3N)
 printf 'VWE_CHROMIUM_EXECUTABLE=%s\n' "$browser_path" >> "$GITHUB_ENV"
 printf 'VWE_SETUP_BROWSER_MODE=%s\n' "$browser_mode" >> "$GITHUB_ENV"
