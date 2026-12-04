@@ -33,6 +33,13 @@ try{
   $scheduled=$release->enqueue(['competition']);
   $job=json_decode(file_get_contents($d.'/jobs/'.$scheduled['request_id'].'.json'),true);
   check($job['source_head']===$head&&$job['dispatch_ref']==='vwe-render/'.$head);
+  check($q->scheduleStatus()['publication_policies']['competition']===false);
+  $p=$q->setPublication('competition',true);
+  check($p['enabled']===true&&$q->scheduleStatus()['publication_policies']['competition']===true);
+  check($q->scheduleStatus()['publication_policies']['hall-of-fame']===false);
+  check((fileperms($d.'/publication-config.json')&0777)===0600);
+  $q->setPublication('competition',false);
+  check($q->scheduleStatus()['publication_policies']['competition']===false);
   file_put_contents($d.'/schedule-config.json','{broken');
   check(isset($q->status()['schedule']['error'])&&$q->status()['active']===2);
   echo "VWE scheduling admin tests PASS\n";

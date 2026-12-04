@@ -161,7 +161,7 @@ def publish(q,j,w,data,expected_selection,expected_settings,now):
         qmod.require(current==expected_settings and current.get("enabled",True) is True,"Widget settings changed during generation")
         if w=="competition":
             stack.enter_context(file_lock(data/"events-showcase.lock",shared=True))
-            qmod.require(selection(data)==expected_selection==info.get("selection"),"Competition selection changed during generation")
+            qmod.require(expected_selection is not None and selection(data)==expected_selection==info.get("selection"),"Competition selection changed during generation")
         stack.enter_context(file_lock(dest/"publish.lock"))
         qmod.require(not file.is_symlink() and not (dest/"previous.mp4").is_symlink(),"Unsafe public video path")
         if file.exists():
@@ -208,7 +208,10 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
         head=trusted(root)
         pub=publication_config(root)
         data=public_data()
-        selected=selection(data)
+        selection_error=None
+        try:selected=selection(data)
+        except (qmod.Invalid,KeyError,ValueError,TypeError,OSError) as e:
+            selected=None;selection_error=str(e)[:400]
         with q.lock():jobs=q.all()
         active=[j for j in jobs if j["status"] in ACTIVE]
         for w in DEFAULTS:
@@ -216,6 +219,11 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
             scheduled=[j for j in jobs if isinstance(j.get("schedule"),dict) and w in j["schedule"]]
             if scheduled:
                 j=scheduled[-1]
+                # Recover the committed job if a crash happened before the
+                # scheduler state save. Never launch another bootstrap for it.
+                if row.get("last_request")!=j["request_id"] and j["schedule"][w].get("publish") is True:
+                    row["publication_bootstrap"]=False
+                    if pub[w]:row["auto_publish"]=True
                 row["last_request"]=j["request_id"]
                 row["last_attempt"]=j["created_at"]
                 row["last_attempt_phase"]=j["schedule"][w].get("phase")
@@ -255,6 +263,9 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
             state["activity"]["widget"]=w;save()
             row["last_check"]=now;row["next_check"]=now+p["check_minutes"]*60
             try:
+                if w=="competition" and selection_error:raise sources.SourceError("Competition configuration: "+selection_error)
+                if w=="competition" and pub[w] and p["mode"]=="enabled" and data is not None and selected is None:
+                    raise sources.SourceError("Saved Competition selection unavailable")
                 obs=observe(reader,w,now,head)
                 if not obs["available"]:
                     row["decision"]=obs["reason"];row["last_error"]=None
@@ -291,6 +302,7 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
                                     row["publication"]={"status":"rejected","error":str(e)[:400],"request_id":verify["request_id"],"at":now}
                                     row["publication_bootstrap"]=False
                                     row.pop("baseline",None)
+                                    row["verification"]="publication-rejected"
                             else:
                                 row["publication"]={"status":"disabled-or-release-changed","request_id":verify.get("request_id"),"at":now}
                         row["verify"]=None

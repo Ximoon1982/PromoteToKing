@@ -90,6 +90,39 @@ class Test(unittest.TestCase):
         j["status"]="failed";qmod.put(self.q.jobs/(j["request_id"]+".json"),j)
         self.write_selection(2,"123")
         self.assertIsNone(self.tick(NOW+60))
+    def test_scheduler_publishes_verified_scheduled_artifact(self):
+        self.cfg(True,True);j=self.stage()
+        self.assertIsNone(self.tick(NOW))
+        row=self.row();self.assertEqual(row["verification"],"stable")
+        self.assertEqual(row["publication"]["status"],"published")
+        p=self.data/"widgets/video-poc/competition/competition.mp4"
+        self.assertEqual(qmod.sha(p.read_bytes()),j["staged"]["competition"]["sha256"])
+        self.assertIsNone(self.tick(NOW+301))
+        self.assertEqual(self.row()["decision"],"unchanged")
+    def test_scheduler_rejects_superseded_then_queues_priority(self):
+        self.cfg(True,True);j=self.stage()
+        # Simulate the recorded observation from when the scheduled job was queued.
+        qmod.put(self.root/"schedule-state.json",{"schema":1,"widgets":{"competition":{
+            "selection_seen":m.selection(self.data),"auto_publish":True,"last_request":j["request_id"]}}})
+        self.write_selection(2,"456")
+        replacement=self.tick(NOW)
+        self.assertEqual(self.row()["publication"]["status"],"superseded")
+        self.assertEqual(replacement["schedule"]["competition"]["reason"],"administrative-selection-change")
+        self.assertFalse((self.data/"widgets/video-poc/competition/competition.mp4").exists())
+    def test_scheduler_disable_during_generation(self):
+        self.cfg(True,False);self.stage()
+        self.assertIsNone(self.tick(NOW))
+        self.assertEqual(self.row()["publication"]["status"],"disabled-or-release-changed")
+        self.assertFalse((self.data/"widgets/video-poc/competition/competition.mp4").exists())
+    def test_scheduler_retries_publication_lock(self):
+        self.cfg(True,True);j=self.stage()
+        dest=self.data/"widgets/video-poc/competition";dest.mkdir(parents=True)
+        with m.file_lock(dest/"publish.lock"):
+            self.assertIsNone(self.tick(NOW))
+            self.assertEqual(self.row()["publication"]["status"],"retry")
+            self.assertFalse((dest/"competition.mp4").exists())
+        self.assertIsNone(self.tick(NOW+60))
+        self.assertEqual(self.row()["publication"]["status"],"published")
     def test_manual_generation_cannot_publish(self):
         j=self.stage();j["schedule"]["competition"]["publish"]=False
         with self.assertRaises(qmod.Invalid):m.publish(self.q,j,"competition",self.data,m.selection(self.data),{},NOW)
