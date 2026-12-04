@@ -58,6 +58,9 @@ def run():
         page.goto(URL,wait_until="domcontentloaded",timeout=60000)
         page.wait_for_function("""() => document.querySelector('.p2kw-progress-chart') && ['LIVE','LPPM stale','Manual fallback'].includes(document.querySelector('#p2kwStatus')?.textContent.trim())""",timeout=90000)
         page.evaluate("document.fonts.ready")
+        # A cached snapshot must not falsely claim to be LIVE. Preserve the
+        # existing header layout and use a timestamp as the freshness indicator.
+        page.evaluate("""stamp=>{const el=document.querySelector('#p2kwStatus');el.textContent=(el.textContent.trim()==='LIVE'?'':el.textContent.trim()+' · ')+stamp;document.documentElement.style.backgroundColor='#262421'}""",time.strftime("%H:%M UTC",time.gmtime()))
         urls=page.locator(".p2kw-progress-chart image").evaluate_all("""els=>els.map(e=>new URL(e.getAttribute('href')||e.getAttributeNS('http://www.w3.org/1999/xlink','href'),location.href).href)""")
         animated={};fixed={}
         for url in dict.fromkeys(urls):

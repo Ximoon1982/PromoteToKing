@@ -37,7 +37,7 @@ function vwe_status(string $file): array {
     clearstatcache(true,$file);
     $s=@stat($file);
     if(!$s||!is_file($file))return ['ok'=>true,'available'=>false,'refresh_due'=>true];
-    return ['ok'=>true,'available'=>true,'bytes'=>$s['size'],'generated_at'=>gmdate('c',$s['mtime']),
+    return ['ok'=>true,'available'=>true,'bytes'=>$s['size'],'published_at'=>gmdate('c',$s['mtime']),
         'refresh_due'=>time()-$s['mtime']>=VWE_TTL,'revision'=>hash_file('sha256',$file)];
 }
 try {
@@ -88,7 +88,7 @@ try {
     header('Last-Modified: '.gmdate('D, d M Y H:i:s',$mtime).' GMT');
     header('Content-Disposition: inline; filename="club-progress.mp4"');
     $inm=(string)($_SERVER['HTTP_IF_NONE_MATCH']??'');
-    if($inm!==''&&($inm==='*'||in_array($etag,array_map('trim',explode(',',$inm)),true))){
+    if($inm!==''&&($inm==='*'||in_array($etag,array_map(static fn($v)=>preg_replace('/^W\\//','',trim($v)),explode(',',$inm)),true))){
         http_response_code(304);fclose($fp);exit;
     }
     $start=0;$end=$size-1;
@@ -110,5 +110,5 @@ try {
         while($length>0&&!feof($fp)){$chunk=fread($fp,min(65536,$length));if($chunk===false||$chunk==='')break;echo $chunk;$length-=strlen($chunk);}
     }
     fclose($fp);exit;
-}catch(\P2K\TeamPoints\ApiException $e){api_error($e->statusCode(), 'VIDEO_REQUEST_FAILED', $e->getMessage());}
+}catch(\P2K\TeamPoints\ApiException $e){api_error($e->httpStatus, $e->errorCode, $e->getMessage(), $e->details);}
 catch(Throwable $e){error_log('Club Progress video: '.$e->getMessage());api_error(500,'VIDEO_FAILED','Video request failed; see server log.');}
