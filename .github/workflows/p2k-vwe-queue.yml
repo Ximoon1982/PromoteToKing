@@ -1,0 +1,49 @@
+name: VWE queue qualification
+on:
+  push:
+    branches: ['feature/club-progress-video-poc']
+    paths: ['tools/vwe-queue.py','tools/test-vwe-queue.py','.github/workflows/p2k-vwe-queue.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47365827822
+          name: vwe-report-1
+          path: fixtures/report
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47365827822
+          name: vwe-hall-of-fame-1
+          path: fixtures/hall
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47365827822
+          name: vwe-competition-1
+          path: fixtures/competition
+      - name: Test queue against real qualified artifacts
+        run: |
+          python3 -m py_compile tools/vwe-queue.py tools/test-vwe-queue.py
+          VWE_FIXTURES="$PWD/fixtures" python3 tools/test-vwe-queue.py
+      - name: Prepare standalone private queue delivery
+        run: |
+          mkdir -p dist
+          cp tools/vwe-queue.py tools/test-vwe-queue.py dist/
+          cp docs/vwe-queue.md dist/
+          cd dist
+          sha256sum vwe-queue.py test-vwe-queue.py vwe-queue.md > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vwe-queue-increment3
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
