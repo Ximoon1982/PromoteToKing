@@ -198,7 +198,7 @@ class Queue:
     def get(self,r): return load(self.jobs/(request_id(r)+".json"))
     def all(self):
         return sorted([load(p) for p in self.jobs.glob("*.json")],key=lambda j:j["created_at"])
-    def create(self,ws,head,r=None,run=None,parent=None,attempt=1):
+    def create(self,ws,head,r=None,run=None,parent=None,attempt=1,schedule=None):
         r=request_id(r or uuid.uuid4().hex)
         require(not (self.jobs/(r+".json")).exists(),"Duplicate request ID")
         require(run is None or all(j.get("run_id")!=str(run) for j in self.all()),"Run already tracked")
@@ -206,6 +206,9 @@ class Queue:
            "status":"running" if run else "queued","run_id":run_number(run) if run else None,
            "run_attempt":None,"created_at":time.time(),"next_at":0,"errors":0,
            "staged":{},"widget_errors":{},"attempt":attempt,"retry_of":parent}
+        if schedule is not None:
+            require(isinstance(schedule,dict) and set(schedule)==set(ws),"Invalid scheduling metadata")
+            j["schedule"]=schedule
         self.save(j);return j
     def api(self,path,payload=None): return self.github.api(path,payload)
     def identify_run(self,j,r,allow_settle=True):
