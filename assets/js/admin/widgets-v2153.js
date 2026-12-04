@@ -54,6 +54,50 @@
     return `<iframe src="${url}" width="260" height="${height}" style="display:block;width:260px;max-width:100%;height:${height}px;border:0;overflow:auto" loading="lazy" scrolling="auto" title="${esc(settings.title||names[active])}"></iframe>`;
   }
 
+  const videoEndpoint=new URL('server/widgets/public/club-progress-video.php',root).href;
+  const videoUrl=videoEndpoint+'?file=club-progress.mp4';
+  function videoCode(){
+    const url=iframeUrl('club-progress','auto',false);
+    return '<a href="'+esc(url)+'" target="_blank" rel="noopener"><video src="'+esc(videoUrl)+'" width="260" height="290" style="display:block;width:260px;max-width:100%;height:auto;margin:0 auto;border:0" autoplay muted loop playsinline></video></a>';
+  }
+  function videoPanel(){
+    if(active!=='club-progress'||v3)return '';
+    return '<section class="p2kw-admin-panel p2kw-admin-code"><h4>Video embed · experimental</h4><p>Fixed dark theme · 260 × 290 · 6-hour server cache target. Generate on GitHub Actions, then publish the resulting MP4 here. The previous video remains available until replaced.</p><p data-video-status role="status">Checking cached video…</p><div class="p2kw-admin-actions"><a href="'+esc(videoUrl)+'" target="_blank" rel="noopener" data-video-link hidden>Open MP4</a><button type="button" data-video-refresh>Refresh status</button><a href="https://github.com/Ximoon1982/PromoteToKing/actions/workflows/p2k-club-progress-video-poc.yml" target="_blank" rel="noopener">Generate video (GitHub Actions)</a></div><div class="p2kw-admin-preview-wrap" data-video-wrap hidden><video width="260" height="290" muted loop playsinline controls preload="none"></video></div><label>Publish generated MP4 (maximum 2 MB)<input type="file" accept="video/mp4,.mp4" data-video-file></label><div class="p2kw-admin-actions"><button type="button" data-video-upload>Publish MP4</button></div><label>Video embed HTML<textarea readonly data-video-code aria-label="Video embed HTML">'+esc(videoCode())+'</textarea></label><div class="p2kw-admin-actions"><button type="button" data-video-copy>Copy video HTML</button></div><p>Manual refresh for this POC; no new cron jobs. Click the embedded video to open the live HTML widget.</p></section>';
+  }
+  async function videoStatus(panel){
+    const status=panel.querySelector('[data-video-status]');
+    try{
+      const data=await json(videoEndpoint+'?action=status');
+      if(!panel.isConnected)return;
+      status.textContent=data.available?'Generated '+data.generated_at+' · '+Math.ceil(data.bytes/1024)+' KiB · '+(data.refresh_due?'refresh due':'within 6-hour cache window'):'No video published yet.';
+      const link=panel.querySelector('[data-video-link]'),wrap=panel.querySelector('[data-video-wrap]'),video=wrap.querySelector('video');
+      link.hidden=wrap.hidden=!data.available;
+      if(data.available){const url=videoUrl+'&revision='+encodeURIComponent(data.revision);if(video.getAttribute('src')!==url)video.src=url;}
+      else {video.removeAttribute('src');video.load();}
+    }catch(error){status.textContent=error.message||'Video status unavailable';}
+  }
+  function bindVideo(el){
+    const panel=el.querySelector('[data-video-status]')?.closest('section');if(!panel)return;
+    const status=panel.querySelector('[data-video-status]');
+    panel.querySelector('[data-video-refresh]').onclick=()=>void videoStatus(panel);
+    panel.querySelector('[data-video-copy]').onclick=async()=>{const area=panel.querySelector('[data-video-code]');try{await navigator.clipboard.writeText(area.value);message('Video HTML copied.','good');}catch{area.focus();area.select();}};
+    panel.querySelector('[data-video-upload]').onclick=async()=>{
+      const file=panel.querySelector('[data-video-file]').files[0],button=panel.querySelector('[data-video-upload]');
+      if(!file||file.size<32||file.size>2000000){status.textContent='Select an MP4 between 32 bytes and 2 MB.';return;}
+      if(dirty.has('club-progress')){status.textContent='Save widget settings before publishing a video.';return;}
+      button.disabled=true;status.textContent='Uploading and validating video…';
+      try{
+        const bytes=new Uint8Array(await file.arrayBuffer());let binary='';
+        for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
+        const client=window.P2K_TEAM_POINTS_CLIENT;
+        if(!client?.endpointRequest)throw new Error('Administrator request client unavailable.');
+        if(client.connect)await client.connect();
+        await client.endpointRequest(videoEndpoint+'?action=publish',{method:'PUT',body:{mp4:btoa(binary)},requestKind:'widgets',timeoutMs:60000});
+        if(panel.isConnected){panel.querySelector('[data-video-file]').value='';await videoStatus(panel);}
+      }catch(error){status.textContent=error.message||'Publication failed';}finally{button.disabled=false;}
+    };
+    void videoStatus(panel);
+  }
   function fields(){const settings=drafts[active]||state?.widgets?.[active]||{};
     let rows=`<label><input type="checkbox" data-setting="enabled" ${settings.enabled?'checked':''}> Publish this widget</label><label>Widget title<input type="text" maxlength="64" data-setting="title" value="${esc(settings.title||'')}"></label><label>Theme<select data-setting="theme">${['dark','light','auto'].map(v=>`<option value="${v}" ${settings.theme===v?'selected':''}>${v}</option>`).join('')}</select></label>`;
     for(const k of Object.keys(defaults[active]||{})) {
@@ -68,12 +112,13 @@
     if(!state){el.innerHTML='<div class="p2kw-admin-empty">Loading widget configuration…</div>';return;}
     if(!drafts[active])drafts[active]={...(state.widgets?.[active]||{})};
     const changed=dirty.has(active);
-    el.innerHTML=`<section class="p2kw-admin" data-widgets-admin="${esc(active)}"><header><div><h3>${esc(names[active]||active)}</h3><p>Embedded P2K widget · 260 px · administrator login required for protected tools</p></div><span class="p2kw-admin-live">Native widgets</span></header><div data-widgets-message class="p2kw-admin-status">${changed?'Unsaved changes':'Configuration loaded'}</div><div class="p2kw-admin-grid"><div><section class="p2kw-admin-panel"><h4>Appearance & content</h4><form data-widgets-form>${fields()}<div class="p2kw-admin-actions"><button class="primary" type="submit" ${!changed?'disabled':''}>Save settings</button><button type="button" data-revert ${!changed?'disabled':''}>Revert</button></div></form></section><section class="p2kw-admin-panel p2kw-admin-code"><h4>Embed HTML</h4><p>Paste the iframe snippet into a page that permits iframes. The embed uses one fixed-height iframe only. No script or host JavaScript is required. Longer content scrolls within the iframe.</p><textarea data-widgets-code readonly aria-label="Iframe HTML">${esc(code())}</textarea><div class="p2kw-admin-actions"><button type="button" data-copy-embed>Copy iframe HTML</button></div></section></div><div><section class="p2kw-admin-panel"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><h4>Public preview</h4><button type="button" data-preview>Load preview</button></div><p>Preview is loaded only on demand; it uses live public data and the current saved configuration.</p><div class="p2kw-admin-preview-wrap" data-preview-wrap hidden><iframe class="p2kw-admin-preview" title="${esc(active)} preview" loading="lazy"></iframe></div></section></div></div></section>`;
+    el.innerHTML=`<section class="p2kw-admin" data-widgets-admin="${esc(active)}"><header><div><h3>${esc(names[active]||active)}</h3><p>Embedded P2K widget · 260 px · administrator login required for protected tools</p></div><span class="p2kw-admin-live">Native widgets</span></header><div data-widgets-message class="p2kw-admin-status">${changed?'Unsaved changes':'Configuration loaded'}</div><div class="p2kw-admin-grid"><div><section class="p2kw-admin-panel"><h4>Appearance & content</h4><form data-widgets-form>${fields()}<div class="p2kw-admin-actions"><button class="primary" type="submit" ${!changed?'disabled':''}>Save settings</button><button type="button" data-revert ${!changed?'disabled':''}>Revert</button></div></form></section><section class="p2kw-admin-panel p2kw-admin-code"><h4>Embed HTML</h4><p>Paste the iframe snippet into a page that permits iframes. The embed uses one fixed-height iframe only. No script or host JavaScript is required. Longer content scrolls within the iframe.</p><textarea data-widgets-code readonly aria-label="Iframe HTML">${esc(code())}</textarea><div class="p2kw-admin-actions"><button type="button" data-copy-embed>Copy iframe HTML</button></div></section>${videoPanel()}</div><div><section class="p2kw-admin-panel"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><h4>Public preview</h4><button type="button" data-preview>Load preview</button></div><p>Preview is loaded only on demand; it uses live public data and the current saved configuration.</p><div class="p2kw-admin-preview-wrap" data-preview-wrap hidden><iframe class="p2kw-admin-preview" title="${esc(active)} preview" loading="lazy"></iframe></div></section></div></div></section>`;
     const form=el.querySelector('[data-widgets-form]');
     form.oninput=onChange;form.onchange=onChange;form.onsubmit=save;
     el.querySelector('[data-revert]').onclick=()=>{delete drafts[active];dirty.delete(active);layout();};
     el.querySelector('[data-preview]').onclick=preview;
     el.querySelector('[data-copy-embed]').onclick=copy;
+    bindVideo(el);
   }
   function onChange(event){const target=event.target;const key=target.dataset.setting;if(!key)return;let value=target.type==='checkbox'?target.checked:target.value;
     if(key==='limit'||key==='medalPageSize')value=Number(value);

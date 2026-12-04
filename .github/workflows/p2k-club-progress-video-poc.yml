@@ -1,0 +1,36 @@
+name: Club Progress video POC
+on:
+  push:
+    branches: ['feature/club-progress-video-poc']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          php -l server/widgets/public/club-progress-video.php
+          node --check assets/js/admin/widgets-v2153.js
+          node --check assets/js/admin/tool-registry.js
+          python3 -m py_compile tools/generate-club-progress-video.py
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 -m pip install --break-system-packages playwright pillow
+          python3 -m playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+      - run: python3 tools/generate-club-progress-video.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: club-progress-video
+          path: |
+            dist/club-progress.mp4
+            dist/club-progress.json
+          if-no-files-found: error
+          retention-days: 7
