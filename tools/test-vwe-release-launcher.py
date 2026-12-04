@@ -32,7 +32,7 @@ class Test(unittest.TestCase):
         self.a=slot(self.control,A,A);self.b=slot(self.control,B,A)
         self.old=slot(self.control,l.LEGACY_HEAD)
         self.private=self.root/"private";self.private.mkdir(mode=0o700)
-        (self.private/"jobs").mkdir()
+        (self.private/"jobs").mkdir(mode=0o700)
         (self.private/"vwe-pump.sh").write_bytes(b"old")
         (self.private/"trusted-head").write_text("c"*40+"\n")
     def tearDown(self):self.tmp.cleanup()

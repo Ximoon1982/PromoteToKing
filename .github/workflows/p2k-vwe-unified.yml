@@ -20,10 +20,31 @@ jobs:
           run-id: 47377603343
           name: vwe-source-probe
           path: fixtures
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47365827822
+          name: vwe-report-1
+          path: fixtures/report
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47365827822
+          name: vwe-hall-of-fame-1
+          path: fixtures/hall
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47365827822
+          name: vwe-competition-1
+          path: fixtures/competition
       - name: Verify launcher, rollback, queue and scheduler
         run: |
           python3 -m py_compile tools/vwe-{queue,pump,schedule,sources,release-launcher}.py tools/build-vwe-unified.py
           python3 tools/test-vwe-release-launcher.py
+          VWE_FIXTURES="$PWD/fixtures" python3 tools/test-vwe-queue.py
+          VWE_FIXTURES="$PWD/fixtures" python3 tools/test-vwe-pump.py
+          VWE_FIXTURES="$PWD/fixtures" python3 tools/test-vwe-identity.py
           VWE_SOURCE_FIXTURE="$PWD/fixtures/source-probe.json" python3 tools/test-vwe-schedule.py
           php -l server/widgets/src/VideoQueueAdmin.php
           php -l server/widgets/public/video-queue.php

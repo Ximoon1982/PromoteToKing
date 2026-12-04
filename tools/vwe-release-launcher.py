@@ -119,7 +119,9 @@ def install(root,control,expected):
                 need(sha(read(legacy/name))==old["legacy_hashes"][name],"Legacy worker checksum mismatch")
             conf=old
         else:
-            legacy.mkdir(mode=0o700,exist_ok=False)
+            legacy.mkdir(mode=0o700,exist_ok=True)
+            private(legacy)
+            need(set(p.name for p in legacy.iterdir())<= {"vwe-queue.py","vwe-pump.py"},"Unexpected files in legacy worker")
             legacy_head=active["renderer_head"]
             hashes={}
             for name in ("vwe-queue.py","vwe-pump.py"):

@@ -23,8 +23,18 @@ try{
   $j=$q->enqueue(['hall-of-fame']);check($q->status()['jobs'][0]['origin']==='manual');
   file_put_contents($d.'/schedule-state.json',json_encode(['schema'=>1,'widgets'=>['hall-of-fame'=>['decision'=>'unchanged','last_check'=>123,'observed'=>'private-digest']]]));
   $s=$q->status()['schedule'];check($s['widgets']['hall-of-fame']['decision']==='unchanged'&&!isset($s['widgets']['hall-of-fame']['observed']));
+  // Release-mode UI must never enqueue before the one-time launcher is installed.
+  $marker=$d.'/vwe-release.json';
+  $head=str_repeat('b',40);
+  file_put_contents($marker,json_encode(['schema'=>1,'renderer_head'=>$head,'dispatch_ref'=>'vwe-render/'.$head]));
+  $release=new VideoQueueAdmin($d,$marker);check(!$release->installed());
+  file_put_contents($d.'/launcher.json','{}');file_put_contents($d.'/vwe-release-launcher.py','');
+  check($release->installed()&&$release->head()===$head);
+  $scheduled=$release->enqueue(['competition']);
+  $job=json_decode(file_get_contents($d.'/jobs/'.$scheduled['request_id'].'.json'),true);
+  check($job['source_head']===$head&&$job['dispatch_ref']==='vwe-render/'.$head);
   file_put_contents($d.'/schedule-config.json','{broken');
-  check(isset($q->status()['schedule']['error'])&&$q->status()['active']===1);
+  check(isset($q->status()['schedule']['error'])&&$q->status()['active']===2);
   echo "VWE scheduling admin tests PASS\n";
 }finally{
   foreach(glob($d.'/jobs/*')?:[] as $f)unlink($f);rmdir($d.'/jobs');foreach(glob($d.'/*')?:[] as $f)unlink($f);rmdir($d);

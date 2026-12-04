@@ -7,6 +7,8 @@ def git(*args):
     return subprocess.check_output(["git",*args],cwd=ROOT,text=True).strip()
 def digest(data):return hashlib.sha256(data).hexdigest()
 HEAD=git("rev-parse","HEAD")
+RENDERER="9c2bb1b073e96c5101f56fdb04590dca1c1ab24c"
+assert subprocess.run(["git","diff","--quiet",RENDERER,HEAD,"--",".github/workflows/p2k-vwe.yml","tools/vwe-generate.py","tools/vwe-prepare-renderer.sh","tools/generate-*-video.py"],cwd=ROOT).returncode==0,"Renderer changed after qualification"
 BASELINE="cc2ea730e573828a1fdc9de948676900ce382816"
 ui=subprocess.check_output(["curl","--fail","--silent","--show-error","--max-time","40","-A","Mozilla/5.0","https://www.promotetoking.org/ui-v2.html"])
 m=re.search(rb'p2k-(2\.16\.3)-([0-9a-f]{12})-([0-9a-f]{16})',ui)
@@ -33,7 +35,7 @@ payload=directory/"payload";payload.mkdir(parents=True,exist_ok=True)
 def write(path,data):
     target=payload/path;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(data)
 for p in paths:
-    data=(json.dumps({"schema":1,"renderer_head":HEAD,"dispatch_ref":"vwe-render/"+HEAD},indent=2)+"\n").encode() if p=="tools/vwe-release.json" else b"2.16.3\n" if p=="VERSION" else ui if p=="ui-v2.html" else (ROOT/p).read_bytes()
+    data=(json.dumps({"schema":1,"renderer_head":RENDERER,"dispatch_ref":"vwe-render/"+RENDERER},indent=2)+"\n").encode() if p=="tools/vwe-release.json" else b"2.16.3\n" if p=="VERSION" else ui if p=="ui-v2.html" else (ROOT/p).read_bytes()
     write(p,data)
 # Retain the recovery plane exactly as in the repository's verified previous
 # release package. If it has diverged, stop rather than silently modifying it.
