@@ -84,6 +84,37 @@ final class VideoQueueAdmin {
         }
         return $result;
     }
+    private function publicationConfig(): array {
+        $path=$this->root.'/publication-config.json';
+        if(!file_exists($path))return array_fill_keys(self::WIDGETS,false);
+        $d=$this->read($path);
+        if(($d['schema']??null)!==1||!is_array($d['widgets']??null)||count($d['widgets'])!==4)
+            throw new \RuntimeException('Invalid publication configuration.');
+        $out=[];
+        foreach(self::WIDGETS as $w){
+            if(!is_bool($d['widgets'][$w]??null))throw new \RuntimeException('Invalid publication policy.');
+            $out[$w]=$d['widgets'][$w];
+        }
+        return $out;
+    }
+    public function setPublication(string $w,bool $enabled): array {
+        if(!$this->schedulerInstalled()||!in_array($w,self::WIDGETS,true))throw new \InvalidArgumentException('Invalid publication widget.');
+        $lock=fopen($this->root.'/schedule.lock','c');
+        if(!$lock)throw new \RuntimeException('Scheduling lock unavailable.');
+        if(!flock($lock,LOCK_EX|LOCK_NB)){fclose($lock);throw new \RuntimeException('Scheduling check running; retry shortly.');}
+        try{
+            $cfg=$this->publicationConfig();$cfg[$w]=$enabled;
+            $tmp=tempnam($this->root,'.publication-');
+            if($tmp===false)throw new \RuntimeException('Publication configuration staging unavailable.');
+            try{
+                $data=json_encode(['schema'=>1,'widgets'=>$cfg],JSON_THROW_ON_ERROR)."\n";
+                chmod($tmp,0600);
+                if(file_put_contents($tmp,$data,LOCK_EX)!==strlen($data)||!rename($tmp,$this->root.'/publication-config.json'))
+                    throw new \RuntimeException('Unable to persist publication policy.');
+            }finally{if(is_file($tmp))@unlink($tmp);}
+            return ['widget'=>$w,'enabled'=>$enabled];
+        }finally{flock($lock,LOCK_UN);fclose($lock);}
+    }
     public function scheduleStatus(): array {
         if(!$this->schedulerInstalled())return ['installed'=>false,'policies'=>self::SCHEDULE_DEFAULTS,'widgets'=>[]];
         try{
@@ -94,9 +125,9 @@ final class VideoQueueAdmin {
             foreach(self::WIDGETS as $w){
                 $row=$s['widgets'][$w]??[];
                 if(!is_array($row))throw new \RuntimeException('Invalid widget scheduling state.');
-                $widgets[$w]=array_intersect_key($row,array_flip(['last_check','next_check','decision','change','confidence','note','last_attempt','last_success','last_request','last_error','verification','blocked_request']));
+                $widgets[$w]=array_intersect_key($row,array_flip(['last_check','next_check','decision','change','confidence','note','last_attempt','last_success','last_request','last_error','verification','blocked_request','publication']));
             }
-            return ['installed'=>true,'policies'=>$config,'widgets'=>$widgets,'at'=>$s['at']??null,
+            return ['installed'=>true,'policies'=>$config,'publication_policies'=>$this->publicationConfig(),'widgets'=>$widgets,'at'=>$s['at']??null,
                 'activity'=>$s['activity']??null,'last_activity'=>$s['last_activity']??null];
         }catch(\Throwable $e){
             // A scheduling state problem must not block manual generation.

@@ -61,6 +61,123 @@ def trusted(root):
     qmod.require(not p.is_symlink() and p.stat().st_uid==os.getuid() and not(p.stat().st_mode&0o077),"Unsafe trusted rendering revision")
     return qmod.revision(p.read_text().strip())
 
+
+def publication_config(root):
+    data=read(root/"publication-config.json",{"schema":1,"widgets":{w:False for w in DEFAULTS}})
+    qmod.require(data.get("schema")==1 and isinstance(data.get("widgets"),dict)
+                 and set(data["widgets"])==set(DEFAULTS) and all(type(v) is bool for v in data["widgets"].values()),
+                 "Invalid publication configuration")
+    return data["widgets"]
+
+def public_data():
+    marker=os.environ.get("P2K_VWE_RELEASE_MARKER")
+    if not marker:return None
+    data=Path(marker).parent.parent/"data"
+    qmod.require(data.is_dir(),"Public shared data unavailable")
+    return data.resolve()
+
+def local_json(path,default=None):
+    if not path.exists():return default
+    qmod.require(path.is_file() and not path.is_symlink() and path.stat().st_size<=2_000_000,"Unsafe public state file")
+    return qmod.load(path)
+
+def selection(data):
+    if data is None:return None
+    raw=local_json(data/"events-showcase.json")
+    if raw is None:return None
+    qmod.require(type(raw.get("revision")) is int and isinstance(raw.get("items"),list)
+                 and isinstance(raw.get("arenas"),list),"Invalid Competition configuration")
+    items=[sources.subset(i,("matchId","urgent")) for i in raw["items"] if i.get("enabled") is not False]
+    arenas=[sources.subset(a,("name","link","startAt","durationMinutes","timeControl","duration"))
+            for a in raw["arenas"] if a.get("active") is True]
+    return {"revision":raw["revision"],"digest":sources.digest({"items":items,"arenas":arenas})}
+
+def widget_settings(data,w):
+    raw=local_json(data/"widgets/config.json",{"widgets":{}})
+    qmod.require(isinstance(raw,dict) and isinstance(raw.get("widgets"),dict),"Invalid widget settings")
+    return raw["widgets"].get(w,{})
+
+def release_guard():
+    state=Path(os.environ["P2K_VWE_STATE_FILE"])
+    public=qmod.load(state)
+    qmod.require(public.get("mode")=="slots" and public.get("public_release")==os.environ["P2K_VWE_PUBLIC_RELEASE"],
+                 "Public release switched; publication deferred")
+
+@contextlib.contextmanager
+def file_lock(path,shared=False):
+    # Same lock files as Release Control, Widgets and Events Showcase PHP.
+    fd=os.open(path,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    with os.fdopen(fd,"a") as f:
+        try:fcntl.flock(f,(fcntl.LOCK_SH if shared else fcntl.LOCK_EX)|fcntl.LOCK_NB)
+        except BlockingIOError:raise qmod.Network("Publication lock busy") from None
+        yield
+
+def safe_bytes(path,limit=2_000_000):
+    qmod.require(path.is_file() and not path.is_symlink() and 0<path.stat().st_size<=limit,"Unsafe staged or public file")
+    return path.read_bytes()
+
+def qualified_bytes(q,j,w):
+    # Revalidate the exact on-disk staged artifact against the qualified
+    # manifest and report; never trust a job's arbitrary filesystem path.
+    import io,zipfile
+    rid=qmod.request_id(j["request_id"])
+    path=q.stage/rid/w
+    qmod.require(not (q.stage/rid).is_symlink() and path.is_dir() and not path.is_symlink(),"Unsafe staging directory")
+    manifest=qmod.json_bytes(safe_bytes(path/"manifest.json"))
+    names=["manifest.json"]+[f["name"] for f in manifest["files"]]
+    qmod.require(len(names)<=12 and len(names)==len(set(names)),"Invalid staged manifest")
+    raw=io.BytesIO()
+    with zipfile.ZipFile(raw,"w",zipfile.ZIP_DEFLATED) as z:
+        for name in names:
+            qmod.require(isinstance(name,str) and Path(name).name==name and name not in (".",".."),"Unsafe staged filename")
+            z.writestr(name,safe_bytes(path/name))
+    files=qmod.validate_widget(raw.getvalue(),j,w)
+    b=files[w+".mp4"];staged=j["staged"][w]
+    qmod.require(staged["bytes"]==len(b) and staged["sha256"]==qmod.sha(b),"Staged job checksum mismatch")
+    return b
+
+def publish(q,j,w,data,expected_selection,expected_settings,now):
+    """Automatic publication of a current, qualified scheduled artifact only."""
+    qmod.require(data is not None and os.environ.get("P2K_VWE_RELEASE_MARKER"),"Publication requires the promoted release")
+    qmod.require(j["status"] in ("ready","partial_failure") and w in j.get("staged",{}),"No qualified staged video")
+    info=j["schedule"][w]
+    qmod.require(info.get("publish") is True and info.get("release")==os.environ["P2K_VWE_PUBLIC_RELEASE"]
+                 and j["source_head"]==trusted(q.root),"Generation not eligible for this release")
+    b=qualified_bytes(q,j,w);digest=qmod.sha(b)
+    widget_dir=data/"widgets"
+    dest=widget_dir/"video-poc"
+    if w!="club-progress":dest=dest/w
+    # The only intentionally followed link is the release-owned app/data link.
+    for p in (widget_dir,widget_dir/"video-poc",dest):
+        qmod.require(not p.is_symlink(),"Unsafe public video directory")
+        p.mkdir(mode=0o770,exist_ok=True)
+    file=dest/(w+".mp4")
+    state_path=Path(os.environ["P2K_VWE_STATE_FILE"])
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(file_lock(state_path.parent/"state.lock",shared=True))
+        release_guard()
+        stack.enter_context(file_lock(widget_dir/"config.lock",shared=True))
+        current=widget_settings(data,w)
+        qmod.require(current==expected_settings and current.get("enabled",True) is True,"Widget settings changed during generation")
+        if w=="competition":
+            stack.enter_context(file_lock(data/"events-showcase.lock",shared=True))
+            qmod.require(selection(data)==expected_selection==info.get("selection"),"Competition selection changed during generation")
+        stack.enter_context(file_lock(dest/"publish.lock"))
+        qmod.require(not file.is_symlink() and not (dest/"previous.mp4").is_symlink(),"Unsafe public video path")
+        if file.exists():
+            old=safe_bytes(file)
+            if qmod.sha(old)==digest:return {"status":"published","sha256":digest,"at":now,"request_id":j["request_id"],"reused":True}
+            # A manual publication made after this request must win.
+            if file.stat().st_mtime>=j["created_at"]:
+                return {"status":"newer-publication-retained","at":now,"request_id":j["request_id"]}
+        else:old=None
+        deny=dest/".htaccess"
+        qmod.require(not deny.is_symlink(),"Unsafe video protection file")
+        if not deny.exists():qmod.atomic(deny,b"Require all denied\n")
+        if old is not None:qmod.atomic(dest/"previous.mp4",old)
+        qmod.atomic(file,b)
+        return {"status":"published","sha256":digest,"at":now,"request_id":j["request_id"],"bytes":len(b)}
+
 def terminal(row,j,w):
     token=j["request_id"]
     if row.get("settled_request")==token:return
@@ -71,7 +188,8 @@ def terminal(row,j,w):
     row["last_attempt_phase"]=info.get("phase")
     if w in j.get("staged",{}) and j["status"] in ("ready","partial_failure"):
         row["last_success"]=j["updated_at"]
-        row["verify"]={"fingerprint":info["fingerprint"],"phase":info.get("phase")}
+        row["verify"]={"fingerprint":info["fingerprint"],"phase":info.get("phase"),"request_id":token,
+                       "publish":info.get("publish") is True,"selection":info.get("selection"),"settings":info.get("settings"),"release":info.get("release")}
         row["next_check"]=0
         row["last_error"]=None
     else:
@@ -88,6 +206,9 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
         state=read(root/"schedule-state.json",{"schema":1,"widgets":{}})
         qmod.require(state.get("schema")==1 and isinstance(state.get("widgets"),dict),"Invalid scheduling state")
         head=trusted(root)
+        pub=publication_config(root)
+        data=public_data()
+        selected=selection(data)
         with q.lock():jobs=q.all()
         active=[j for j in jobs if j["status"] in ACTIVE]
         for w in DEFAULTS:
@@ -98,6 +219,7 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
                 row["last_request"]=j["request_id"]
                 row["last_attempt"]=j["created_at"]
                 row["last_attempt_phase"]=j["schedule"][w].get("phase")
+                if j["schedule"][w].get("selection") is not None:row["last_attempt_selection"]=j["schedule"][w]["selection"]
                 if j["status"] in qmod.TERMINAL:terminal(row,j,w)
             # A newer, verified manually staged video supersedes an ambiguous
             # scheduled dispatch only with explicit administrative intervention;
@@ -105,13 +227,23 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
             if row.get("mode")!=cfg[w]["mode"] and cfg[w]["mode"]=="observe":
                 for key in ("shadow_baseline","shadow_last_attempt","shadow_phase"):row.pop(key,None)
             row["mode"]=cfg[w]["mode"]
+            # Publication is independently opted in; enabling it requires a
+            # fresh scheduled generation, not promotion of an old preview.
+            if row.get("auto_publish",False)!=pub[w]:
+                row["auto_publish"]=pub[w];row["next_check"]=0
+                row["publication_bootstrap"]=pub[w]
+            if w=="competition" and selected is not None:
+                prior=row.get("selection_seen")
+                if prior is not None and prior["revision"]!=selected["revision"] and prior["digest"]!=selected["digest"]:
+                    row["priority_selection"]=selected;row["next_check"]=0
+                row["selection_seen"]=selected
             policy_hash=sources.digest(cfg[w])
             if row.get("policy_hash")!=policy_hash:
                 row["policy_hash"]=policy_hash;row["next_check"]=0
         due=[w for w in DEFAULTS if cfg[w]["mode"]!="off" and
              now>=state["widgets"][w].get("next_check",0)
              and not any(w in j["widgets"] for j in active)]
-        due.sort(key=lambda w:state["widgets"][w].get("next_check",0))
+        due.sort(key=lambda w:(not bool(state["widgets"][w].get("priority_selection")),state["widgets"][w].get("next_check",0)))
         ready={}
         reader=reader or sources.Reader(budget)
         def save():qmod.put(root/"schedule-state.json",state)
@@ -134,12 +266,33 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
                     boundary=obs.get("next_phase_at")
                     if boundary and boundary>now:row["next_check"]=min(row["next_check"],boundary)
                     verify=row.get("verify")
+                    current_settings=widget_settings(data,w) if data is not None else None
                     if verify:
-                        # Accept a staged baseline only if the pre-render
-                        # observation still matches after successful staging.
-                        if fp==verify["fingerprint"]:
+                        # Old 5B jobs may establish a staging baseline but
+                        # cannot be automatically published.
+                        stable=fp==verify["fingerprint"] and (verify.get("selection") is None or verify["selection"]==selected)
+                        if verify.get("settings") is not None:stable=stable and verify["settings"]==current_settings
+                        if stable:
                             row["baseline"]=fp;row["baseline_phase"]=verify.get("phase")
-                        row["verification"]="stable" if fp==verify["fingerprint"] else "changed-during-generation"
+                        row["verification"]="stable" if stable else "changed-during-generation"
+                        if verify.get("publish"):
+                            if not stable:
+                                row["publication"]={"status":"superseded","request_id":verify.get("request_id"),"at":now}
+                            elif pub[w] and p["mode"]=="enabled" and verify.get("release")==os.environ.get("P2K_VWE_PUBLIC_RELEASE"):
+                                try:
+                                    job=q.get(verify["request_id"])
+                                    row["publication"]=publish(q,job,w,data,selected,current_settings,now)
+                                except (qmod.Network,OSError) as e:
+                                    row["publication"]={"status":"retry","error":str(e)[:400],"request_id":verify["request_id"],"at":now}
+                                    row["next_check"]=now+60
+                                    state["activity"]["done"]+=1;save()
+                                    continue
+                                except (qmod.Invalid,KeyError,ValueError,TypeError) as e:
+                                    row["publication"]={"status":"rejected","error":str(e)[:400],"request_id":verify["request_id"],"at":now}
+                                    row["publication_bootstrap"]=False
+                                    row.pop("baseline",None)
+                            else:
+                                row["publication"]={"status":"disabled-or-release-changed","request_id":verify.get("request_id"),"at":now}
                         row["verify"]=None
                     shadow=p["mode"]=="observe"
                     baseline=row.get("shadow_baseline",row.get("baseline")) if shadow else row.get("baseline")
@@ -150,19 +303,28 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
                     changed=fp!=baseline
                     refresh=p["max_minutes"]>0 and now-last_success>=p["max_minutes"]*60
                     phase_change=(w=="competition" and phase is not None and phase!=obs.get("phase"))
-                    can_generate=age>=p["min_minutes"]*60 or phase_change
+                    priority=(w=="competition" and row.get("priority_selection") is not None
+                              and row.get("priority_selection")!=row.get("last_attempt_selection"))
+                    bootstrap=bool(row.get("publication_bootstrap")) and pub[w] and p["mode"]=="enabled"
+                    # Administrative selection changes bypass the ordinary
+                    # cooldown once; failures still respect the normal gap.
+                    can_generate=age>=p["min_minutes"]*60 or phase_change or priority or bootstrap
                     if row.get("blocked_request"):
                         row["decision"]="blocked-dispatch-review"
-                    elif not changed and not refresh:
+                    elif not changed and not refresh and not priority and not bootstrap:
                         row["decision"]="unchanged"
                     elif not can_generate:
                         row["decision"]="cooldown"
                         row["next_check"]=min(row["next_check"],last_attempt+p["min_minutes"]*60)
                     else:
-                        reason="arena-phase-transition" if phase_change else "initial" if not baseline else "content-changed" if changed else "maximum-refresh"
+                        reason="administrative-selection-change" if priority else "publication-initial" if bootstrap else "arena-phase-transition" if phase_change else "initial" if not baseline else "content-changed" if changed else "maximum-refresh"
                         row["decision"]="would-generate:"+reason if p["mode"]=="observe" else "due:"+reason
-                        if p["mode"]=="enabled":ready[w]={"fingerprint":fp,"phase":obs.get("phase"),"reason":reason}
-                        else:row.update(shadow_baseline=fp,shadow_last_attempt=now,shadow_phase=obs.get("phase"))
+                        if p["mode"]=="enabled":ready[w]={"fingerprint":fp,"phase":obs.get("phase"),"reason":reason,
+                            "publish":pub[w],"selection":selected if w=="competition" else None,"settings":current_settings,
+                            "release":os.environ.get("P2K_VWE_PUBLIC_RELEASE")}
+                        else:
+                            row.update(shadow_baseline=fp,shadow_last_attempt=now,shadow_phase=obs.get("phase"))
+                            row.pop("priority_selection",None)
             except (sources.SourceError,KeyError,ValueError,TypeError,OSError) as e:
                 row["decision"]="source-error"
                 row["last_error"]=(type(e).__name__+": "+str(e))[:400]
@@ -187,6 +349,9 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
                             row=state["widgets"][w]
                             row.update(last_request=request["request_id"],last_attempt=request["created_at"],
                                        last_attempt_phase=ready[w]["phase"],decision="queued:"+ready[w]["reason"])
+                            row["publication_bootstrap"]=False
+                            row.pop("priority_selection",None)
+                            if ready[w].get("selection") is not None:row["last_attempt_selection"]=ready[w]["selection"]
                     else:
                         for w in ready:
                             state["widgets"][w].update(decision="deferred-queue-busy",next_check=now+60)

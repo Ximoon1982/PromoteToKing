@@ -10,15 +10,15 @@
 <script src="/assets/js/shared/embedded-page.js?v=2.11.5-bf6a828490f57"></script>
 <link rel="stylesheet" href="/assets/css/admin-embedded.css">
 <link rel="stylesheet" href="/assets/css/vwe-admin.css?v=3">
-<script defer src="/assets/js/admin/vwe-admin.js?v=4"></script>
+<script defer src="/assets/js/admin/vwe-admin.js?v=6"></script>
 </head><body><main class="vwe">
-<header><a href="/ui-v2.html?view=admin&adminCategory=team">← Administration</a><h1>Video Widget Engine</h1><p>Manual and scheduled generation · Private staging · No automatic publication</p></header>
+<header><a href="/ui-v2.html?view=admin&adminCategory=team">← Administration</a><h1>Video Widget Engine</h1><p>Manual and scheduled generation · Verified staging · Optional automatic publication</p></header>
 <p id="vweMessage" role="status" aria-live="polite">Connecting to administration…</p>
 <section><h2>Rendering connection</h2><p id="vweHealth">Checking…</p><p id="vweSource"></p></section>
 <section><h2>Video widgets</h2><div id="vweWidgets" class="vwe-grid"></div>
 <div class="vwe-actions"><button id="vweSelected" disabled>Generate selected</button><button id="vweAll" disabled>Generate all</button><button id="vweRefresh">Refresh</button></div></section>
 <section><h2>Generation scheduling</h2>
-<p>Observe mode checks for changes without dispatching videos. Enabled mode queues qualified due widgets; Off disables scheduled checks. Manual generation remains available. Competition uses a conservative maximum refresh and arena-phase exceptions.</p>
+<p>Observe mode checks for changes without dispatching videos. Enabled mode queues qualified due widgets; Off disables scheduled checks. Manual generation remains available. Competition uses a conservative maximum refresh, arena-phase exceptions and priority checks after changes to the public match selection. Automatic publication is opt-in per widget and only applies to qualified scheduled generations.</p>
 <p id="vweScheduleHealth" role="status">Checking scheduling worker…</p>
 <progress id="vweScheduleProgress" value="0" max="4" aria-label="Scheduled widget source checks" hidden></progress>
 <div id="vweSchedule" class="vwe-grid"></div></section>

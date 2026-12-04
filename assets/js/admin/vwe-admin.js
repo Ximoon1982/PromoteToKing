@@ -35,6 +35,11 @@ function renderSchedule(){
   const draft=drafts.get(w)||{...cfg},card=node("article",null,"vwe-widget vwe-schedule-widget");
   card.append(node("strong",labels[w]),node("p","Decision: "+(row.decision||"Not checked")+" · "+(row.change||"—")),node("p","Last check: "+date(row.last_check)+" · Next: "+date(row.next_check)),node("p","Last scheduled generation: "+date(row.last_success)));
   if(row.verification)card.append(node("p","Baseline verification: "+row.verification));
+  const publication=s.publication_policies?.[w]===true,pub=row.publication;
+  card.append(node("p","Automatic publication: "+(publication?"Enabled":"Off")));
+  if(pub)card.append(node("p","Publication: "+pub.status+" · "+date(pub.at)+(pub.error?" · "+pub.error:""),pub.error?"vwe-error":null));
+  const toggle=button(publication?"Disable automatic publication":"Enable automatic publication",()=>void savePublication(w,!publication));
+  toggle.disabled=!canWrite();card.append(toggle);
   if(row.note)card.append(node("p",row.note,"vwe-schedule-note"));
   if(row.last_error)card.append(node("p",row.last_error,"vwe-error"));
   if(row.blocked_request)card.append(node("p","Blocked dispatch requires private worker review: "+row.blocked_request,"vwe-error"));
@@ -54,6 +59,16 @@ function renderSchedule(){
   const save=button("Save policy",()=>void saveSchedule(w,draft));
   save.disabled=!canWrite();card.append(save);host.append(card)
  }
+}
+async function savePublication(w,enabled){
+ if(!canWrite())return;
+ if(enabled&&!window.confirm("Automatically publish future qualified scheduled "+labels[w]+" videos to the live widget URL? Manual previews remain staged."))return;
+ busy=true;controls();message("Saving "+labels[w]+" publication policy…");
+ try{
+  await request("publication-policy","POST",{widget:w,enabled});
+  state=await request("status");message(labels[w]+" publication policy saved.");
+ }catch(e){message(e.message,true)}
+ finally{busy=false;document.activeElement?.blur();render()}
 }
 async function saveSchedule(w,policy){
  if(!canWrite())return;

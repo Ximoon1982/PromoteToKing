@@ -31,6 +31,11 @@ try{
         header('Content-Type: video/mp4');header('Cache-Control: private, no-store');header('X-Content-Type-Options: nosniff');
         header('Content-Length: '.strlen($b));echo $b;exit;
     }
+    if($method==='POST'&&$action==='publication-policy'){
+        $d=body_json(4096);
+        if(!is_string($d['widget']??null)||!is_bool($d['enabled']??null))throw new InvalidArgumentException('Select a widget and publication mode.');
+        json_response(200,['ok'=>true]+$q->setPublication($d['widget'],$d['enabled']));
+    }
     if($method==='POST'&&$action==='schedule-policy'){
         $d=body_json(4096);
         if(!is_string($d['widget']??null)||!is_array($d['policy']??null))throw new InvalidArgumentException('Select a widget and scheduling policy.');
