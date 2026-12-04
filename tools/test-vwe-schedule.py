@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 s=importlib.util.spec_from_file_location("schedule",Path(__file__).with_name("vwe-schedule.py"))
 m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
@@ -62,7 +63,8 @@ class Scheduler(unittest.TestCase):
         if w in self.fail:raise src.SourceError("temporary")
         return {"available":True,"fingerprint":self.fp[w],"phase":self.phase if w=="competition" else None}
     def tick(self,n=NOW):
-        return m.schedule(self.q,now=n,reader=object(),observe=self.observation)
+        with patch("time.time",return_value=n):
+            return m.schedule(self.q,now=n,reader=object(),observe=self.observation)
     def cfg(self,enabled):
         c=copy.deepcopy(m.DEFAULTS)
         for w in enabled:c[w]["mode"]="enabled"
@@ -117,6 +119,18 @@ class Scheduler(unittest.TestCase):
         j=self.q.get(j["request_id"]);j["status"]="blocked";self.q.save(j)
         self.assertIsNone(self.tick(NOW+1000))
         self.assertEqual(self.state()["hall-of-fame"]["decision"],"blocked-dispatch-review")
+    def test_phase_changes_during_first_generation(self):
+        self.cfg(["competition"])
+        j=self.tick()
+        self.phase="two";self.fp["competition"]="b"*64
+        self.success(j)
+        j=self.tick(NOW+100)
+        self.assertEqual(j["schedule"]["competition"]["reason"],"arena-phase-transition")
+    def test_policy_change_is_effective_immediately(self):
+        self.tick()
+        self.cfg(["hall-of-fame"])
+        j=self.tick(NOW+1)
+        self.assertEqual(j["widgets"],["hall-of-fame"])
     def test_competition_maximum_refresh(self):
         self.cfg(["competition"]);j=self.tick();self.success(j)
         self.tick(NOW+100)

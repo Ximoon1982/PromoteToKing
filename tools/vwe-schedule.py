@@ -97,6 +97,9 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
             # scheduled dispatch only with explicit administrative intervention;
             # never redispatch an unresolved blocked job automatically.
             row["mode"]=cfg[w]["mode"]
+            policy_hash=sources.digest(cfg[w])
+            if row.get("policy_hash")!=policy_hash:
+                row["policy_hash"]=policy_hash;row["next_check"]=0
         due=[w for w in DEFAULTS if cfg[w]["mode"]!="off" and
              (state["widgets"][w].get("verify") or now>=state["widgets"][w].get("next_check",0))
              and not any(w in j["widgets"] for j in active)]
@@ -133,8 +136,8 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
                     age=now-row.get("last_attempt",0)
                     changed=fp!=row.get("baseline")
                     refresh=p["max_minutes"]>0 and now-row.get("last_success",0)>=p["max_minutes"]*60
-                    phase_change=(w=="competition" and row.get("baseline_phase") is not None
-                        and row["baseline_phase"]!=obs.get("phase") and row.get("last_attempt_phase")!=obs.get("phase"))
+                    phase_change=(w=="competition" and row.get("last_attempt_phase") is not None
+                        and row.get("last_attempt_phase")!=obs.get("phase"))
                     can_generate=age>=p["min_minutes"]*60 or phase_change
                     if row.get("blocked_request"):
                         row["decision"]="blocked-dispatch-review"
@@ -155,20 +158,24 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
             print("SCHEDULE",w,row.get("decision"),row.get("change",""),row.get("note",""),flush=True)
         request=None
         if ready:
-            with q.lock():
-                jobs=q.all()
-                # Manual work retains priority. Recheck under the original
-                # lock, and never enqueue a duplicate pending widget.
-                if not any(j["status"] in ACTIVE for j in jobs):
-                    qmod.require(trusted(root)==head,"Trusted revision changed during observation")
-                    request=q.create(list(ready),head,schedule=ready)
-                    for w in ready:
-                        row=state["widgets"][w]
-                        row.update(last_request=request["request_id"],last_attempt=request["created_at"],
-                                   last_attempt_phase=ready[w]["phase"],decision="queued:"+ready[w]["reason"])
-                else:
-                    for w in ready:
-                        state["widgets"][w].update(decision="deferred-queue-busy",next_check=now+60)
+            try:
+                with q.lock():
+                    jobs=q.all()
+                    # Manual work retains priority. Recheck under the original
+                    # lock, and never enqueue a duplicate pending widget.
+                    if not any(j["status"] in ACTIVE for j in jobs):
+                        qmod.require(trusted(root)==head,"Trusted revision changed during observation")
+                        request=q.create(list(ready),head,schedule=ready)
+                        for w in ready:
+                            row=state["widgets"][w]
+                            row.update(last_request=request["request_id"],last_attempt=request["created_at"],
+                                       last_attempt_phase=ready[w]["phase"],decision="queued:"+ready[w]["reason"])
+                    else:
+                        for w in ready:
+                            state["widgets"][w].update(decision="deferred-queue-busy",next_check=now+60)
+            except qmod.Network as e:
+                if str(e)!="Queue busy; no changes made":raise
+                for w in ready:state["widgets"][w].update(decision="deferred-queue-busy",next_check=now+60)
         state["activity"].update(status="complete",widget=None,elapsed_seconds=round(time.monotonic()-start,3))
         state["at"]=time.time();save()
         print("SCHEDULE",state["activity"]["done"],"/",len(due),"checked; request",request["request_id"] if request else "-",flush=True)
