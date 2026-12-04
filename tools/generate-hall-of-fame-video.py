@@ -6,7 +6,7 @@ from playwright.sync_api import sync_playwright
 ROOT="https://www.promotetoking.org"
 URL=ROOT+"/server/widgets/public/embed.php?widget=hall-of-fame&theme=dark"
 API=ROOT+"/server/widgets/public/api.php?action=tournament-highlights&completed_page=1&page=1"
-W,H=260,480
+W,H=260,510
 OUT=Path(os.environ.get("VWE_OUTPUT","dist/hall-of-fame.mp4"))
 CSS="""
 html{background:#262421}
