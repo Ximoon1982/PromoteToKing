@@ -1,0 +1,97 @@
+name: Video Widget Engine
+run-name: VWE ${{ inputs.request_id || github.sha }}
+on:
+  push:
+    branches: ['feature/club-progress-video-poc']
+    paths: ['.github/workflows/p2k-vwe.yml','tools/vwe-generate.py']
+  workflow_dispatch:
+    inputs:
+      widgets:
+        description: 'all or comma-separated widget IDs'
+        type: string
+        required: true
+        default: all
+      request_id:
+        description: 'Unique P2K request identifier'
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - name: Require qualified feature branch
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          test "$REF_NAME" = "feature/club-progress-video-poc" || { echo "Dispatch this workflow with ref feature/club-progress-video-poc"; exit 1; }
+      - uses: actions/checkout@v4
+      - name: Validate selection and renderer syntax
+        env:
+          WIDGETS: ${{ inputs.widgets || 'all' }}
+          REQUEST_ID: ${{ inputs.request_id || github.run_id }}
+        run: |
+          python3 -m py_compile tools/vwe-generate.py tools/generate-*-video.py
+          python3 - <<'PY'
+          import sys,os,re
+          sys.path.insert(0,'tools')
+          import importlib.util
+          s=importlib.util.spec_from_file_location('vwe','tools/vwe-generate.py')
+          m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
+          assert m.selection('all')==list(m.WIDGETS)
+          assert m.selection('hall-of-fame,competition')==['hall-of-fame','competition']
+          for bad in ('', 'hall-of-fame,hall-of-fame', '../bad', 'all,competition'):
+              try:m.selection(bad)
+              except ValueError:pass
+              else:raise AssertionError(bad)
+          m.selection(os.environ['WIDGETS'])
+          assert re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}',os.environ['REQUEST_ID'])
+          PY
+      - name: Install shared rendering environment
+        run: |
+          python3 -m pip install --break-system-packages playwright pillow
+          python3 -m playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+      - name: Render and qualify requested widgets
+        env:
+          WIDGETS: ${{ inputs.widgets || 'all' }}
+          REQUEST_ID: ${{ inputs.request_id || github.run_id }}
+        run: python3 -u tools/vwe-generate.py --widgets "$WIDGETS" --request-id "$REQUEST_ID" --output vwe-dist
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('vwe-dist/club-progress/manifest.json') != ''
+        with:
+          name: vwe-club-progress-${{ github.run_attempt }}
+          path: vwe-dist/club-progress/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('vwe-dist/trophy-spotlight/manifest.json') != ''
+        with:
+          name: vwe-trophy-spotlight-${{ github.run_attempt }}
+          path: vwe-dist/trophy-spotlight/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('vwe-dist/hall-of-fame/manifest.json') != ''
+        with:
+          name: vwe-hall-of-fame-${{ github.run_attempt }}
+          path: vwe-dist/hall-of-fame/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('vwe-dist/competition/manifest.json') != ''
+        with:
+          name: vwe-competition-${{ github.run_attempt }}
+          path: vwe-dist/competition/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('vwe-dist/report.json') != ''
+        with:
+          name: vwe-report-${{ github.run_attempt }}
+          path: vwe-dist/report.json
+          if-no-files-found: error
+          retention-days: 7
