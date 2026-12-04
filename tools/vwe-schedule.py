@@ -51,6 +51,12 @@ def lock(root):
         yield
 
 def trusted(root):
+    # The release launcher supplies an independently manifest-verified marker.
+    marker=os.environ.get("P2K_VWE_RELEASE_MARKER")
+    if marker:
+        m=qmod.load(Path(marker));head=qmod.revision(m["renderer_head"])
+        qmod.require(m.get("schema")==1 and m.get("dispatch_ref")==qmod.RENDER_PREFIX+head,"Invalid release renderer marker")
+        return head
     p=root/"trusted-head"
     qmod.require(not p.is_symlink() and p.stat().st_uid==os.getuid() and not(p.stat().st_mode&0o077),"Unsafe trusted rendering revision")
     return qmod.revision(p.read_text().strip())
@@ -172,7 +178,11 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
                     # lock, and never enqueue a duplicate pending widget.
                     if not any(j["status"] in ACTIVE for j in jobs):
                         qmod.require(trusted(root)==head,"Trusted revision changed during observation")
-                        request=q.create(list(ready),head,schedule=ready)
+                        marker=os.environ.get("P2K_VWE_RELEASE_MARKER")
+                        if marker:
+                            public=qmod.load(Path(os.environ["P2K_VWE_STATE_FILE"]))
+                            qmod.require(public.get("mode")=="slots" and public.get("public_release")==os.environ["P2K_VWE_PUBLIC_RELEASE"],"Public release switched; defer scheduling")
+                        request=q.create(list(ready),head,schedule=ready,render_ref=qmod.RENDER_PREFIX+head if marker else None)
                         for w in ready:
                             row=state["widgets"][w]
                             row.update(last_request=request["request_id"],last_attempt=request["created_at"],

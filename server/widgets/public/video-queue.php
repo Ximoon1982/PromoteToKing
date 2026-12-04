@@ -17,7 +17,7 @@ try{
     }
     // Shared private IONOS directory outside the release trees, installed in Increment 3.
     $root=(string)(getenv('P2K_VWE_QUEUE_DIR')?:'/kunden/homepages/43/d141198007/htdocs/.p2k/vwe-github');
-    $q=new VideoQueueAdmin($root);
+    $q=new VideoQueueAdmin($root,dirname(__DIR__,3).'/tools/vwe-release.json');
     if($method==='GET'&&$action==='status'){
         $published=[];
         foreach(VideoQueueAdmin::WIDGETS as $w){

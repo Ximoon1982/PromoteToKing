@@ -5,11 +5,22 @@ namespace P2K\Widgets;
 final class VideoQueueAdmin {
     public const WIDGETS=['club-progress','trophy-spotlight','hall-of-fame','competition'];
     public const ACTIVE=['queued','dispatching','running','collecting'];
-    public function __construct(private string $root) {}
+    public function __construct(private string $root,private ?string $releaseMarker=null) {}
+    private function renderer(): ?array {
+        if($this->releaseMarker===null)return null;
+        try{
+            $m=$this->read($this->releaseMarker);
+            $head=$m['renderer_head']??'';
+            if(($m['schema']??null)!==1||!is_string($head)||!preg_match('/^[a-f0-9]{40}$/D',$head)
+                ||($m['dispatch_ref']??null)!=='vwe-render/'.$head)return null;
+            return $m;
+        }catch(\Throwable){return null;}
+    }
     public function installed(): bool {
-        return is_dir($this->root.'/jobs') && is_file($this->root.'/vwe-queue.py') && is_readable($this->root.'/token');
+        return is_dir($this->root.'/jobs') && is_readable($this->root.'/token') && ($this->releaseMarker===null?is_file($this->root.'/vwe-queue.py'):($this->renderer()!==null&&is_file($this->root.'/launcher.json')&&is_file($this->root.'/vwe-release-launcher.py')));
     }
     public function head(): ?string {
+        if($this->releaseMarker!==null)return $this->renderer()['renderer_head']??null;
         $p=$this->root.'/trusted-head';
         $s=is_file($p)?trim((string)@file_get_contents($p)):'';
         return preg_match('/^[a-f0-9]{40}$/D',$s)?$s:null;
@@ -44,7 +55,8 @@ final class VideoQueueAdmin {
         'competition'=>['mode'=>'observe','check_minutes'=>5,'min_minutes'=>15,'max_minutes'=>30],
     ];
     private function schedulerInstalled(): bool {
-        return $this->installed() && is_file($this->root.'/vwe-schedule.py') && is_file($this->root.'/vwe-sources.py');
+        $dir=$this->releaseMarker!==null?dirname($this->releaseMarker):$this->root;
+        return $this->installed() && is_file($dir.'/vwe-schedule.py') && is_file($dir.'/vwe-sources.py');
     }
     private static function schedulePolicy(string $widget,array $p): array {
         if(!in_array($widget,self::WIDGETS,true)||count($p)!==4||
@@ -168,6 +180,7 @@ final class VideoQueueAdmin {
             $j=['schema'=>1,'request_id'=>$id,'widgets'=>$ws,'source_head'=>$head,'status'=>'queued','run_id'=>null,
                'run_attempt'=>null,'created_at'=>$now,'updated_at'=>$now,'next_at'=>0,'errors'=>0,
                'staged'=>(object)[],'widget_errors'=>(object)[],'attempt'=>$attempt,'retry_of'=>$retry];
+            if($this->releaseMarker!==null)$j['dispatch_ref']='vwe-render/'.$head;
             $tmp=tempnam($this->root.'/jobs','.tmp-');
             if($tmp===false)throw new \RuntimeException('Queue staging unavailable.');
             try{

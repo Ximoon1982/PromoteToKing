@@ -22,11 +22,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
-      - name: Require qualified feature branch
+      - name: Require feature branch or immutable renderer ref
         env:
           REF_NAME: ${{ github.ref_name }}
+          HEAD_SHA: ${{ github.sha }}
         run: |
-          test "$REF_NAME" = "feature/club-progress-video-poc" || { echo "Dispatch this workflow with ref feature/club-progress-video-poc"; exit 1; }
+          test "$REF_NAME" = "feature/club-progress-video-poc" || test "$REF_NAME" = "vwe-render/$HEAD_SHA" || { echo "Unqualified rendering ref"; exit 1; }
       - uses: actions/checkout@v5
       - name: Validate selection and renderer syntax
         env:

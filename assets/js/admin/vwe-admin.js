@@ -20,7 +20,7 @@ function renderSchedule(){
  const s=state?.schedule||{},host=$("vweSchedule"),bar=$("vweScheduleProgress");
  if(!host)return;
  const active=s.activity?.status==="checking"?s.activity:(s.last_activity||s.activity);
- $("vweScheduleHealth").textContent=state?.preview?"Candidate preview — scheduling controls disabled.":!s.installed?"Install the private scheduling worker first.":s.error?s.error:
+ $("vweScheduleHealth").textContent=state?.preview?"Candidate preview — scheduling controls disabled.":!s.installed?"Release-owned worker not active. Complete the one-time CRON launcher migration.":s.error?s.error:
  active?.total?(active.status==="checking"?"Checking ":"Last check cycle: ")+active.done+" / "+active.total+" sources"+(active.widget?" · "+(labels[active.widget]||active.widget):"")+(active.elapsed_seconds!=null?" · "+active.elapsed_seconds+" s":""):
  "No scheduled checks due; manual generation is available.";
  bar.hidden=!s.installed||!active?.total;

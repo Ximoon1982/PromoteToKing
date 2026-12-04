@@ -21,6 +21,7 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 BASE = "https://api.github.com/repos/Ximoon1982/PromoteToKing"
 BRANCH = "feature/club-progress-video-poc"
 WORKFLOW = "p2k-vwe.yml"
+RENDER_PREFIX = "vwe-render/"
 WIDGETS = {"club-progress": (520,580), "trophy-spotlight": (520,760),
            "hall-of-fame": (520,1020), "competition": (520,1280)}
 MAX = 10_000_000
@@ -55,6 +56,10 @@ def widgets(raw):
 def revision(s):
     require(isinstance(s,str) and bool(re.fullmatch(r"[a-f0-9]{40}",s)),"Expected full source SHA")
     return s
+def dispatch_ref(j):
+    ref=j.get("dispatch_ref",BRANCH)
+    require(ref==BRANCH or ref==RENDER_PREFIX+revision(j["source_head"]),"Invalid rendering ref")
+    return ref
 def request_id(s):
     require(isinstance(s,str) and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}",s)),"Invalid request ID")
     return s
@@ -198,7 +203,7 @@ class Queue:
     def get(self,r): return load(self.jobs/(request_id(r)+".json"))
     def all(self):
         return sorted([load(p) for p in self.jobs.glob("*.json")],key=lambda j:j["created_at"])
-    def create(self,ws,head,r=None,run=None,parent=None,attempt=1,schedule=None):
+    def create(self,ws,head,r=None,run=None,parent=None,attempt=1,schedule=None,render_ref=None):
         r=request_id(r or uuid.uuid4().hex)
         require(not (self.jobs/(r+".json")).exists(),"Duplicate request ID")
         require(run is None or all(j.get("run_id")!=str(run) for j in self.all()),"Run already tracked")
@@ -206,13 +211,15 @@ class Queue:
            "status":"running" if run else "queued","run_id":run_number(run) if run else None,
            "run_attempt":None,"created_at":time.time(),"next_at":0,"errors":0,
            "staged":{},"widget_errors":{},"attempt":attempt,"retry_of":parent}
+        if render_ref is not None:
+            j["dispatch_ref"]=render_ref;dispatch_ref(j)
         if schedule is not None:
             require(isinstance(schedule,dict) and set(schedule)==set(ws),"Invalid scheduling metadata")
             j["schedule"]=schedule
         self.save(j);return j
     def api(self,path,payload=None): return self.github.api(path,payload)
     def identify_run(self,j,r,allow_settle=True):
-        expected={"id":j["run_id"],"head_sha":j["source_head"],"head_branch":BRANCH,
+        expected={"id":j["run_id"],"head_sha":j["source_head"],"head_branch":dispatch_ref(j),
                   "event":"workflow_dispatch","display_title":"VWE "+j["request_id"],
                   "path":".github/workflows/"+WORKFLOW}
         observed={k:r.get(k) for k in expected}
@@ -270,15 +277,22 @@ class Queue:
     def advance(self,j):
         s=j["status"]
         if s=="queued":
+            # The legacy UI does not store a ref. A migration adapter may pin
+            # a new legacy job only when its original expected SHA matches.
+            compat=os.environ.get("P2K_VWE_LEGACY_HEAD","")
+            if "dispatch_ref" not in j and compat:
+                require(j["source_head"]==compat,"Legacy request revision differs from pinned renderer; review and retry")
+                j["dispatch_ref"]=RENDER_PREFIX+revision(compat)
+            ref=dispatch_ref(j)
             j["status"]="dispatching";j["dispatch_started"]=time.time();self.save(j)
             # Never repeat a POST on ambiguous response or interruption.
             r=self.api("/actions/workflows/"+WORKFLOW+"/dispatches",
-                       {"ref":BRANCH,"return_run_details":True,"inputs":{"widgets":",".join(j["widgets"]),"request_id":j["request_id"]}})
+                       {"ref":ref,"return_run_details":True,"inputs":{"widgets":",".join(j["widgets"]),"request_id":j["request_id"]}})
             j["run_id"]=run_number(r["workflow_run_id"]);j["status"]="running"
             # Avoid reading the newly created run before its metadata settles.
             j["next_at"]=time.time()+20
         elif s=="dispatching":
-            q=urlencode({"branch":BRANCH,"event":"workflow_dispatch","per_page":100})
+            q=urlencode({"branch":dispatch_ref(j),"event":"workflow_dispatch","per_page":100})
             r=self.api("/actions/workflows/"+WORKFLOW+"/runs?"+q)
             matches=[x for x in r["workflow_runs"] if x.get("display_title")=="VWE "+j["request_id"]]
             require(len(matches)<=1,"Duplicate remote dispatch")
