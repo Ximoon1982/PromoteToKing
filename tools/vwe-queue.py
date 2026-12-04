@@ -208,11 +208,29 @@ class Queue:
            "staged":{},"widget_errors":{},"attempt":attempt,"retry_of":parent}
         self.save(j);return j
     def api(self,path,payload=None): return self.github.api(path,payload)
-    def identify_run(self,j,r):
-        require(str(r.get("id"))==j["run_id"] and r.get("head_sha")==j["source_head"]
-                and r.get("head_branch")==BRANCH and r.get("event")=="workflow_dispatch"
-                and r.get("display_title")=="VWE "+j["request_id"]
-                and r.get("path","").split("@")[0]==".github/workflows/"+WORKFLOW,"Unexpected GitHub run identity")
+    def identify_run(self,j,r,allow_settle=True):
+        expected={"id":j["run_id"],"head_sha":j["source_head"],"head_branch":BRANCH,
+                  "event":"workflow_dispatch","display_title":"VWE "+j["request_id"],
+                  "path":".github/workflows/"+WORKFLOW}
+        observed={k:r.get(k) for k in expected}
+        observed["id"]=str(observed["id"])
+        observed["path"]=str(observed["path"] or "").split("@")[0]
+        mismatches=[k for k in expected if observed[k]!=expected[k]]
+        if not str(r.get("run_attempt","")).isdigit() or int(r.get("run_attempt") or 0)<=0:
+            mismatches.append("run_attempt")
+        if mismatches:
+            details=", ".join(k+"="+repr(observed.get(k,r.get(k)))[:160] for k in mismatches)
+            message="Unexpected GitHub run identity ("+details+")"
+            # GitHub can expose incomplete run fields just after dispatch. Only
+            # retry reads for an unverified, recently dispatched run. Never
+            # accept a mismatch or permit artifacts before exact verification.
+            age=time.time()-j.get("dispatch_started",0)
+            settling=(allow_settle and j.get("run_attempt") is None
+                      and 0<=age<120 and observed["id"]==expected["id"]
+                      and observed["head_sha"] in (None,"",expected["head_sha"]))
+            if settling:
+                raise Network("Waiting for GitHub run identity: "+details)
+            raise Invalid(message)
         a=run_number(r["run_attempt"])
         require(j["run_attempt"] in (None,a),"Run attempt changed")
         j["run_attempt"]=a
@@ -254,6 +272,8 @@ class Queue:
             r=self.api("/actions/workflows/"+WORKFLOW+"/dispatches",
                        {"ref":BRANCH,"return_run_details":True,"inputs":{"widgets":",".join(j["widgets"]),"request_id":j["request_id"]}})
             j["run_id"]=run_number(r["workflow_run_id"]);j["status"]="running"
+            # Avoid reading the newly created run before its metadata settles.
+            j["next_at"]=time.time()+20
         elif s=="dispatching":
             q=urlencode({"branch":BRANCH,"event":"workflow_dispatch","per_page":100})
             r=self.api("/actions/workflows/"+WORKFLOW+"/runs?"+q)

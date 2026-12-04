@@ -1,0 +1,56 @@
+name: VWE 5A dispatch identity correction
+on:
+  push:
+    branches: ['feature/club-progress-video-poc']
+    paths: ['tools/test-vwe-identity.py','tools/vwe-recover-run.py','.github/workflows/p2k-vwe-identity-fix.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47365827822
+          name: vwe-report-1
+          path: fixtures/report
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47365827822
+          name: vwe-hall-of-fame-1
+          path: fixtures/hall
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47365827822
+          name: vwe-competition-1
+          path: fixtures/competition
+      - name: Test full queue, pump and identity recovery
+        run: |
+          python3 -m py_compile tools/vwe-queue.py tools/vwe-pump.py tools/vwe-recover-run.py tools/test-vwe-identity.py
+          VWE_FIXTURES="$PWD/fixtures" python3 tools/test-vwe-queue.py
+          VWE_FIXTURES="$PWD/fixtures" python3 tools/test-vwe-pump.py
+          VWE_FIXTURES="$PWD/fixtures" python3 tools/test-vwe-identity.py
+      - name: Build private worker correction
+        run: |
+          mkdir -p dist/package
+          cp tools/vwe-queue.py tools/vwe-recover-run.py docs/vwe-identity-fix.md dist/package/
+          git rev-parse HEAD > dist/package/TRUSTED_HEAD
+          cd dist/package
+          sha256sum vwe-queue.py vwe-recover-run.py vwe-identity-fix.md TRUSTED_HEAD > SHA256SUMS
+          zip -q ../vwe-identity-fix.zip vwe-queue.py vwe-recover-run.py vwe-identity-fix.md TRUSTED_HEAD SHA256SUMS
+          cd ..
+          sha256sum vwe-identity-fix.zip > SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        with:
+          name: vwe-identity-fix
+          path: |
+            dist/vwe-identity-fix.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7

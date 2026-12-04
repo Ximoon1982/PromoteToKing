@@ -62,8 +62,14 @@ class PumpTest(unittest.TestCase):
 
     def test_queued_dispatch_once(self):
         self.q.create(f.WS, f.HEAD, f.RID)
-        self.assertEqual(p.pump(self.q)['steps'], 5)
+        self.assertEqual(p.pump(self.q)['steps'], 1)
         self.assertEqual(self.mock.posts, 1)
+        self.assertEqual(self.q.get(f.RID)['status'], 'running')
+        calls = len(self.mock.calls)
+        self.assertEqual(p.pump(self.q)['steps'], 0)
+        self.assertEqual(len(self.mock.calls), calls)
+        self.due()
+        self.assertEqual(p.pump(self.q)['steps'], 4)
         self.assertEqual(self.q.get(f.RID)['status'], 'ready')
 
     def test_ambiguous_dispatch_resumes_without_repeat(self):
