@@ -1,0 +1,35 @@
+name: VWE administration qualification
+on:
+  push:
+    branches: ['feature/club-progress-video-poc']
+    paths: ['.github/workflows/p2k-vwe-admin.yml','tools/build-vwe-admin.py','tools/test-vwe-admin.php','tools/vwe-pump.sh','server/widgets/src/VideoQueueAdmin.php','server/widgets/public/video-queue.php','VideoWidgetEngine.html','assets/js/admin/vwe-admin.js','assets/css/vwe-admin.css']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          php -l server/widgets/src/VideoQueueAdmin.php
+          php -l server/widgets/public/video-queue.php
+          php tools/test-vwe-admin.php
+          node --check assets/js/admin/vwe-admin.js
+          node --check assets/js/admin/tool-registry.js
+          bash -n tools/vwe-pump.sh
+          python3 -m py_compile tools/build-vwe-admin.py
+      - name: Build and verify Release Control candidate
+        run: |
+          python3 tools/build-vwe-admin.py
+          php -r 'require "server/release-control/src/ReleaseSlotPolicy.php"; require "server/release-control/src/ReleaseCandidatePackage.php"; $m=(new \P2K\ReleaseControl\ReleaseCandidatePackage($argv[1]))->validate(); if($m["overlay_file_count"]!==8)exit(2); echo "PASS ".$m["release_id"].PHP_EOL;' dist/P2K_2.16.3_VWE_Admin_RC
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vwe-admin-installer
+          path: |
+            dist/P2K_2.16.3_VWE_Admin_RC_*.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14

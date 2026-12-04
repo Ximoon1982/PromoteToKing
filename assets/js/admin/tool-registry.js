@@ -29,6 +29,7 @@ const tools = [
 { category: "team", icon: "▤", title: "League and season centre", description: "Review database-backed league records, seasons, Club Points, boards and opponent history.", path: "LeagueSeasonCenter.html" },
 { category: "team", icon: "☰", title: "Administration center", description: "Open the classic interface for logs, diagnostics and tracked-match management.", classic: true },
 { category: "opponents", icon: "⇄", title: "Challenge Assistant", description: "Check opponent clubs and prepare challenge or rematch opportunities.", route: "challenges" },
+{ category: "monitoring", icon: "▶", title: "Video Widget Engine", description: "Manage video generation requests, monitor GitHub activity and preview qualified staged widgets.", path: "VideoWidgetEngine.html" },
 { category: "monitoring", icon: "⌘", title: "Scheduled task control", description: "Start, resume, pause and inspect every CRON-compatible task through the shared gateway and unified task registry.", adminTool: "tasks" },
 { category: "monitoring", icon: "≡", title: "Task logs", description: "Review the retained match, database and tournament scheduled-task execution log.", adminTool: "logs" },
 { category: "monitoring", icon: "⚙", title: "Runtime diagnostics", description: "Open API, cache, scheduler and browser diagnostics.", adminTool: "diagnostics" },
