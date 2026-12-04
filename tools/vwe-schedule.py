@@ -96,12 +96,14 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
             # A newer, verified manually staged video supersedes an ambiguous
             # scheduled dispatch only with explicit administrative intervention;
             # never redispatch an unresolved blocked job automatically.
+            if row.get("mode")!=cfg[w]["mode"] and cfg[w]["mode"]=="observe":
+                for key in ("shadow_baseline","shadow_last_attempt","shadow_phase"):row.pop(key,None)
             row["mode"]=cfg[w]["mode"]
             policy_hash=sources.digest(cfg[w])
             if row.get("policy_hash")!=policy_hash:
                 row["policy_hash"]=policy_hash;row["next_check"]=0
         due=[w for w in DEFAULTS if cfg[w]["mode"]!="off" and
-             (state["widgets"][w].get("verify") or now>=state["widgets"][w].get("next_check",0))
+             now>=state["widgets"][w].get("next_check",0)
              and not any(w in j["widgets"] for j in active)]
         due.sort(key=lambda w:state["widgets"][w].get("next_check",0))
         ready={}
@@ -133,11 +135,15 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
                             row["baseline"]=fp;row["baseline_phase"]=verify.get("phase")
                         row["verification"]="stable" if fp==verify["fingerprint"] else "changed-during-generation"
                         row["verify"]=None
-                    age=now-row.get("last_attempt",0)
-                    changed=fp!=row.get("baseline")
-                    refresh=p["max_minutes"]>0 and now-row.get("last_success",0)>=p["max_minutes"]*60
-                    phase_change=(w=="competition" and row.get("last_attempt_phase") is not None
-                        and row.get("last_attempt_phase")!=obs.get("phase"))
+                    shadow=p["mode"]=="observe"
+                    baseline=row.get("shadow_baseline",row.get("baseline")) if shadow else row.get("baseline")
+                    last_attempt=row.get("shadow_last_attempt",row.get("last_attempt",0)) if shadow else row.get("last_attempt",0)
+                    last_success=row.get("shadow_last_attempt",row.get("last_success",0)) if shadow else row.get("last_success",0)
+                    phase=row.get("shadow_phase",row.get("last_attempt_phase")) if shadow else row.get("last_attempt_phase")
+                    age=now-last_attempt
+                    changed=fp!=baseline
+                    refresh=p["max_minutes"]>0 and now-last_success>=p["max_minutes"]*60
+                    phase_change=(w=="competition" and phase is not None and phase!=obs.get("phase"))
                     can_generate=age>=p["min_minutes"]*60 or phase_change
                     if row.get("blocked_request"):
                         row["decision"]="blocked-dispatch-review"
@@ -145,11 +151,12 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
                         row["decision"]="unchanged"
                     elif not can_generate:
                         row["decision"]="cooldown"
-                        row["next_check"]=min(row["next_check"],row["last_attempt"]+p["min_minutes"]*60)
+                        row["next_check"]=min(row["next_check"],last_attempt+p["min_minutes"]*60)
                     else:
-                        reason="arena-phase-transition" if phase_change else "initial" if not row.get("baseline") else "content-changed" if changed else "maximum-refresh"
+                        reason="arena-phase-transition" if phase_change else "initial" if not baseline else "content-changed" if changed else "maximum-refresh"
                         row["decision"]="would-generate:"+reason if p["mode"]=="observe" else "due:"+reason
                         if p["mode"]=="enabled":ready[w]={"fingerprint":fp,"phase":obs.get("phase"),"reason":reason}
+                        else:row.update(shadow_baseline=fp,shadow_last_attempt=now,shadow_phase=obs.get("phase"))
             except (sources.SourceError,KeyError,ValueError,TypeError,OSError) as e:
                 row["decision"]="source-error"
                 row["last_error"]=(type(e).__name__+": "+str(e))[:400]

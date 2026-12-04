@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a narrow Release Control candidate against the actual public UI stamp."""
+"""Build the scheduling UI overlay against the actual public UI stamp (paired worker revision)."""
 import hashlib,json,re,subprocess,zipfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]

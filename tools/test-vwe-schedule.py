@@ -79,6 +79,27 @@ class Scheduler(unittest.TestCase):
         self.assertIsNone(self.tick())
         self.assertEqual(self.q.all(),[])
         self.assertTrue(self.state()["hall-of-fame"]["decision"].startswith("would-generate"))
+    def test_observe_simulates_skip_without_staged_baseline(self):
+        self.tick()
+        self.tick(NOW+1000)
+        row=self.state()["hall-of-fame"]
+        self.assertEqual(row["decision"],"unchanged")
+        self.assertIsNone(row.get("baseline"))
+        self.assertIsNone(self.tick(NOW+1001))
+        self.cfg(["hall-of-fame"])
+        self.assertEqual(self.tick(NOW+1002)["widgets"],["hall-of-fame"])
+    def test_postcheck_failure_respects_backoff(self):
+        self.cfg(["hall-of-fame"])
+        j=self.tick();self.success(j)
+        self.fail.add("hall-of-fame")
+        self.tick(NOW+100)
+        self.assertEqual(self.state()["hall-of-fame"]["decision"],"source-error")
+        check=self.state()["hall-of-fame"]["last_check"]
+        self.tick(NOW+101)
+        self.assertEqual(self.state()["hall-of-fame"]["last_check"],check)
+        self.fail.clear()
+        self.tick(NOW+401)
+        self.assertEqual(self.state()["hall-of-fame"]["baseline"],"a"*64)
     def test_group_due_widgets_and_stable_baseline(self):
         self.cfg(["hall-of-fame","trophy-spotlight"])
         j=self.tick()
