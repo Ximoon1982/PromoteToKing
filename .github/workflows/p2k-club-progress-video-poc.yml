@@ -2,6 +2,7 @@ name: Club Progress video POC
 on:
   push:
     branches: ['feature/club-progress-video-poc']
+    paths: ['tools/generate-club-progress-video.py','tools/build-club-progress-video-poc.py','.github/workflows/p2k-club-progress-video-poc.yml']
   workflow_dispatch:
 permissions:
   contents: read

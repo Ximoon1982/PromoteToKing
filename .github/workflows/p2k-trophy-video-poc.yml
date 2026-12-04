@@ -1,0 +1,54 @@
+name: Trophy Spotlight video POC
+on:
+  push:
+    branches: ['feature/club-progress-video-poc']
+    paths: ['.github/workflows/p2k-trophy-video-poc.yml','tools/*trophy-spotlight-video*','server/widgets/src/VideoWidgetEndpoint.php','server/widgets/public/trophy-spotlight-video.php','assets/js/admin/widgets-v2153.js']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          php -l server/widgets/public/club-progress-video.php
+          php -l server/widgets/public/trophy-spotlight-video.php
+          php -l server/widgets/src/VideoWidgetEndpoint.php
+          node --check assets/js/admin/widgets-v2153.js
+          node --check assets/js/admin/tool-registry.js
+          python3 -m py_compile tools/generate-trophy-spotlight-video.py tools/build-trophy-spotlight-video-poc.py
+      - name: Build and verify Release Control candidate
+        run: |
+          python3 tools/build-trophy-spotlight-video-poc.py
+          php -r 'require "server/release-control/src/ReleaseSlotPolicy.php"; require "server/release-control/src/ReleaseCandidatePackage.php"; $m=(new \P2K\ReleaseControl\ReleaseCandidatePackage($argv[1]))->validate(); if($m["overlay_file_count"]!==7)exit(2); echo "PASS ".$m["release_id"].PHP_EOL;' dist/P2K_2.16.3_Trophy_Spotlight_Video_POC_RC
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trophy-spotlight-video-poc-installer
+          path: |
+            dist/P2K_2.16.3_Trophy_Spotlight_Video_POC_RC_*.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 -m pip install --break-system-packages playwright pillow
+          python3 -m playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+      - run: python3 tools/generate-trophy-spotlight-video.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trophy-spotlight-video
+          path: |
+            dist/trophy-spotlight.mp4
+            dist/trophy-spotlight.json
+            dist/trophy-*.png
+          if-no-files-found: error
+          retention-days: 7

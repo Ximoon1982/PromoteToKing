@@ -54,37 +54,38 @@
     return `<iframe src="${url}" width="260" height="${height}" style="display:block;width:260px;max-width:100%;height:${height}px;border:0;overflow:auto" loading="lazy" scrolling="auto" title="${esc(settings.title||names[active])}"></iframe>`;
   }
 
-  const videoEndpoint=new URL('server/widgets/public/club-progress-video.php',root).href;
-  const videoUrl=videoEndpoint+'?file=club-progress.mp4';
-  function videoCode(){
-    const url=iframeUrl('club-progress','auto',false);
-    return '<a href="'+esc(url)+'" target="_blank" rel="noopener"><video src="'+esc(videoUrl)+'" width="260" height="290" style="display:block;width:260px;max-width:100%;height:auto;margin:0 auto;border:0" autoplay muted loop playsinline></video></a>';
+  const videoSpecs={'club-progress':{height:290,workflow:'p2k-club-progress-video-poc.yml'},'trophy-spotlight':{height:380,workflow:'p2k-trophy-video-poc.yml'}};
+  function videoSpec(id){const spec=videoSpecs[id];if(!spec)return null;const endpoint=new URL('server/widgets/public/'+id+'-video.php',root).href;return {...spec,id,endpoint,url:endpoint+'?file='+id+'.mp4',target:id==='trophy-spotlight'?new URL('trophies/',root).href:iframeUrl(id,'auto',false)};}
+  function videoCode(spec){
+    const url=spec.target;
+    return '<a href="'+esc(url)+'" target="_blank" rel="noopener"><video src="'+esc(spec.url)+'" width="260" height="'+spec.height+'" style="display:block;width:260px;max-width:100%;height:auto;margin:0 auto;border:0" autoplay muted loop playsinline></video></a>';
   }
   function videoPanel(){
-    if(active!=='club-progress'||v3)return '';
-    return '<section class="p2kw-admin-panel p2kw-admin-code"><h4>Video embed · experimental</h4><p>Fixed dark theme · 260 × 290 · 6-hour server cache target. Generate on GitHub Actions, then publish the resulting MP4 here. The previous video remains available until replaced.</p><p data-video-status role="status">Checking cached video…</p><div class="p2kw-admin-actions"><a href="'+esc(videoUrl)+'" target="_blank" rel="noopener" data-video-link hidden>Open MP4</a><button type="button" data-video-refresh>Refresh status</button><a href="https://github.com/Ximoon1982/PromoteToKing/actions/workflows/p2k-club-progress-video-poc.yml" target="_blank" rel="noopener">Generate / rerun video (GitHub Actions)</a></div><div class="p2kw-admin-preview-wrap" data-video-wrap hidden><video width="260" height="290" muted loop playsinline controls preload="none"></video></div><label>Publish generated MP4 (maximum 2 MB)<input type="file" accept="video/mp4,.mp4" data-video-file></label><div class="p2kw-admin-actions"><button type="button" data-video-upload>Publish MP4</button></div><label>Video embed HTML<textarea readonly data-video-code aria-label="Video embed HTML">'+esc(videoCode())+'</textarea></label><div class="p2kw-admin-actions"><button type="button" data-video-copy>Copy video HTML</button></div><p>Manual refresh for this POC; no new cron jobs. Click the embedded video to open the live HTML widget.</p></section>';
+    const spec=videoSpec(active);if(!spec||v3)return '';
+    return '<section class="p2kw-admin-panel p2kw-admin-code"><h4>Video embed · experimental</h4><p>Fixed dark theme · 260 × '+spec.height+' · 6-hour server cache target. Generate on GitHub Actions, then publish the resulting MP4 here. The previous video remains available until replaced.</p><p data-video-status role="status">Checking cached video…</p><div class="p2kw-admin-actions"><a href="'+esc(spec.url)+'" target="_blank" rel="noopener" data-video-link hidden>Open MP4</a><button type="button" data-video-refresh>Refresh status</button><a href="https://github.com/Ximoon1982/PromoteToKing/actions/workflows/'+spec.workflow+'" target="_blank" rel="noopener">Generate / rerun video (GitHub Actions)</a></div><div class="p2kw-admin-preview-wrap" data-video-wrap hidden><video width="260" height="'+spec.height+'" muted loop playsinline controls preload="none"></video></div><label>Publish generated MP4 (maximum 2 MB)<input type="file" accept="video/mp4,.mp4" data-video-file></label><div class="p2kw-admin-actions"><button type="button" data-video-upload>Publish MP4</button></div><label>Video embed HTML<textarea readonly data-video-code aria-label="Video embed HTML">'+esc(videoCode(spec))+'</textarea></label><div class="p2kw-admin-actions"><button type="button" data-video-copy>Copy video HTML</button></div><p>Manual refresh for this POC; no new cron jobs. Click the embedded video to open '+(spec.id==='trophy-spotlight'?'the full Trophy Gallery':'the live HTML widget')+'.</p></section>';
   }
-  async function videoStatus(panel){
+  async function videoStatus(panel,spec){
     const status=panel.querySelector('[data-video-status]');
     try{
-      const data=await json(videoEndpoint+'?action=status');
+      const data=await json(spec.endpoint+'?action=status');
       if(!panel.isConnected)return;
       status.textContent=data.available?'Published '+data.published_at+' · '+Math.ceil(data.bytes/1024)+' KiB · '+(data.refresh_due?'refresh due':'within 6-hour cache window'):'No video published yet.';
       const link=panel.querySelector('[data-video-link]'),wrap=panel.querySelector('[data-video-wrap]'),video=wrap.querySelector('video');
       link.hidden=wrap.hidden=!data.available;
-      if(data.available){const url=videoUrl+'&revision='+encodeURIComponent(data.revision);if(video.getAttribute('src')!==url)video.src=url;}
+      if(data.available){const url=spec.url+'&revision='+encodeURIComponent(data.revision);if(video.getAttribute('src')!==url)video.src=url;}
       else {video.removeAttribute('src');video.load();}
     }catch(error){status.textContent=error.message||'Video status unavailable';}
   }
   function bindVideo(el){
     const panel=el.querySelector('[data-video-status]')?.closest('section');if(!panel)return;
+    const spec=videoSpec(active);if(!spec)return;
     const status=panel.querySelector('[data-video-status]');
-    panel.querySelector('[data-video-refresh]').onclick=()=>void videoStatus(panel);
+    panel.querySelector('[data-video-refresh]').onclick=()=>void videoStatus(panel,spec);
     panel.querySelector('[data-video-copy]').onclick=async()=>{const area=panel.querySelector('[data-video-code]');try{await navigator.clipboard.writeText(area.value);message('Video HTML copied.','good');}catch{area.focus();area.select();}};
     panel.querySelector('[data-video-upload]').onclick=async()=>{
       const file=panel.querySelector('[data-video-file]').files[0],button=panel.querySelector('[data-video-upload]');
       if(!file||file.size<32||file.size>2000000){status.textContent='Select an MP4 between 32 bytes and 2 MB.';return;}
-      if(dirty.has('club-progress')){status.textContent='Save widget settings before publishing a video.';return;}
+      if(dirty.has(spec.id)){status.textContent='Save widget settings before publishing a video.';return;}
       button.disabled=true;status.textContent='Uploading and validating video…';
       try{
         const bytes=new Uint8Array(await file.arrayBuffer());let binary='';
@@ -92,11 +93,11 @@
         const client=window.P2K_TEAM_POINTS_CLIENT;
         if(!client?.endpointRequest)throw new Error('Administrator request client unavailable.');
         if(client.connect)await client.connect();
-        await client.endpointRequest(videoEndpoint+'?action=publish',{method:'PUT',body:{mp4:btoa(binary)},requestKind:'widgets',timeoutMs:60000});
-        if(panel.isConnected){panel.querySelector('[data-video-file]').value='';await videoStatus(panel);}
+        await client.endpointRequest(spec.endpoint+'?action=publish',{method:'PUT',body:{mp4:btoa(binary)},requestKind:'widgets',timeoutMs:60000});
+        if(panel.isConnected){panel.querySelector('[data-video-file]').value='';await videoStatus(panel,spec);}
       }catch(error){status.textContent=error.message||'Publication failed';}finally{button.disabled=false;}
     };
-    void videoStatus(panel);
+    void videoStatus(panel,spec);
   }
   function fields(){const settings=drafts[active]||state?.widgets?.[active]||{};
     let rows=`<label><input type="checkbox" data-setting="enabled" ${settings.enabled?'checked':''}> Publish this widget</label><label>Widget title<input type="text" maxlength="64" data-setting="title" value="${esc(settings.title||'')}"></label><label>Theme<select data-setting="theme">${['dark','light','auto'].map(v=>`<option value="${v}" ${settings.theme===v?'selected':''}>${v}</option>`).join('')}</select></label>`;
