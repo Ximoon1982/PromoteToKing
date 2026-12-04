@@ -27,6 +27,9 @@ html,body{background:#262421!important}
 .pc-video-head{text-align:center;border:1px solid var(--pc-border);border-radius:10px;background:#211e1b;color:var(--pc-gold);font-size:13px;font-weight:900;padding:8px;margin-bottom:1px}
 .pc-video-footer{font-size:9px;color:var(--pc-muted);text-align:center;line-height:1.3;padding:3px 0}
 .pc-grid{align-items:stretch}
+.pc-match-card .pc-primary{gap:3px;font-size:10px}
+.pc-match-card .pc-match-start,.pc-match-card .pc-match-need{flex-shrink:0}
+.pc-match-card .pc-info{padding-inline:3px}
 .pc-card{min-height:120px}
 .pc-arena-card .pc-arena-start-line{font-size:10px}
 .pc-match-card .pc-visual:has(.pc-priority) .pc-badge{display:block;max-width:calc(100% - 60px)}
@@ -139,7 +142,7 @@ def render():
         arenas=page.evaluate("""({title,stamp})=>{
           const widget=document.querySelector('.pc-widget'),head=document.createElement('header');
           head.className='pc-video-head';head.textContent=title;widget.prepend(head);
-          const footer=document.createElement('div');footer.className='pc-video-footer';footer.textContent='Updated '+stamp';widget.append(footer);
+          const footer=document.createElement('div');footer.className='pc-video-footer';footer.textContent='Updated '+stamp;widget.append(footer);
           const cards=[...document.querySelectorAll('.pc-arena-card')];
           const fmt=new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'UTC'});
           return cards.map(c=>{
@@ -165,6 +168,7 @@ def render():
             phase=page.evaluate("""()=>{const host=document.querySelector('[data-daily]');host.querySelectorAll('img').forEach(e=>e.dataset.vweSource=e.currentSrc||e.src);return {html:host.innerHTML,urls:[...host.querySelectorAll('img')].map(e=>e.dataset.vweSource),count:host.querySelectorAll('.pc-card').length,height:host.getBoundingClientRect().height}}""")
             assert phase["count"]==len(data)<=4,(phase["count"],data)
             phase["matches"]=data;phases[category]=phase
+            if any(not m.get("detail") or m.get("need") is None or not m.get("startTime") or not m.get("timePerMove") for m in data):raise RuntimeError("Incomplete displayed match details: "+json.dumps(data))
             print("Details:",json.dumps(data),flush=True)
             print(f"{category}: {phase['count']} cards",flush=True)
         cats=[c for c in phases if phases[c]["count"]]
