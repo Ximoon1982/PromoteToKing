@@ -13,7 +13,9 @@ final class ReportStore {
         'arena-summary'=>['Arena activity and results','automatic'],
         'members'=>['Membership and demographics','automatic'],
         'ratings'=>['Rating and country snapshot (current)','automatic'],
-        'trophies'=>['Trophies and achievements','automatic'],
+        'trophies'=>['Trophies','automatic'],
+        'achievements'=>['Player achievements','automatic'],
+        'leaderboard'=>['External leaderboard observation and outlook (current)','automatic'],
         'tournaments'=>['Internal tournaments','automatic'],
         'vote-chess'=>['Vote Chess and other events','manual'],
         'review'=>['Previous objectives and assessment','manual'],
@@ -38,15 +40,27 @@ final class ReportStore {
             if(file_put_contents($tmp,$bytes,LOCK_EX)!==strlen($bytes)||!chmod($tmp,0600)||!rename($tmp,$target))throw new \RuntimeException('Report save failed.');
         } finally {if(is_file($tmp))@unlink($tmp);}
     }
-    public function create(array $p,string $eligibility):array {
+    public static function template(array $p,string $eligibility):array {
         if(!in_array($eligibility,['current','all'],true))throw new \InvalidArgumentException('Invalid contributor policy.');
-        $this->ensure();$sections=[];
+        $sections=[];
         foreach(self::SECTIONS as $key=>[$title,$mode]){
             $enabled=$p['type']!=='monthly'||!in_array($key,['leagues','arena-summary','members','ratings'],true);
-            if($key==='ratings')$enabled=false;
+            if(in_array($key,['ratings','leaderboard'],true))$enabled=false;
             $sections[$key]=['title'=>$title,'mode'=>$mode,'enabled'=>$enabled,'note'=>$key==='opening'?'Promoters!':'','state'=>$mode==='manual'?'manual':'pending','data'=>null,'selected'=>[],'generated_at'=>null,'error'=>null];
         }
         $r=['schema'=>1,'id'=>bin2hex(random_bytes(16)),'revision'=>1,'period'=>$p,'eligibility'=>$eligibility,'title'=>'Promote to King — '.$p['label'],'sections'=>$sections,'order'=>array_keys($sections),'created_at'=>gmdate(DATE_ATOM),'updated_at'=>gmdate(DATE_ATOM)];
+        return $r;
+    }
+    public function create(array $p,string $eligibility):array {
+        $this->ensure();$r=self::template($p,$eligibility);
+        $prior=ReportPeriod::previous($p);
+        if($prior!==null)foreach($this->listing() as $candidate){
+            $cp=$candidate['period'];
+            if($cp['type']!==$prior['type']||$cp['year']!==$prior['year']||$cp['number']!==$prior['number'])continue;
+            $old=$this->get($candidate['id']);$objectives=trim((string)($old['sections']['objectives']['note']??''));
+            if($objectives!=='')$r['sections']['review']['note']="Objectives carried forward from ".$cp['label'].":\n".$objectives."\n\nAssessment: ";
+            break;
+        }
         $this->write($r);return $r;
     }
     public function get(string $id):array {
@@ -92,7 +106,7 @@ final class ReportStore {
             }unset($s);
         }
         if(isset($body['order'])){
-            $order=$body['order'];if(!is_array($order)||count($order)!==count($r['sections'])||count(array_unique($order))!==count($order)||array_diff($order,array_keys($r['sections'])))throw new \InvalidArgumentException('Invalid section order.');
+            $order=$body['order'];if(!is_array($order)||count($order)!==count($r['sections'])||array_filter($order,static fn($k)=>!is_string($k))||count(array_unique($order))!==count($order)||array_diff($order,array_keys($r['sections'])))throw new \InvalidArgumentException('Invalid section order.');
             $r['order']=array_values($order);
         }
         return $r;

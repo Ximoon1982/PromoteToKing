@@ -13,6 +13,18 @@ try{
     header('Cache-Control: private, no-store');
     if(PreviewIsolation::active()){
         if($method==='GET'&&$action==='list')json_response(200,['ok'=>true,'preview'=>true,'reports'=>[]]);
+        if($method==='GET'&&in_array($action,['preview-template','preview-section'],true)){
+            $p=ReportPeriod::make((string)($_GET['type']??''),(int)($_GET['year']??0),(int)($_GET['number']??0));
+            $eligibility=(string)($_GET['eligibility']??'current');
+            $template=ReportStore::template($p,$eligibility);
+            if($action==='preview-template')json_response(200,['ok'=>true,'report'=>$template]);
+            $key=(string)($_GET['section']??'');
+            if(!isset($template['sections'][$key])||$template['sections'][$key]['mode']==='manual')throw new InvalidArgumentException('Invalid preview section.');
+            if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+            $start=microtime(true);
+            try{$data=(new ReportDataService())->section($key,$p,$eligibility);json_response(200,['ok'=>true,'data'=>$data,'duration_seconds'=>round(microtime(true)-$start,3)]);}
+            catch(Throwable $e){error_log('CRG preview '.$key.': '.$e->getMessage());api_error(503,'PREVIEW_SOURCE_UNAVAILABLE','Preview source unavailable; no production state changed.');}
+        }
         api_error(403,'PREVIEW_READ_ONLY','Candidate preview does not access production report drafts.');
     }
     $config=p2k_tp_config();$root=FilesystemCache::runtimeRoot($config['storage']??[]).'/club-reports';

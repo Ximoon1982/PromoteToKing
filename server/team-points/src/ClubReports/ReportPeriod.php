@@ -15,6 +15,12 @@ final class ReportPeriod {
         $label=$type==='monthly'?$start->format('F Y'):($type==='quarterly'?"Q{$number} {$year}":(string)$year);
         return ['type'=>$type,'year'=>$year,'number'=>$number,'label'=>$label,'start'=>$start->format('Y-m-d'),'end'=>$end->format('Y-m-d'),'cutoff'=>min($end->format('Y-m-d'),gmdate('Y-m-d'))];
     }
+    public static function previous(array $p):?array {
+        $year=(int)$p['year'];$number=(int)$p['number']-1;
+        if($number<1){$year--;$number=['monthly'=>12,'quarterly'=>4,'annual'=>1][$p['type']];}
+        if($year<2007)return null;
+        return self::make($p['type'],$year,$number);
+    }
     public static function contains(array $p,string $date): bool {
         $date=substr($date,0,10);
         return preg_match('/^\d{4}-\d{2}-\d{2}$/D',$date)===1&&$date>=$p['start']&&$date<=$p['cutoff'];

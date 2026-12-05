@@ -4,10 +4,15 @@ require_once __DIR__.'/../server/team-points/src/ApiException.php';
 require_once __DIR__.'/../server/shared/FilesystemCache.php';
 require_once __DIR__.'/../server/team-points/src/ClubReports/ReportPeriod.php';
 require_once __DIR__.'/../server/team-points/src/ClubReports/ReportStore.php';
+require_once __DIR__.'/../server/team-points/src/ClubReports/ReportDataService.php';
 use P2K\TeamPoints\ClubReports\{ReportPeriod,ReportStore};
 function check(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
 $p=ReportPeriod::make('monthly',2024,2);check($p['start']==='2024-02-01'&&$p['end']==='2024-02-29','Leap month');check(ReportPeriod::exclusive($p)==='2024-03-01 00:00:00','Exclusive end');check(!ReportPeriod::contains($p,'2024-03-01'),'Date range');
 $q=ReportPeriod::make('quarterly',2024,4);check($q['start']==='2024-10-01'&&$q['end']==='2024-12-31','Quarter');check(ReportPeriod::make('annual',2024,1)['end']==='2024-12-31','Annual');
+check(ReportPeriod::previous(ReportPeriod::make('monthly',2024,1))['start']==='2023-12-01','Previous calendar period');
+check(\P2K\TeamPoints\ClubReports\ReportDataService::leagueOutcomeKey('loss')==='losses','League losses');
+check(\P2K\TeamPoints\ClubReports\ReportDataService::leagueOutcomeKey('unknown')===null,'Unknown result');
+$preview=ReportStore::template($p,'all');check($preview['eligibility']==='all','Pure preview template');
 $dir=sys_get_temp_dir().'/p2k-crg-'.bin2hex(random_bytes(8));$store=new ReportStore($dir);
 try{
  $r=$store->create($p,'current');check($r['revision']===1&&count($store->listing())===1,'Create/list');
@@ -19,5 +24,8 @@ try{
  $r=$store->change($r['id'],2,function($r){$r['sections']['daily']['state']='ready';$r['sections']['daily']['data']=['rows'=>[1,2]];return $r;});
  check($r['sections']['opening']['note']==='<script>escaped in DOM</script>','Generation preserves edits');
  check(is_file($dir.'/.htaccess'),'Protected store');
+ $prior=ReportPeriod::make('monthly',2024,1);$pr=$store->create($prior,'current');
+ $pr=$store->change($pr['id'],1,fn($r)=>ReportStore::edit($r,['sections'=>['objectives'=>['note'=>'Win 10 matches']]]));
+ $next=$store->create($p,'all');check(str_contains($next['sections']['review']['note'],'Win 10 matches'),'Carry forward prior objectives');
  echo "PASS: periods, report persistence, revision conflict, path validation, checkpoint isolation\n";
 }finally{foreach(scandir($dir)?:[] as $name)if(!in_array($name,['.','..'],true))unlink($dir.'/'.$name);rmdir($dir);}
