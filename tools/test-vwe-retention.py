@@ -76,6 +76,16 @@ class Test(unittest.TestCase):
         self.job("parent",103,status="failed",stage=False)
         self.job("child",102,status="failed",stage=False,parent="parent")
         self.assertEqual(self.run_gc()["removed_history"],2)
+    def test_interrupted_history_cleanup_cannot_reenable_parent_retry(self):
+        self.job("parent",103,status="failed",stage=False)
+        self.job("child",102,status="failed",stage=False,parent="parent")
+        first=self.run_gc(max_removals=1)
+        self.assertEqual(first["status"],"running")
+        self.assertFalse((self.q.jobs/"parent.json").exists())
+        self.assertTrue((self.q.jobs/"child.json").exists())
+        final=self.run_gc(NOW+60)
+        self.assertEqual(final["removed_history"],2)
+        self.assertEqual(self.q.all(),[])
     def test_no_follow_symlink_or_unknown_file(self):
         self.job("unsafe",100);self.job("unknown",99)
         for i in range(3):self.job("j"+str(i),5-i)

@@ -508,14 +508,15 @@ def maintain_retention(q,now=None,budget=8,max_removals=100):
             state={"schema":1,"status":"running","started_at":now,"next_at":0,
                    "removed_stage_groups":0,"removed_history":0,"reclaimed_bytes":0,
                    "previous_completed":state.get("last_completed"),"before":None}
-        if state.get("before") is None:
+        if state.get("before") is None and not state.get("before_unavailable"):
             try:state["before"]=retention_inventory(q,data,deadline)
             except RetentionBudget:
-                state["status"]="deferred";state["next_at"]=now+300
-                state["error"]="Storage inventory exceeded maintenance budget"
+                # A slow first inventory must not prevent subsequent cleanup.
+                state["before_unavailable"]=True;state["next_at"]=now+60
                 qmod.put(root/RETENTION_FILE,state);return state
         qmod.put(root/RETENTION_FILE,state)
         removals=0;deferred=False;warnings=[]
+        stage_ids={p.name for p in q.stage.iterdir()}
         stage_cut=now-RETENTION["stage_hours"]*3600
         history_cut=now-RETENTION["history_days"]*86400
         # The newest three per widget are always kept; all other staged
@@ -524,7 +525,7 @@ def maintain_retention(q,now=None,budget=8,max_removals=100):
             if time.monotonic()>=deadline or removals>=max_removals:deferred=True;break
             rid=j["request_id"]
             age=max(j["created_at"],j.get("updated_at",j["created_at"]))
-            if rid in whole or age>=stage_cut:continue
+            if rid not in stage_ids or rid in whole or age>=stage_cut:continue
             for w in j["staged"]:
                 if time.monotonic()>=deadline or removals>=max_removals:deferred=True;break
                 if (rid,w) in stages:continue
@@ -538,7 +539,8 @@ def maintain_retention(q,now=None,budget=8,max_removals=100):
                         state["reclaimed_bytes"]+=n
                     path.rmdir()
                     parent=path.parent
-                    if not any(parent.iterdir()):parent.rmdir()
+                    if not any(parent.iterdir()):
+                        parent.rmdir();stage_ids.discard(rid)
                     state["removed_stage_groups"]+=1;removals+=1
                     qmod.put(root/RETENTION_FILE,state)
                 except (qmod.Invalid,OSError) as e:
@@ -550,7 +552,7 @@ def maintain_retention(q,now=None,budget=8,max_removals=100):
             for j in jobs:
                 rid=j["request_id"];path=q.stage/rid
                 age=max(j["created_at"],j.get("updated_at",j["created_at"]))
-                if age>=history_cut or path.exists() or path.is_symlink():keep.add(rid)
+                if age>=history_cut or rid in stage_ids:keep.add(rid)
             links=[(j["request_id"],qmod.request_id(j["retry_of"])) for j in jobs if j.get("retry_of")]
             changed=True
             while changed:
@@ -559,26 +561,30 @@ def maintain_retention(q,now=None,budget=8,max_removals=100):
                 for a,b in links:
                     if (a in keep or b in keep) and not (a in keep and b in keep):
                         keep.update((a,b));changed=True
-            # Delete children before parents. If interrupted, a parent with a
-            # retained child cannot become spuriously eligible for retry.
+            # Delete parents before children. If interrupted, no retained
+            # parent can become spuriously eligible for another retry merely
+            # because its child was expired first. Protected chains stay whole.
             if not deferred:
-                for j in reversed(jobs):
+                for j in jobs:
                     if time.monotonic()>=deadline or removals>=max_removals:deferred=True;break
                     rid=j["request_id"]
                     if rid in keep:continue
                     path=q.jobs/(rid+".json")
                     try:
-                        # Keep the parent if a child could not be removed.
-                        if any(b==rid and (q.jobs/(a+".json")).exists() for a,b in links):continue
+                        # If a parent could not be deleted, retain its child.
+                        # A missing parent after an interrupted pass is safe.
+                        parent=j.get("retry_of")
+                        if parent and (q.jobs/(qmod.request_id(parent)+".json")).exists():continue
                         n=path.stat().st_size;path.unlink()
                         state["reclaimed_bytes"]+=n;state["removed_history"]+=1;removals+=1
                         qmod.put(root/RETENTION_FILE,state)
                     except OSError as e:
                         if len(warnings)<10:warnings.append(str(e)[:180])
         state["warnings"]=warnings
-        try:state["storage"]=retention_inventory(q,data,deadline)
+        try:
+            state["storage"]=retention_inventory(q,data,deadline)
+            state["measured_at"]=time.time()
         except RetentionBudget:deferred=True
-        state["measured_at"]=now if not deferred else state.get("measured_at")
         if deferred:
             state["status"]="running";state["next_at"]=now+60
         else:

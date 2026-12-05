@@ -52,6 +52,7 @@ jobs:
           php -l server/widgets/public/video-queue.php
           php tools/test-vwe-admin.php
           php tools/test-vwe-schedule-admin.php
+          php tools/test-vwe-retention-admin.php
           node --check assets/js/admin/vwe-admin.js
           node tools/test-vwe-admin-routing.cjs
           python3 tools/test-vwe-route-surface.py
