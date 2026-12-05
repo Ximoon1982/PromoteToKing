@@ -1,0 +1,9 @@
+# Club Reports Generator — 2.16.4
+
+Administration → Team → Club Reports Generator. Monthly, quarterly and annual drafts share the same Green-only sources. Each generated section is a durable checkpoint; failed queries preserve earlier data and editorial notes. Stop after the active section and resume pending/failed work. Report dates are UTC and current periods use a fixed cutoff captured on creation. Eligibility is chosen explicitly at creation (current membership at generation, or all recorded contributors). The latter is not a reconstructed historical roster.
+
+Drafts live in protected runtime_dir/club-reports with revision conflicts and atomic file replacement; the production draft store is inaccessible in candidate preview. No cron, schema migration, acquisition or publication is started. The Team card is available in both dashboard modes.
+
+Daily leaderboard uses canonical Member Insights, five-point minimum, net-wins tie break, and first 32 qualifying candidates in monthly reports. MCA rankings use Arena Insights with 20-point minimum. Team Insights, finished league matches, roster events/daily snapshots, trophies, tournament archive and Green Recruitment Radar supply additional sections. Current rating/country snapshot is explicitly optional and never presented as historical. Arena date precision and missing tournament dates are disclosed. Objectives, news, vote chess and previous report links are editable manually.
+
+Export HTML or formatted clipboard; ZIP contains HTML, structured data and PNG chart files. Chart placeholders in HTML must be replaced with images uploaded through the Chess.com editor. No automatic posting or external chart hosting. Historical rating snapshots, a full external league standings engine, trophy artwork archival and automatic objective carry-forward are not included in this initial implementation. Production coverage must be verified by generating reports after promotion. 

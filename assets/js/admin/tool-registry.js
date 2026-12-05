@@ -25,6 +25,7 @@ const tools = [
 { category: "players", icon: "♜", title: "Live ranks computation", description: "Upload CSV source files for MCAs, process scores and review possible renamed accounts.", adminTool: "live-ranks" },
 { category: "opponents", icon: "↻", title: "Opponent maintenance", description: "Refresh club names, detect renamed or disabled opponents and apply confirmed opponent metadata updates.", path: "TeamPointsAdmin.html?tab=opponents" },
 { category: "opponents", icon: "◇", title: "Opponent intelligence profiles", description: "Review recurring opponent frequency, outcomes, current overlap, recency and historical win rates.", adminTool: "intelligence", adminContext: "opponents" },
+{ category: "team", icon: "▤", title: "Club Reports Generator", description: "Generate and edit periodic announcements using historical club statistics.", path: "assets/admin/club-reports.html" },
 { category: "team", icon: "♛", title: "Tournament management", description: "Refresh, reinitialize and validate the tournament and podium archive.", path: "TournamentManagement.html" },
 { category: "team", icon: "▤", title: "League and season centre", description: "Review database-backed league records, seasons, Club Points, boards and opponent history.", path: "LeagueSeasonCenter.html" },
 { category: "team", icon: "☰", title: "Administration center", description: "Open the classic interface for logs, diagnostics and tracked-match management.", classic: true },

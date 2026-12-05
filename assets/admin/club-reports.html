@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Club Reports Generator — P2K</title>
+<script src="/assets/js/site-config.js?v=p2k-2.15.10-traffic-activity-1"></script>
+<script src="/assets/js/shared/tab-activity.js?v=2.11.5-bf6a828490f57"></script>
+<script src="/assets/js/shared/api-cache.js?v=2.11.5-bf6a828490f57"></script>
+<script src="/assets/js/shared/api-request-semantics.js?v=2.11.5-bf6a828490f57"></script><script src="/assets/js/shared/api-oauth-context.js?v=2.11.5-bf6a828490f57"></script><script src="/assets/js/shared/api-transport.js?v=2.11.5-bf6a828490f57"></script><script src="/assets/js/shared/api-request-coordinator.js?v=2.11.5-bf6a828490f57"></script><script src="/assets/js/shared/api-client.js?v=2.11.5-bf6a828490f57"></script>
+<script defer src="/assets/js/shared/real-oauth.js?v=2.11.5-bf6a828490f57"></script>
+<script src="/assets/js/shared/team-points-client.js?v=2.11.5-bf6a828490f57"></script>
+<script src="/assets/js/shared/simulated-oauth.js?v=2.11.5-bf6a828490f57"></script><script defer src="/assets/js/shared/authenticated-member-refresh.js?v=2.11.5-bf6a828490f57"></script>
+<script src="/assets/js/shared/embedded-page.js?v=2.11.5-bf6a828490f57"></script>
+<link rel="stylesheet" href="/assets/css/admin-embedded.css">
+<link rel="stylesheet" href="/assets/css/club-reports.css?v=2.16.4-1">
+<script defer src="/assets/js/admin/club-reports.js?v=2.16.4-1"></script>
+
+</head><body><main class="crg">
+<header><a href="/ui-v2.html?view=admin&amp;adminCategory=team">← Administration</a><h1>Club Reports Generator</h1><p>Monthly · Quarterly · Annual — Green analytics and editorial review</p></header>
+<p id="crgStatus" role="status" aria-live="polite">Connecting to administration…</p>
+<section><h2>Create a report</h2><form id="crgCreate" class="crg-controls">
+<label>Type <select id="crgType"><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="annual">Annual</option></select></label>
+<label>Year <input id="crgYear" type="number" min="2007" required></label>
+<label>Period <select id="crgNumber"></select></label>
+<label>Contributor eligibility <select id="crgEligibility"><option value="current">Current members</option><option value="all">All recorded contributors</option></select></label>
+<button type="submit">Create draft</button></form>
+<p class="crg-muted">Historical scoring dates are UTC. Recruitment uses current data. No automatic posting.</p>
+<h2>Saved reports</h2><div class="crg-controls"><select id="crgHistory" aria-label="Saved reports"></select><button id="crgOpen" type="button">Open</button><button id="crgRefresh" type="button">Refresh list</button></div></section>
+<section id="crgEditor" hidden><h2>Draft</h2><label>Report title <input id="crgTitle" maxlength="300"></label><p id="crgPeriod"></p>
+<div class="crg-controls"><button id="crgSave" type="button">Save edits</button><button id="crgGenerate" type="button">Generate pending / retry failed</button><button id="crgStop" type="button" disabled>Stop after current section</button><button id="crgReload" type="button">Reload saved draft</button></div>
+<progress id="crgProgress" max="1" value="0" aria-label="Report generation progress"></progress><p id="crgProgressText" aria-live="polite"></p>
+<div id="crgSections"></div></section>
+<section id="crgOutput" hidden><h2>Publication preview</h2><p id="crgExportWarning"></p><div class="crg-controls"><button id="crgCopyHTML" type="button">Copy HTML</button><button id="crgCopyRich" type="button">Copy formatted</button><button id="crgDownload" type="button">Download HTML</button><button id="crgZip" type="button">Download ZIP (HTML + data + PNG charts)</button></div><article id="crgPreview"></article></section>
+</main></body></html>
