@@ -4,6 +4,7 @@
 window.P2K_DASHBOARD_MODULES = window.P2K_DASHBOARD_MODULES || {};
 window.P2K_DASHBOARD_MODULES.adminTools = Object.freeze({create(context) {
 const { byId, integratedAdminHref, preservedURL, config } = context;
+const v3 = new URLSearchParams(location.search).get("ui") === "v3";
 const tools = [
 { category: "matches", icon: "♟", title: "Match Assistant", description: "Find suitable open matches with the existing smart filters and detailed analysis.", route: "find" },
 { category: "matches", icon: "◷", title: "Upcoming Matches", description: "Analyze registration, lineups, recruitment needs and player availability.", route: "upcoming" },
@@ -28,6 +29,7 @@ const tools = [
 { category: "team", icon: "▤", title: "League and season centre", description: "Review database-backed league records, seasons, Club Points, boards and opponent history.", path: "LeagueSeasonCenter.html" },
 { category: "team", icon: "☰", title: "Administration center", description: "Open the classic interface for logs, diagnostics and tracked-match management.", classic: true },
 { category: "opponents", icon: "⇄", title: "Challenge Assistant", description: "Check opponent clubs and prepare challenge or rematch opportunities.", route: "challenges" },
+{ category: "monitoring", icon: "▶", title: "Video Widget Engine", description: "Manage video generation requests, monitor GitHub activity and preview qualified staged widgets.", path: "assets/admin/video-widget-engine.html" },
 { category: "monitoring", icon: "⌘", title: "Scheduled task control", description: "Start, resume, pause and inspect every CRON-compatible task through the shared gateway and unified task registry.", adminTool: "tasks" },
 { category: "monitoring", icon: "≡", title: "Task logs", description: "Review the retained match, database and tournament scheduled-task execution log.", adminTool: "logs" },
 { category: "monitoring", icon: "⚙", title: "Runtime diagnostics", description: "Open API, cache, scheduler and browser diagnostics.", adminTool: "diagnostics" },
@@ -46,7 +48,7 @@ const categoryLabels = { matches: "Matches", players: "Players", team: "Team", o
 function publicPageHref(page, extra = {}) {
 const url=preservedURL("ui-v2.html");
 ["view","adminCategory","adminDetail","adminDetailTab","adminTool","adminContext","adminToolTab","assistant","assistantFilter"].forEach(key=>url.searchParams.delete(key));
-url.searchParams.set("ui","v2");url.searchParams.set("page",page||"dashboard");
+url.searchParams.set("ui",v3?"v3":"v2");url.searchParams.set("page",page||"dashboard");
 Object.entries(extra).forEach(([key,value])=>{if(value!=null&&String(value)!=="")url.searchParams.set(key,String(value))});
 return url.href;
 }
@@ -139,7 +141,7 @@ function loadEventsShowcaseV2122() {
 if (document.getElementById("p2kEventsShowcaseV2122")) return;
 const script = document.createElement("script");
 script.id = "p2kEventsShowcaseV2122";
-script.src = "assets/js/admin/events-showcase-v2122.js?v=p2k-2.15.11-showcase-intl-1";
+script.src = "assets/js/admin/events-showcase-v2122.js?v=p2k-2.15.11-showcase-intl-1"+(v3?"-ui-v3-1":"");
 script.defer = true;
 document.head.appendChild(script);
 }
@@ -148,7 +150,7 @@ function loadWidgetManagementV2153(){
   if(document.getElementById("p2kWidgetsManagementV2153"))return;
   const script=document.createElement("script");
   script.id="p2kWidgetsManagementV2153";
-  script.src="assets/js/admin/widgets-v2153.js?v=p2k-2.16.2-lppm-progress-4";
+  script.src="assets/js/admin/widgets-v2153.js?v=p2k-2.16.3-video-poc-4"+(v3?"-ui-v3-1":"");
   script.defer=true;
   document.head.appendChild(script);
 }

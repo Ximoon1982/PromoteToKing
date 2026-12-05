@@ -6,7 +6,7 @@ const arenaRows = document.getElementById("pmArenaRows");
 const arenaSeparator = document.getElementById("pmArenaDailySeparator");
 const arenaGap = document.getElementById("pmArenaDailyGap");
 let matches = []; let arenaConfig = []; let filter = "league"; let arenaTimer = 0; let arenaCleanupPending = false; let hydratePromises = new Map();
-async function loadState(){ const response=await fetch("api.php?action=state",{credentials:"same-origin",cache:"no-store"}); const payload=await response.json().catch(()=>({})); if(!response.ok||payload?.ok===false) throw new Error(payload?.error?.message||`HTTP ${response.status}`); return payload; }
+async function loadState(){ const response=await fetch("api.php?action=state"+(document.body.dataset.ui==="v3"?"&ui=v3":""),{credentials:"same-origin",cache:"no-store"}); const payload=await response.json().catch(()=>({})); if(!response.ok||payload?.ok===false) throw new Error(payload?.error?.message||`HTTP ${response.status}`); return payload; }
 function chooseDefault() {
 if (matches.some(m => m.category === "league")) return "league";
 if (matches.some(m => m.category === "friendly")) return "friendly";

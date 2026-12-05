@@ -15,7 +15,8 @@ if($preview) {
     try { Auth::requireAdmin(); }
     catch(Throwable $e) { http_response_code(403); exit('Administrator preview requires authentication.'); }
 }
-$store=new WidgetConfigStore(root_dir());
+$v3 = ($_GET['ui'] ?? '') === 'v3';
+$store=new WidgetConfigStore(root_dir(), $v3);
 $published=(bool)($store->get('administrator')['enabled']??false);
 if(!$published&&!$preview){ http_response_code(404);exit('Club Operations widget not published.'); }
 if(isset($_GET['action'])){http_response_code(404);exit('Unknown widget display action.');}
@@ -39,7 +40,7 @@ header("Content-Security-Policy: frame-ancestors 'self' https://www.chess.com ht
 </head>
 <body data-widget="administrator">
 <main class="p2kw-root"><section class="p2kw-panel">
-<header class="p2kw-head"><h1>Club Operations</h1><span class="p2kw-status" id="awStatus">PUBLIC</span></header>
+<header class="p2kw-head"><h1><?=$v3 ? htmlspecialchars((string)$store->get('administrator')['title'], ENT_QUOTES) : 'Club Operations'?></h1><span class="p2kw-status" id="awStatus">PUBLIC</span></header>
 <nav class="aw-tabs" role="tablist" aria-label="Club operations views">
 <button type="button" data-aw-tab="actions" aria-selected="true">Actions</button>
 <button type="button" data-aw-tab="matches" aria-selected="false">Matches</button>

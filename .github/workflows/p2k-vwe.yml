@@ -3,7 +3,7 @@ run-name: VWE ${{ inputs.request_id || github.sha }}
 on:
   push:
     branches: ['feature/club-progress-video-poc']
-    paths: ['.github/workflows/p2k-vwe.yml','tools/vwe-generate.py']
+    paths: ['.github/workflows/p2k-vwe.yml','tools/vwe-generate.py','tools/vwe-prepare-renderer.sh']
   workflow_dispatch:
     inputs:
       widgets:
@@ -22,12 +22,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 22
     steps:
-      - name: Require qualified feature branch
+      - name: Require feature branch or immutable renderer ref
         env:
           REF_NAME: ${{ github.ref_name }}
+          HEAD_SHA: ${{ github.sha }}
         run: |
-          test "$REF_NAME" = "feature/club-progress-video-poc" || { echo "Dispatch this workflow with ref feature/club-progress-video-poc"; exit 1; }
-      - uses: actions/checkout@v4
+          test "$REF_NAME" = "feature/club-progress-video-poc" || test "$REF_NAME" = "vwe-render/$HEAD_SHA" || { echo "Unqualified rendering ref"; exit 1; }
+      - uses: actions/checkout@v5
       - name: Validate selection and renderer syntax
         env:
           WIDGETS: ${{ inputs.widgets || 'all' }}
@@ -49,46 +50,47 @@ jobs:
           m.selection(os.environ['WIDGETS'])
           assert re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}',os.environ['REQUEST_ID'])
           PY
-      - name: Install shared rendering environment
-        run: |
-          python3 -m pip install --break-system-packages playwright pillow
-          python3 -m playwright install --with-deps chromium
-          sudo apt-get update -qq
-          sudo apt-get install -y ffmpeg
+      - name: Restore verified FFmpeg archive cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/p2k-vwe/ffmpeg-8.1.4.tar.xz
+          key: vwe-ffmpeg-linux-x64-e832b4561680cc0980dbeac8f02c6dcdb5a1a5f97ae8f9ea689df280603bc826
+      - name: Probe and prepare shared rendering environment
+        run: bash tools/vwe-prepare-renderer.sh
       - name: Render and qualify requested widgets
         env:
           WIDGETS: ${{ inputs.widgets || 'all' }}
           REQUEST_ID: ${{ inputs.request_id || github.run_id }}
         run: python3 -u tools/vwe-generate.py --widgets "$WIDGETS" --request-id "$REQUEST_ID" --output vwe-dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always() && hashFiles('vwe-dist/club-progress/manifest.json') != ''
         with:
           name: vwe-club-progress-${{ github.run_attempt }}
           path: vwe-dist/club-progress/
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always() && hashFiles('vwe-dist/trophy-spotlight/manifest.json') != ''
         with:
           name: vwe-trophy-spotlight-${{ github.run_attempt }}
           path: vwe-dist/trophy-spotlight/
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always() && hashFiles('vwe-dist/hall-of-fame/manifest.json') != ''
         with:
           name: vwe-hall-of-fame-${{ github.run_attempt }}
           path: vwe-dist/hall-of-fame/
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always() && hashFiles('vwe-dist/competition/manifest.json') != ''
         with:
           name: vwe-competition-${{ github.run_attempt }}
           path: vwe-dist/competition/
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always() && hashFiles('vwe-dist/report.json') != ''
         with:
           name: vwe-report-${{ github.run_attempt }}

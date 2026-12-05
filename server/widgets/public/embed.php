@@ -16,7 +16,10 @@ $theme=trim((string)($_GET['theme']??'auto'));
 if(!in_array($theme,['dark','light','auto'],true))$theme='auto';
 $preview=(string)($_GET['preview']??'')==='1';
 if($preview){try{Auth::requireAdmin();}catch(Throwable $e){http_response_code(403);exit('Administrator preview requires authentication');}}
-$store=new WidgetConfigStore(root_dir());
+$v3 = ($_GET['ui'] ?? '') === 'v3';
+$v3Size=trim((string)($_GET['size']??''));
+if(!preg_match('/^[1-8]x(?:[1-9]|1\d|20)$/D',$v3Size))$v3Size='';
+$store=new WidgetConfigStore(root_dir(), $v3);
 $settings=$store->get($widget);
 // Publishing Competition also makes its two composed child views available,
 // even when their independent standalone widgets are unpublished.
@@ -44,7 +47,34 @@ header('Cache-Control: private, no-cache, max-age=30');
 /* The parent Competition header already displays the title and LIVE state. */
 .p2kw-head{display:none!important}
 </style><?php endif; ?>
-</head><body data-widget="<?=htmlspecialchars($widget,ENT_QUOTES)?>" data-preview="<?=($preview||$viaCompetition)?'1':'0'?>">
+<?php if ($v3): ?><style>
+.p2kw-root{width:100%;max-width:none}.p2kw-panel{border:0;box-shadow:none;padding:6px;border-radius:8px}.p2kw-head,.p2kw-foot{display:none!important}.p2kw-content{overflow-y:auto!important;overflow-x:hidden!important;scrollbar-width:none}.p2kw-progress-chart{max-width:100%;margin-inline:auto}
+body[data-widget="hall-of-fame"][data-size="2x3"] .p2kw-content,body[data-widget="club-progress"] .p2kw-content,body[data-widget="trophy-spotlight"] .p2kw-content{overflow:hidden!important}
+body[data-widget="trophy-spotlight"] .p2kw-panel{padding:4px}
+body[data-widget="trophy-spotlight"] .p2kw-content{display:flex;flex-direction:column;gap:3px}
+body[data-widget="trophy-spotlight"] .p2kw-trophy-slot{display:flex;flex:1 1 auto;min-height:0;flex-direction:column;gap:3px}
+body[data-widget="trophy-spotlight"] .p2kw-trophy-stage{display:grid;grid-template-columns:24px minmax(0,1fr) 24px;align-items:stretch;gap:3px;flex:1 1 auto;min-height:0}
+body[data-widget="trophy-spotlight"] .p2kw-trophy{width:100%;height:auto;min-height:0;flex:1 1 auto;aspect-ratio:auto;margin:0}
+body[data-widget="trophy-spotlight"] .p2kw-trophy-nav{align-self:center;min-height:30px;border:1px solid var(--border);border-radius:7px;background:var(--low);color:var(--gold);font-size:20px;font-weight:900;padding:2px 3px}
+body[data-widget="trophy-spotlight"] .p2kw-trophy-meta{display:flex;align-items:center;gap:6px;min-width:0;flex:0 0 auto;font-size:9px;line-height:1.2}
+body[data-widget="trophy-spotlight"] .p2kw-trophy-meta strong{min-width:0;flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text);font-size:10px}
+body[data-widget="trophy-spotlight"] .p2kw-trophy-meta time{flex:0 0 auto;white-space:nowrap;color:var(--muted)}
+body[data-widget="trophy-spotlight"] .p2kw-trophy-meta a{flex:0 0 auto;color:var(--gold);white-space:nowrap;text-decoration:none}
+body[data-widget="trophy-spotlight"] .p2kw-trophy-page-count{align-self:center;flex:0 0 auto;color:var(--muted);font-size:8px;line-height:1}
+body[data-widget="trophy-spotlight"][data-size="2x4"] .p2kw-trophy-stack{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;gap:4px}
+body[data-widget="trophy-spotlight"][data-size="2x4"] .p2kw-trophy-stack .p2kw-trophy-slot{min-height:0}
+body[data-widget="trophy-spotlight"][data-size="4x3"] .p2kw-trophy-duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));flex:1 1 auto;min-height:0;gap:8px}
+body[data-widget="trophy-spotlight"][data-size="4x3"] .p2kw-trophy-slot .p2kw-trophy{max-width:none}
+body[data-widget="trophy-spotlight"] .p2kw-toolbar{margin:2px 0 0}
+body[data-widget="club-pulse"] .p2kw-content{display:flex;flex-direction:column}
+body[data-widget="club-pulse"] .p2kw-total-row{flex:0 0 auto}
+body[data-widget="club-pulse"] .p2kw-line{height:auto!important;min-height:105px;flex:1 1 auto;margin:3px 0;max-width:none}
+body[data-widget="club-pulse"] .p2kw-seg{margin:3px 0;padding:1px}
+body[data-widget="club-pulse"] .p2kw-metric-grid{margin-top:3px;gap:3px}
+body[data-widget="club-pulse"] .p2kw-metric-grid{flex:0 0 auto}
+body[data-widget="club-pulse"] .p2kw-metric{padding:4px 2px}
+</style><?php endif; ?>
+</head><body data-widget="<?=htmlspecialchars($widget,ENT_QUOTES)?>" data-preview="<?=($preview||$viaCompetition)?'1':'0'?>"<?=$v3 ? ' data-ui="v3"'.($v3Size!==''?' data-size="'.htmlspecialchars($v3Size,ENT_QUOTES).'"':'') : ''?>>
 <main class="p2kw-root" id="p2kwRoot" aria-live="polite">
 <?php if(!$published&&!$preview): ?>
 <div class="p2kw-unavailable">Widget not published</div>
@@ -55,14 +85,14 @@ header('Cache-Control: private, no-cache, max-age=30');
 <?php if($published||$preview): ?>
 <?php if(!$competitionChild): ?><script src="../../../assets/js/shared/traffic-analytics.js?v=2.15.10-widgets-activity-1" data-p2k-traffic-analytics data-p2k-widget-collector defer></script><?php endif; ?>
 <?php if($widget==='competition'): ?>
-<script src="../../../assets/js/widgets/p2k-competition-v2159.js?v=p2k-2159-competition-3" defer></script>
+<script src="../../../assets/js/widgets/p2k-competition-v2159.js?v=p2k-2159-competition-3<?=$v3 ? '-ui-v3-1' : ''?>" defer></script>
 <?php elseif($widget==='recruitment-radar'): ?>
 <script src="../../../assets/js/shared/recruitment-lineup-core.js?v=p2k-2159-rivalry-green-1" defer></script>
-<script src="../../../assets/js/widgets/p2k-recruitment-radar-v2159.js?v=p2k-2.15.10-local-time-1" defer></script>
+<script src="../../../assets/js/widgets/p2k-recruitment-radar-v2159.js?v=p2k-2.15.10-local-time-1<?=$v3 ? '-ui-v3-1' : ''?>" defer></script>
 <?php elseif($widget==='rivalry-spotlight'): ?>
-<script src="../../../assets/js/widgets/p2k-rivalry-v2159.js?v=p2k-2159-rival-linked-2" defer></script>
+<script src="../../../assets/js/widgets/p2k-rivalry-v2159.js?v=p2k-2159-rival-linked-2<?=$v3 ? '-ui-v3-1' : ''?>" defer></script>
 <?php elseif(in_array($widget,['player-spotlight','tournament-winners','hall-of-fame'],true)): ?>
-<script src="../../../assets/js/widgets/p2k-spotlight-v2159.js?v=p2k-2159-hof-profile-labels-1" defer></script>
+<script src="../../../assets/js/widgets/p2k-spotlight-v2159.js?v=p2k-2159-hof-profile-labels-1<?=$v3 ? '-ui-v3-2' : ''?>" defer></script>
 <?php else: ?>
 <?php if($widget==='club-progress'):
 // Chart scripts are cached as immutable for one year by PublicRouter.php.
@@ -74,7 +104,7 @@ $progressChartVersion=is_string($progressChartSha)&&preg_match('/^[a-f0-9]{64}$/
 ?>
 <script src="../../../assets/js/widgets/p2k-progress-chart-v2159.js?v=<?=rawurlencode($progressChartVersion)?>" defer></script>
 <?php endif; ?>
-<script src="../../../assets/js/widgets/p2k-embed-v2153.js?v=p2k-2159-progress-square-2<?=$widget==='club-progress'?'-lppm-2':''?>" defer></script>
+<script src="../../../assets/js/widgets/p2k-embed-v2153.js?v=p2k-2159-progress-square-2<?=$widget==='club-progress'?'-lppm-2':''?><?=$v3 ? '-ui-v3-4' : ''?>" defer></script>
 <?php endif; ?>
 <?php endif; ?>
 </body></html>

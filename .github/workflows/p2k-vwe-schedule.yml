@@ -1,0 +1,75 @@
+name: VWE 5B scheduling core qualification
+on:
+  push:
+    branches: ['feature/club-progress-video-poc']
+    paths: ['tools/vwe-schedule.py','tools/vwe-sources.py','tools/test-vwe-schedule.py','.github/workflows/p2k-vwe-schedule.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47377603343
+          name: vwe-source-probe
+          path: fixtures
+      - name: Validate scheduling projections and persistence
+        run: |
+          python3 -m py_compile tools/vwe-{queue,pump,schedule,sources}.py tools/test-vwe-schedule.py
+          bash -n tools/vwe-pump.sh
+          VWE_SOURCE_FIXTURE="$PWD/fixtures/source-probe.json" python3 tools/test-vwe-schedule.py
+      - name: Live observe-only source qualification
+        run: |
+          mkdir -m 700 observation
+          umask 077
+          git rev-parse HEAD > observation/trusted-head
+          python3 -u tools/vwe-schedule.py --root "$PWD/observation" tick
+          python3 - "$PWD/observation" <<'PY'
+          import json,sys,pathlib
+          p=pathlib.Path(sys.argv[1])
+          s=json.loads((p/'schedule-state.json').read_text())
+          assert not list((p/'jobs').glob('*.json'))
+          assert s['activity']['done']==4,s
+          assert all(s['widgets'][w]['decision'].startswith('would-generate') for w in s['widgets']),s
+          print('PASS: all four observed, no jobs dispatched')
+          for row in s['widgets'].values():row['next_check']=0
+          (p/'schedule-state.json').write_text(json.dumps(s))
+          PY
+          python3 -u tools/vwe-schedule.py --root "$PWD/observation" tick
+          python3 - "$PWD/observation" <<'PY'
+          import json,sys,pathlib
+          p=pathlib.Path(sys.argv[1]);s=json.loads((p/'schedule-state.json').read_text())
+          assert not list((p/'jobs').glob('*.json'))
+          assert s['activity']['done']==4,s
+          assert all(s['widgets'][w]['decision']!='source-error' for w in s['widgets']),s
+          print('PASS: repeated observation remains read-only')
+          PY
+      - name: Build private worker package
+        run: |
+          mkdir -p dist/package
+          cp tools/vwe-queue.py tools/vwe-pump.sh tools/vwe-schedule.py tools/vwe-sources.py docs/vwe-schedule.md dist/package/
+          git rev-parse HEAD > dist/package/TRUSTED_HEAD
+          cd dist/package
+          sha256sum vwe-queue.py vwe-pump.sh vwe-schedule.py vwe-sources.py vwe-schedule.md TRUSTED_HEAD > SHA256SUMS
+          zip -q ../vwe-schedule-core.zip vwe-queue.py vwe-pump.sh vwe-schedule.py vwe-sources.py vwe-schedule.md TRUSTED_HEAD SHA256SUMS
+          cd ..
+          sha256sum vwe-schedule-core.zip > SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        with:
+          name: vwe-schedule-core
+          path: |
+            dist/vwe-schedule-core.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v6
+        if: always() && hashFiles('observation/schedule-state.json') != ''
+        with:
+          name: vwe-schedule-observation
+          path: observation/schedule-state.json
+          retention-days: 7

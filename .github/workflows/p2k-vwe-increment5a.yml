@@ -1,0 +1,72 @@
+name: VWE 5A queue acceleration and source qualification
+on:
+  push:
+    branches: ['feature/club-progress-video-poc']
+    paths: ['tools/vwe-pump.py','tools/test-vwe-pump.py','tools/vwe-pump.sh','tools/vwe-source-probe.py','.github/workflows/p2k-vwe-increment5a.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify-pump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47365827822
+          name: vwe-report-1
+          path: fixtures/report
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47365827822
+          name: vwe-hall-of-fame-1
+          path: fixtures/hall
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47365827822
+          name: vwe-competition-1
+          path: fixtures/competition
+      - name: Test original queue and accelerated driver
+        run: |
+          python3 -m py_compile tools/vwe-queue.py tools/vwe-pump.py tools/test-vwe-queue.py tools/test-vwe-pump.py
+          bash -n tools/vwe-pump.sh
+          VWE_FIXTURES="$PWD/fixtures" python3 tools/test-vwe-queue.py
+          VWE_FIXTURES="$PWD/fixtures" python3 tools/test-vwe-pump.py
+      - name: Build private worker package
+        run: |
+          mkdir -p dist/package
+          cp tools/vwe-pump.py tools/vwe-pump.sh tools/test-vwe-pump.py dist/package/
+          cp docs/vwe-increment5a.md dist/package/
+          git rev-parse HEAD > dist/package/TRUSTED_HEAD
+          sha256sum tools/vwe-queue.py | cut -d' ' -f1 > dist/package/BASE_QUEUE_SHA256
+          cd dist/package
+          sha256sum vwe-pump.py vwe-pump.sh test-vwe-pump.py vwe-increment5a.md TRUSTED_HEAD BASE_QUEUE_SHA256 > SHA256SUMS
+          zip -q ../vwe-increment5a.zip vwe-pump.py vwe-pump.sh test-vwe-pump.py vwe-increment5a.md TRUSTED_HEAD BASE_QUEUE_SHA256 SHA256SUMS
+          cd ..
+          sha256sum vwe-increment5a.zip > SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        with:
+          name: vwe-increment5a
+          path: |
+            dist/vwe-increment5a.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+  observe-sources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - name: Observe actual public widget inputs
+        run: python3 -u tools/vwe-source-probe.py --output source-probe.json
+      - uses: actions/upload-artifact@v6
+        if: always() && hashFiles('source-probe.json') != ''
+        with:
+          name: vwe-source-probe
+          path: source-probe.json
+          if-no-files-found: error
+          retention-days: 7

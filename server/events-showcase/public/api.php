@@ -100,7 +100,7 @@ function p2k_events_showcase_catalog(?array $matchIds = null, bool $includeStart
     return $rows;
 }
 
-$store = new EventsShowcaseStore(root_dir());
+$store = new EventsShowcaseStore(root_dir(), ($_GET['ui'] ?? '') === 'v3');
 $action = trim((string)($_GET['action'] ?? 'state'));
 $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
 

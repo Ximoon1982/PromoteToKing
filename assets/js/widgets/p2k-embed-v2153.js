@@ -75,33 +75,42 @@
       const score=t=>{const txt=String(t.id||t.title||'')+'|'+day;let hash=2166136261;for(let i=0;i<txt.length;i++)hash=Math.imul(hash^txt.charCodeAt(i),16777619);return hash>>>0;};
       selected=[...selected].sort((a,b)=>score(a)-score(b));
     }
-    let index=0;
-    const draw=()=>{const t=selected[index];
-      // The Gallery's authoritative artwork URL is the stored media ID,
-      // not the legacy vignette URL. Try managed artwork first and fall back
-      // to the alternate slot/external URLs in case an old record has moved.
+    if(document.body.dataset.ui!=='v3'){
+      let index=0;
+      const drawLegacy=()=>{const t=selected[index];
+        const media=id=>id?new URL('server/trophy-gallery/public/media.php?id='+encodeURIComponent(id),ROOT).href:'';
+        const historical={'owl-2024-swiss4all':'owl-2024-swiss4all.jpg','owl-2024-grand-prix-candidates':'owl-2024-grand-prix-candidates.png','owl-2024-vote-g1':'owl-2024-vote-g1.png','owl-2024-classic-u1700':'owl-2024-classic-u1700.png','pcl-super-bingo-2025':'pcl-super-bingo-2025.png','tcmac-centurion-s4':'tcmac-centurion-s4.png','club-wars-galactic-conflict':'club-wars-galactic-conflict.png'};
+        const legacy=historical[t.id]?new URL('assets/trophy-gallery/legacy-r4/'+historical[t.id],ROOT).href:'';
+        const art=[media(t.vignette_media_id),link(t.vignette_url),media(t.modal_media_id),link(t.modal_url),legacy].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i);
+        const title=t.title||t.competition||'Trophy',badge=t.award_date?date(t.award_date+'T12:00:00Z'):'Achievement';
+        const galleryUrl=new URL('trophies/',ROOT);if(t.id)galleryUrl.searchParams.set('trophyId',String(t.id));
+        const safeLink=t.id?galleryUrl.href:link(t.award_page||t.competition_page||'');
+        main.innerHTML=`<div class="p2kw-label p2kw-center">${esc(t.league||t.competition||'Club achievement')}</div><div class="p2kw-trophy">${art.length?`<img src="${esc(art[0])}" data-trophy-image alt="${esc(title)}" loading="lazy">`:'<span class="p2kw-trophy-fallback" aria-hidden="true">🏆</span>'}</div><div class="p2kw-trophy-name">${esc(title)}</div><div class="p2kw-small p2kw-center">${esc(badge)}</div><div class="p2kw-toolbar"><button type="button" data-prev aria-label="Previous trophy">‹</button><span class="p2kw-small">${index+1} / ${selected.length}</span><button type="button" data-next aria-label="Next trophy">›</button></div>${safeLink?`<div class="p2kw-center" style="margin-top:8px"><a class="p2kw-action" href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">View achievement</a></div>`:''}`;
+        const image=main.querySelector('[data-trophy-image]');
+        if(image){let alternative=1;image.onerror=()=>{if(alternative<art.length)image.src=art[alternative++];else{image.onerror=null;image.replaceWith(Object.assign(document.createElement('span'),{className:'p2kw-trophy-fallback',textContent:'🏆'}));}};}
+        main.querySelector('[data-prev]').onclick=()=>{index=(index-1+selected.length)%selected.length;drawLegacy();};main.querySelector('[data-next]').onclick=()=>{index=(index+1)%selected.length;drawLegacy();};notifySize();
+      };drawLegacy();setFoot('');return;
+    }
+    const size=document.body.dataset.size||'2x3',sideBySide=size==='4x3',stacked=size==='2x4',perPage=(sideBySide||stacked)?2:1,pages=Math.max(1,Math.ceil(selected.length/perPage));
+    let page=0;
+    const draw=()=>{
+      const historical={'owl-2024-swiss4all':'owl-2024-swiss4all.jpg','owl-2024-grand-prix-candidates':'owl-2024-grand-prix-candidates.png','owl-2024-vote-g1':'owl-2024-vote-g1.png','owl-2024-classic-u1700':'owl-2024-classic-u1700.png','pcl-super-bingo-2025':'pcl-super-bingo-2025.png','tcmac-centurion-s4':'tcmac-centurion-s4.png','club-wars-galactic-conflict':'club-wars-galactic-conflict.png'};
       const media=id=>id?new URL('server/trophy-gallery/public/media.php?id='+encodeURIComponent(id),ROOT).href:'';
-      // Match the Gallery's historical artwork fallback for pre-managed trophies.
-      const historical={
-        'owl-2024-swiss4all':'owl-2024-swiss4all.jpg',
-        'owl-2024-grand-prix-candidates':'owl-2024-grand-prix-candidates.png',
-        'owl-2024-vote-g1':'owl-2024-vote-g1.png',
-        'owl-2024-classic-u1700':'owl-2024-classic-u1700.png',
-        'pcl-super-bingo-2025':'pcl-super-bingo-2025.png',
-        'tcmac-centurion-s4':'tcmac-centurion-s4.png',
-        'club-wars-galactic-conflict':'club-wars-galactic-conflict.png'
+      const renderTrophy=t=>{
+        const art=[media(t.vignette_media_id),link(t.vignette_url),media(t.modal_media_id),link(t.modal_url),historical[t.id]?new URL('assets/trophy-gallery/legacy-r4/'+historical[t.id],ROOT).href:''].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i);
+        const title=t.title||t.competition||'Trophy',badge=t.award_date?date(t.award_date+'T12:00:00Z'):'Date unavailable';
+        const galleryUrl=new URL('trophies/',ROOT);if(t.id)galleryUrl.searchParams.set('trophyId',String(t.id));
+        const safeLink=t.id?galleryUrl.href:link(t.award_page||t.competition_page||'');
+        const image=`<div class="p2kw-trophy">${art.length?`<img src="${esc(art[0])}" data-trophy-image alt="${esc(title)}" loading="lazy">`:'<span class="p2kw-trophy-fallback" aria-hidden="true">🏆</span>'}</div>`;
+        const nav=perPage===1?`<button type="button" class="p2kw-trophy-nav" data-prev aria-label="Previous trophy">‹</button>${image}<button type="button" class="p2kw-trophy-nav" data-next aria-label="Next trophy">›</button>`:image;
+        const meta=`<div class="p2kw-trophy-meta"><strong title="${esc(title)}">${esc(title)}</strong><time>${esc(badge)}</time>${safeLink?`<a href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(title)}">Open ↗</a>`:''}</div>`;
+        return {art,html:`<article class="p2kw-trophy-slot">${perPage===1?`<div class="p2kw-trophy-stage">${nav}</div>`:image}${meta}</article>`};
       };
-      const legacy=historical[t.id]?new URL('assets/trophy-gallery/legacy-r4/'+historical[t.id],ROOT).href:'';
-      const art=[media(t.vignette_media_id),link(t.vignette_url),media(t.modal_media_id),link(t.modal_url),legacy]
-        .filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i);
-      const title=t.title||t.competition||'Trophy';const badge=t.award_date?date(t.award_date+'T12:00:00Z'):'Achievement';
-      const galleryUrl=new URL('trophies/',ROOT);
-      if(t.id)galleryUrl.searchParams.set('trophyId',String(t.id));
-      const safeLink=t.id?galleryUrl.href:link(t.award_page||t.competition_page||'');
-      main.innerHTML=`<div class="p2kw-label p2kw-center">${esc(t.league||t.competition||'Club achievement')}</div><div class="p2kw-trophy">${art.length?`<img src="${esc(art[0])}" data-trophy-image alt="${esc(title)}" loading="lazy">`:'<span class="p2kw-trophy-fallback" aria-hidden="true">🏆</span>'}</div><div class="p2kw-trophy-name">${esc(title)}</div><div class="p2kw-small p2kw-center">${esc(badge)}</div><div class="p2kw-toolbar"><button type="button" data-prev aria-label="Previous trophy">‹</button><span class="p2kw-small">${index+1} / ${selected.length}</span><button type="button" data-next aria-label="Next trophy">›</button></div>${safeLink?`<div class="p2kw-center" style="margin-top:8px"><a class="p2kw-action" href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">View achievement</a></div>`:''}`;
-      const image=main.querySelector('[data-trophy-image]');
-      if(image){let alternative=1;image.onerror=()=>{if(alternative<art.length)image.src=art[alternative++];else{image.onerror=null;image.replaceWith(Object.assign(document.createElement('span'),{className:'p2kw-trophy-fallback',textContent:'🏆'}));}};}
-      main.querySelector('[data-prev]').onclick=()=>{index=(index-1+selected.length)%selected.length;draw();};main.querySelector('[data-next]').onclick=()=>{index=(index+1)%selected.length;draw();};notifySize();
+      const pageItems=selected.slice(page*perPage,(page+1)*perPage),cards=pageItems.map(renderTrophy);
+      const multiple=sideBySide||stacked,containerClass=sideBySide?'p2kw-trophy-duo':'p2kw-trophy-stack';
+      main.innerHTML=(multiple?`<div class="${containerClass}">`: '')+cards.map(card=>card.html).join('')+(multiple?'</div>':'')+(multiple?`<div class="p2kw-toolbar"><button type="button" data-prev aria-label="Previous trophy page">‹</button><span class="p2kw-small">${page+1} / ${pages}</span><button type="button" data-next aria-label="Next trophy page">›</button></div>`:`<div class="p2kw-trophy-page-count">${page+1} / ${pages}</div>`);
+      main.querySelectorAll('[data-trophy-image]').forEach((image,imageIndex)=>{let alternative=1;const art=cards[imageIndex].art;image.onerror=()=>{if(alternative<art.length)image.src=art[alternative++];else{image.onerror=null;image.replaceWith(Object.assign(document.createElement('span'),{className:'p2kw-trophy-fallback',textContent:'🏆'}));}};});
+      main.querySelectorAll('[data-prev]').forEach(button=>button.onclick=()=>{page=(page-1+pages)%pages;draw();});main.querySelectorAll('[data-next]').forEach(button=>button.onclick=()=>{page=(page+1)%pages;draw();});notifySize();
     };draw();setFoot('');
   }
 
@@ -206,7 +215,7 @@
   const renderers={'club-pulse':clubPulse,'recruitment-radar':recruitmentRadar,'trophy-spotlight':trophySpotlight,'rivalry-spotlight':rivalrySpotlight,'club-progress':clubProgress,'around-the-world':aroundWorld};
   async function init(){
     try{
-      const response=await get(`${WIDGET_API}?action=config&widget=${encodeURIComponent(id)}`);
+      const response=await get(`${WIDGET_API}?action=config&widget=${encodeURIComponent(id)}${document.body.dataset.ui==='v3'?'&ui=v3':''}`);
       settings=response.settings||{};
       const title=document.getElementById('p2kwTitle');if(title)title.textContent=settings.title||id;
       if(!settings.enabled && document.body.dataset.preview!=='1')return;

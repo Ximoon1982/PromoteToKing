@@ -1,0 +1,6 @@
+# VWE 5A dispatch identity correction
+The accelerated pump could read the newly created GitHub run immediately after the workflow dispatch returned a run ID. Two production runs (47378330330 and 47378509598) were rejected but later had the exact expected branch, source SHA, request title, workflow path, event and run attempt, and both completed successfully. The precise mismatching field at the first check was not recorded by the old generic error; incomplete initial metadata is the leading explanation, not a confirmed field-specific diagnosis.
+
+The queue now delays the initial read by 20 seconds (normally the next existing CRON cycle), retries only recent unverified identities when appropriate, and records the actual mismatching fields. Wrong nonempty source HEAD, wrong run ID, persistent mismatch or changed verified run attempt still fails. No artifact is collected before exact identity verification. Multi-transition collection remains unchanged. The recovery utility can reopen an identity-only failed job with the original successful run, using all the same identity checks and preserving a private backup; it cannot change the job's source revision or dispatch a new run.
+
+Existing CRON, queue schema, staged files and publication settings are preserved.

@@ -5,12 +5,15 @@
 (()=>{"use strict";
 const id=document.body.dataset.widget;
 const isHall=id==='hall-of-fame';
+const compactHall=document.body.dataset.ui==='v3'&&isHall&&new URLSearchParams(location.search).get('size')==='2x3';
+const hallTopCount=compactHall?3:5;
 if(!['player-spotlight','tournament-winners','hall-of-fame'].includes(id))return;
 const main=document.getElementById('p2kwContent'),status=document.getElementById('p2kwStatus'),foot=document.getElementById('p2kwFoot');
 if(!main||!status||!foot)return;
 document.querySelector('.p2kw-panel')?.classList.add('p2kw-widget-panel');
 const ROOT=new URL('../../../',document.currentScript.src);
 const SPOT=new URL('server/widgets/public/api.php',ROOT);
+if(document.body.dataset.ui==='v3')SPOT.searchParams.set('ui','v3');
 const HALL=new URL('server/team-points/public/hall-search.php',ROOT);
 const MEMBERS=new URL('server/team-points/public/members-insights.php',ROOT);
 const ARENAS=new URL('server/team-points/public/arenas-insights.php',ROOT);
@@ -85,7 +88,7 @@ function hallTitle(kind){
 }
 function hallItems(data,expanded){
  const items=Array.isArray(data?.rows)?data.rows:[];
- const list=expanded?items:items.slice(0,5);
+ const list=expanded?items:items.slice(0,hallTopCount);
  return '<div class="p2kw-hof-list'+(expanded?' is-expanded':'')+'">'+
    (list.length?list.map((p,i)=>'<div class="p2kw-entry"><span class="p2kw-leader-position">'+
      esc(p.rank||i+1)+'</span><div class="p2kw-entry-main"><button type="button" class="p2kw-player-link" data-username="'+esc(p.username)+'">'+esc(p.username)+'</button></div>'+
@@ -113,7 +116,7 @@ function renderHallHome(){
        '<button class="p2kw-mini-button" type="button" data-hof-page="-1" '+(pagination.page<=1?'disabled':'')+'>Previous</button>'+
        '<span>Page '+num(pagination.page||1)+' / '+num(pagination.total_pages||1)+' · '+num(pagination.total_rows||0)+' players</span>'+
        '<button class="p2kw-mini-button" type="button" data-hof-page="1" '+(pagination.page>=pagination.total_pages?'disabled':'')+'>Next</button></div>'+
-       '<button type="button" class="p2kw-mini-button p2kw-hof-more" data-hof-back>Back to top five</button>';
+       '<button type="button" class="p2kw-mini-button p2kw-hof-more" data-hof-back>Back to top '+hallTopCount+'</button>';
    }
  }
  main.innerHTML=html;
@@ -303,7 +306,7 @@ function renderPlayerMedalSearch(){
 }
 function renderTour(){
  if(tour.search && tour.searchKind==='player') {renderPlayerMedalSearch();return;}
- const active=tour.selectedSearch||tour.completed,items=podiumRows(active),size=clamped(config.medalPageSize||3,1,20),pages=Math.max(1,Math.ceil(items.length/size)),page=Math.min(pages,Math.max(1,tour.medalPage));tour.medalPage=page;
+ const active=tour.selectedSearch||tour.completed,items=podiumRows(active),size=clamped(compactHall?3:(config.medalPageSize||3),1,20),pages=Math.max(1,Math.ceil(items.length/size)),page=Math.min(pages,Math.max(1,tour.medalPage));tour.medalPage=page;
  const pageItems=items.slice((page-1)*size,page*size);
  const link=safeLink(active?.webUrl)||TOURNAMENT_PAGE,title=active?.name||'No finished tournament';
  const activeStatus=String(active?.status||'unknown').replaceAll('_',' '),activeStatusClass=key(active?.status)==='finished'?'is-finished':key(active?.status).includes('progress')?'is-progress':'';

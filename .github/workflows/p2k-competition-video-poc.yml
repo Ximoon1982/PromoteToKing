@@ -1,0 +1,29 @@
+name: Competition video POC
+on:
+  push:
+    branches: ['feature/club-progress-video-poc']
+    paths: ['.github/workflows/p2k-competition-video-poc.yml','tools/*competition-video*','server/widgets/public/competition-video.php']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 -m pip install --break-system-packages playwright pillow
+          python3 -m playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+      - run: python3 tools/generate-competition-video.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: competition-video
+          path: |
+            dist/competition.mp4
+            dist/competition.json
+            dist/competition-*.png
+          if-no-files-found: error
+          retention-days: 7

@@ -3,11 +3,17 @@ declare(strict_types=1);
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: same-origin');
 header('Cache-Control: no-cache, max-age=30');
+$v3 = ($_GET['ui'] ?? '') === 'v3';
+$dashboard = $v3 && ($_GET['surface'] ?? '') === 'dashboard';
+$columns = $dashboard ? max(1, min(8, (int)($_GET['columns'] ?? 1))) : 2;
+$rows = $dashboard ? max(1, min(20, (int)($_GET['rows'] ?? 1))) : 1;
+$stateUrl = 'api.php?action=state' . ($v3 ? '&ui=v3' : '');
+$cardLimit = $dashboard ? $columns * $rows : 4;
 $theme = strtolower(trim((string)($_GET['theme'] ?? 'auto')));
 if (!in_array($theme, ['auto', 'light', 'dark'], true)) $theme = 'auto';
 $section = strtolower(trim((string)($_GET['section'] ?? 'all')));
 $competitionEmbed = (string)($_GET['via'] ?? '') === 'competition';
-if (!in_array($section, ['all', 'daily', 'arenas'], true)) $section = 'all';
+if (!in_array($section, ['all', 'daily', 'arenas', 'league', 'friendly'], true)) $section = 'all';
 ?>
 <!doctype html>
 <html lang="en" class="pc-theme-<?= htmlspecialchars($theme, ENT_QUOTES) ?><?= $competitionEmbed ? ' pc-competition-embed' : '' ?>" data-p2kw-load-state="loading">
@@ -36,19 +42,37 @@ html.pc-theme-light{color-scheme:light;--pc-card:rgba(255,255,255,.72);--pc-visu
 html.pc-competition-embed .pc-footer{display:none!important}
 </style>
 </head>
-<body>
+<body<?=$dashboard ? ' data-dashboard-section="'.htmlspecialchars($section,ENT_QUOTES).'"' : ''?>>
+<?php if ($dashboard): ?>
+<style>
+body[data-dashboard-section] .pc-page{width:100%;padding:0;margin:0}
+body[data-dashboard-section] .pc-widget,body[data-dashboard-section] .pc-section{gap:0;min-width:0}
+body[data-dashboard-section] .pc-head,body[data-dashboard-section] .pc-footer{display:none}
+body[data-dashboard-section] .pc-grid{width:calc(<?=$columns?> * 130px + <?=max(0,$columns-1)?> * 12px);max-width:100%;grid-template-columns:repeat(<?=$columns?>,130px);gap:12px}
+body[data-dashboard-section] .pc-card{width:130px;height:130px;aspect-ratio:1/1}
+body[data-dashboard-section] .pc-card .pc-visual{height:76px}
+body[data-dashboard-section] .pc-match-card .pc-visual:has(.pc-priority) .pc-badge{display:block;max-width:calc(100% - 60px)}
+body[data-dashboard-section] .pc-empty{grid-column:1/-1}
+</style>
+<?php endif; ?>
 <main class="pc-page"><div class="pc-widget">
-<section class="pc-section"<?= $section === 'daily' ? ' hidden' : '' ?>><header class="pc-head"><div class="pc-title">⚔️ Arenas ⚔️</div><nav class="pc-links" aria-label="Chess.com multi-club arenas"><a href="https://www.chess.com/clubs/currentevents/promote-to-king?type=multi-club-arena" target="_blank" rel="noopener noreferrer">On-going</a><a href="https://www.chess.com/clubs/upcomingevents/promote-to-king?type=multi-club-arena" target="_blank" rel="noopener noreferrer">Upcoming</a></nav></header><div class="pc-grid" data-arenas><div class="pc-empty">Loading arenas…</div></div></section>
+<?php if ($dashboard): ?>
+<?php endif; ?>
+<section class="pc-section"<?= ($dashboard ? $section !== 'arenas' : $section === 'daily') ? ' hidden' : '' ?>><header class="pc-head"><div class="pc-title">⚔️ Arenas ⚔️</div><nav class="pc-links" aria-label="Chess.com multi-club arenas"><a href="https://www.chess.com/clubs/currentevents/promote-to-king?type=multi-club-arena" target="_blank" rel="noopener noreferrer">On-going</a><a href="https://www.chess.com/clubs/upcomingevents/promote-to-king?type=multi-club-arena" target="_blank" rel="noopener noreferrer">Upcoming</a></nav></header><div class="pc-grid" data-arenas><div class="pc-empty">Loading arenas…</div></div></section>
 <section class="pc-section"<?= $section === 'arenas' ? ' hidden' : '' ?>><header class="pc-head"><div class="pc-title">⚔️ Daily Matches ⚔️</div><nav class="pc-tabs" role="tablist" aria-label="Match type"><button class="pc-tab" type="button" role="tab" data-filter="league">League</button><button class="pc-tab" type="button" role="tab" data-filter="friendly">Friendly</button></nav></header><div class="pc-grid" data-daily><div class="pc-empty">Loading matches…</div></div><div class="pc-footer"><a href="https://www.promotetoking.org/" target="_blank" rel="noopener noreferrer">Open P2K match selection assistant</a></div></section>
 </div></main>
 <script>
 (async()=>{"use strict";
+const cardLimit=<?=$cardLimit?>;
+const arenaLimit=<?=$dashboard ? $cardLimit : 2?>;
+const stateUrl=<?=json_encode($stateUrl, JSON_HEX_TAG)?>;
 const CORE=window.P2K_EVENTS_SHOWCASE_CORE,SITE=()=>window.P2K_SITE_CONFIG||{},esc=CORE?.escapeHTML||((v)=>String(v??""));
-const arenasHost=document.querySelector("[data-arenas]"),dailyHost=document.querySelector("[data-daily]");let matches=[],filter="league",arenas=[],hydratePromises=new Map(),logoPromises=new Map();
+const dashboardCategory=document.body.dataset.dashboardSection;
+const arenasHost=document.querySelector("[data-arenas]"),dailyHost=document.querySelector("[data-daily]");let matches=[],filter=dashboardCategory==="friendly"?"friendly":"league",arenas=[],hydratePromises=new Map(),logoPromises=new Map();
 function initials(name){return(String(name||"?").trim().split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0]||"").join("")||"?").toUpperCase()}
 function needClass(count){const n=Number(count);return !Number.isFinite(n)?"pc-gold":n<=0?"pc-green":n>=8?"pc-red":"pc-gold"}
 function chooseFilter(rows){return rows.some(m=>m.joinable!==false&&m.category==="league")?"league":rows.some(m=>m.joinable!==false&&m.category==="friendly")?"friendly":"league"}
-function visibleMatches(category=filter){return matches.filter(m=>m.joinable!==false&&m.category===category).slice(0,4)}
+function visibleMatches(category=filter){return matches.filter(m=>m.joinable!==false&&m.category===category).slice(0,cardLimit)}
 function logoKey(slug){return String(slug||"").trim().toLowerCase()}
 async function fetchOpponentLogo(slug){const key=logoKey(slug),client=window.P2K_API_CLIENT;if(!key||!client?.json)return"";if(logoPromises.has(key))return logoPromises.get(key);const promise=Promise.resolve().then(()=>client.json(`https://api.chess.com/pub/club/${encodeURIComponent(String(slug).trim())}`,{attempts:SITE().api?.defaultAttempts||3,priority:"foreground"})).then(club=>String(club?.icon||club?.image||"").trim()).catch(error=>{console.warn(`Events Showcase opponent logo ${key} unavailable.`,error);return""});logoPromises.set(key,promise);void promise.then(logo=>{if(!logo&&logoPromises.get(key)===promise)logoPromises.delete(key)});return promise}
 async function hydrateMissingLogos(category){const targets=visibleMatches(category).filter(match=>!match.opponentLogo&&match.opponentSlug);if(!targets.length)return;await Promise.all(targets.map(async match=>{const logo=await fetchOpponentLogo(match.opponentSlug);if(!logo)return;const key=logoKey(match.opponentSlug);let changed=false;matches=matches.map(item=>{if(!item.opponentLogo&&logoKey(item.opponentSlug)===key){changed=true;return{...item,opponentLogo:logo}}return item});if(changed&&filter===category)renderDaily()}))}
@@ -62,12 +86,12 @@ function formatCountdown(ms){const total=Math.max(0,Math.ceil(ms/1000)),h=Math.f
 function formatArenaStart(start){const date=new Date(start);if(!Number.isFinite(date.getTime()))return"—";const day=new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"short"}).format(date),time=new Intl.DateTimeFormat("en-GB",{hour:"2-digit",minute:"2-digit",hour12:false}).format(date);return`${day} · ${time}`}
 function formatStartsIn(ms){return`Starts in ${Math.max(1,Math.ceil(ms/60000))} mn`}
 function arenaCard(arena,timing,now){const speed=parseArenaControl(arena.timeControl),status=timing.phase==="upcoming"?"Upcoming":timing.phase==="registration"?"Registration":"On-going",startText=formatArenaStart(timing.start),liveText=timing.phase==="ongoing"?formatCountdown(timing.end-now):timing.phase==="registration"?formatStartsIn(timing.start-now):startText,duration=arena.duration||"Duration —",control=arena.timeControl||"—",title=arena.name||"Arena",fullStart=CORE.formatStart(timing.start/1000);return`<a class="pc-card pc-arena-card" href="${esc(arena.link)}" target="_blank" rel="noopener noreferrer" title="${esc(`${title} · ${fullStart}`)}" aria-label="${esc(`${title} · ${fullStart} · ${status} · ${duration} · ${control} (${speed.label})`)}" data-arena-start="${timing.start}" data-arena-end="${timing.end}" data-arena-phase="${esc(timing.phase)}"><div class="pc-visual">${speedIcon(speed.kind)}<span class="pc-badge ${timing.phase}" data-arena-status>${esc(status)}</span></div><div class="pc-info"><div class="pc-arena-start-line ${timing.phase}" data-arena-live title="${esc(fullStart)}">${esc(liveText)}</div><div class="pc-arena-meta-line" title="Duration ${esc(duration)} · Time control ${esc(control)}"><strong>${esc(duration)}</strong> · ${esc(control)}</div></div></a>`}
-function renderArenas(){const now=Date.now(),visible=arenas.map(a=>({a,t:arenaTiming(a,now)})).filter(x=>x.a?.active===true&&x.a?.name&&x.a?.link&&x.t).sort((a,b)=>a.t.start-b.t.start).slice(0,2);arenasHost.innerHTML=visible.map(x=>arenaCard(x.a,x.t,now)).join("")||'<div class="pc-empty">No active non-expired arena configured.</div>'}
+function renderArenas(){const now=Date.now(),visible=arenas.map(a=>({a,t:arenaTiming(a,now)})).filter(x=>x.a?.active===true&&x.a?.name&&x.a?.link&&x.t).sort((a,b)=>a.t.start-b.t.start).slice(0,arenaLimit);arenasHost.innerHTML=visible.map(x=>arenaCard(x.a,x.t,now)).join("")||'<div class="pc-empty">No active non-expired arena configured.</div>'}
 function tickArenaClock(){const now=Date.now();let rerender=false;document.querySelectorAll(".pc-arena-card[data-arena-start]").forEach(card=>{const start=Number(card.dataset.arenaStart),end=Number(card.dataset.arenaEnd);if(!Number.isFinite(start)||!Number.isFinite(end)||now>=end){rerender=true;return}const phase=now<start-3600000?"upcoming":now<start?"registration":"ongoing";if(phase!==card.dataset.arenaPhase){rerender=true;return}if(phase==="upcoming")return;const live=card.querySelector("[data-arena-live]");if(!live)return;live.textContent=phase==="registration"?formatStartsIn(start-now):formatCountdown(end-now)});if(rerender)renderArenas()}
-async function hydrateFilter(category){if(hydratePromises.has(category))return hydratePromises.get(category);const task=(async()=>{const targets=matches.filter(m=>m.category===category).slice(0,4);if(!targets.length)return;const applyUpdate=updated=>{const id=String(updated?.matchId||"");if(!id)return;matches=matches.map(m=>String(m.matchId)===id?updated:m);renderDaily()};const enriched=await CORE.enrichMatches(targets,{onUpdate:applyUpdate}),byId=new Map(enriched.map(m=>[String(m.matchId),m]));matches=matches.map(m=>byId.get(String(m.matchId))||m);await hydrateMissingLogos(category)})();hydratePromises.set(category,task);try{return await task}finally{if(hydratePromises.get(category)===task)hydratePromises.delete(category)}}
+async function hydrateFilter(category){if(hydratePromises.has(category))return hydratePromises.get(category);const task=(async()=>{const targets=matches.filter(m=>m.category===category).slice(0,cardLimit);if(!targets.length)return;const applyUpdate=updated=>{const id=String(updated?.matchId||"");if(!id)return;matches=matches.map(m=>String(m.matchId)===id?updated:m);renderDaily()};const enriched=await CORE.enrichMatches(targets,{onUpdate:applyUpdate}),byId=new Map(enriched.map(m=>[String(m.matchId),m]));matches=matches.map(m=>byId.get(String(m.matchId))||m);await hydrateMissingLogos(category)})();hydratePromises.set(category,task);try{return await task}finally{if(hydratePromises.get(category)===task)hydratePromises.delete(category)}}
 async function selectFilter(category){filter=category;renderDaily();void hydrateMissingLogos(category);await hydrateFilter(category);renderDaily()}
-async function load(){if(!CORE)throw Error("Events Showcase core unavailable.");const stateResponse=await fetch("api.php?action=state",{credentials:"same-origin",cache:"no-store"}),state=await stateResponse.json();if(!stateResponse.ok||state?.ok===false)throw Error(state?.error?.message||`HTTP ${stateResponse.status}`);arenas=Array.isArray(state.arenas)?state.arenas:[];renderArenas();hydratePromises=new Map();const localCatalog=CORE.normalizeCatalog(state.catalog||[]),byId=new Map(localCatalog.map(m=>[String(m.matchId),m]));matches=(state.items||[]).filter(i=>i?.enabled!==false).map(i=>{const m=byId.get(String(i.matchId));return m?{...m,urgent:i?.urgent===true}:null}).filter(Boolean);filter=chooseFilter(matches);renderDaily();void hydrateMissingLogos(filter);await hydrateFilter(filter);let settled=chooseFilter(matches);if(settled!==filter){filter=settled;renderDaily();void hydrateMissingLogos(filter);await hydrateFilter(filter)}filter=chooseFilter(matches);renderDaily()}
-document.querySelectorAll("[data-filter]").forEach(button=>button.addEventListener("click",()=>{void selectFilter(button.dataset.filter)}));
+async function load(){if(!CORE)throw Error("Events Showcase core unavailable.");const stateResponse=await fetch(stateUrl,{credentials:"same-origin",cache:"no-store"}),state=await stateResponse.json();if(!stateResponse.ok||state?.ok===false)throw Error(state?.error?.message||`HTTP ${stateResponse.status}`);arenas=Array.isArray(state.arenas)?state.arenas:[];renderArenas();hydratePromises=new Map();const localCatalog=CORE.normalizeCatalog(state.catalog||[]),byId=new Map(localCatalog.map(m=>[String(m.matchId),m]));matches=(state.items||[]).filter(i=>i?.enabled!==false).map(i=>{const m=byId.get(String(i.matchId));return m?{...m,urgent:i?.urgent===true}:null}).filter(Boolean);filter=dashboardCategory==='friendly'?'friendly':dashboardCategory==='league'?'league':chooseFilter(matches);renderDaily();void hydrateMissingLogos(filter);await hydrateFilter(filter);if(!dashboardCategory){let settled=chooseFilter(matches);if(settled!==filter){filter=settled;renderDaily();void hydrateMissingLogos(filter);await hydrateFilter(filter)}filter=chooseFilter(matches)}renderDaily()}
+if(!dashboardCategory)document.querySelectorAll("[data-filter]").forEach(button=>button.addEventListener("click",()=>{void selectFilter(button.dataset.filter)}));
 window.addEventListener("message",event=>{if(event.data?.type==="p2k-events-showcase-refresh")void load().catch(()=>{})});
 window.setInterval(tickArenaClock,1000);
 try{await load();document.documentElement.dataset.p2kwLoadState='live'}catch(error){document.documentElement.dataset.p2kwLoadState='unavailable';console.error(error);dailyHost.innerHTML='<div class="pc-empty">Priority matches are temporarily unavailable.</div>';arenasHost.innerHTML='<div class="pc-empty">Arena data is temporarily unavailable.</div>'}

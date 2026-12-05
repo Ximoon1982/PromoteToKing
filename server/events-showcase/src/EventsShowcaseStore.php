@@ -21,13 +21,17 @@ final class EventsShowcaseStore {
     private string $legacyPath;
     private string $lockPath;
 
-    public function __construct(private readonly string $root) {
-        $this->statePath = $root . '/data/events-showcase.json';
+    public function __construct(private readonly string $root, private readonly bool $v3 = false) {
+        $name = $v3 ? 'events-showcase-v3' : 'events-showcase';
+        $this->statePath = $root . '/data/' . $name . '.json';
         $this->legacyPath = $root . '/data/priority-matches.json';
-        $this->lockPath = $root . '/data/events-showcase.lock';
+        $this->lockPath = $root . '/data/' . $name . '.lock';
     }
 
     public function read(): array {
+        if ($this->v3 && class_exists(\P2K\TeamPoints\PreviewIsolation::class) && \P2K\TeamPoints\PreviewIsolation::active()) {
+            return $this->loadNormalizedLocked()[0];
+        }
         return $this->withLock(function (): array {
             [$state, $dirty] = $this->loadNormalizedLocked();
             if ($dirty) $state = $this->writeLocked($state, false);
@@ -83,6 +87,11 @@ final class EventsShowcaseStore {
     private function loadNormalizedLocked(): array {
         $dirty = false;
         $raw = $this->readJson($this->statePath);
+        if ($raw === null && $this->v3) {
+            if (is_file($this->statePath)) throw new RuntimeException('UI v3 Showcase settings are unreadable.');
+            [$seed] = (new self($this->root))->loadNormalizedLocked();
+            return [array_replace($seed, ['revision'=>0, 'updatedAt'=>null]), true];
+        }
         if ($raw === null) {
             $legacy = $this->readJson($this->legacyPath);
             if ($legacy !== null) {

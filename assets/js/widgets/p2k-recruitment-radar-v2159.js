@@ -5,6 +5,7 @@
   if(document.body.dataset.widget!=='recruitment-radar')return;
   const ROOT=new URL('../../../',document.currentScript.src);
   const API=new URL('server/widgets/public/api.php',ROOT);
+if(document.body.dataset.ui==='v3')API.searchParams.set('ui','v3');
   const OAUTH_SESSION=new URL('server/team-points/public/oauth.php?action=session',ROOT);
   const main=document.getElementById('p2kwContent');
   const status=document.getElementById('p2kwStatus');
