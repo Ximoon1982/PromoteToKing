@@ -376,6 +376,219 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
         print("SCHEDULE",state["activity"]["done"],"/",len(due),"checked; request",request["request_id"] if request else "-",flush=True)
         return request
 
+
+# Retention is intentionally part of this manifest-verified worker: no extra
+# executable, cron, configuration migration or GitHub permission is required.
+RETENTION={"latest_per_widget":3,"stage_hours":24,"history_days":90,"interval_seconds":86400}
+RETENTION_FILE="retention-state.json"
+STAGE_NAMES={
+    "club-progress":set(),
+    "trophy-spotlight":{"trophy-1.png","trophy-2.png","trophy-3.png"},
+    "hall-of-fame":{"hall-of-fame.png"},
+    "competition":{"competition-league.png","competition-friendly.png"}}
+
+class RetentionBudget(Exception):pass
+
+def retention_state(root):
+    s=read(root/RETENTION_FILE,{"schema":1,"next_at":0})
+    qmod.require(s.get("schema")==1,"Invalid retention state")
+    return s
+
+def retained_files(q,j,w):
+    """Recognize only expected private, flat staging paths; refuse symlinks."""
+    rid=qmod.request_id(j["request_id"])
+    path=q.stage/rid/w
+    qmod.require(not (q.stage/rid).is_symlink() and not path.is_symlink(),"Unsafe staging path")
+    if not path.exists():return path,[]
+    qmod.require(path.is_dir(),"Unexpected staging entry")
+    allowed=STAGE_NAMES[w]|{"manifest.json",w+".mp4",w+".json"}
+    files=list(path.iterdir())
+    qmod.require(all(p.name in allowed and not p.is_symlink() and p.is_file() for p in files),"Unrecognized staging files")
+    return path,files
+
+def retention_protections(jobs,schedule_state):
+    """Keep the original job schema and the scheduler's latest terminal records."""
+    history=set();whole=set();stages=set()
+    rows=schedule_state.get("widgets",{})
+    qmod.require(isinstance(rows,dict),"Invalid scheduler state")
+    for j in jobs:
+        rid=qmod.request_id(j["request_id"])
+        qmod.require(j.get("status") in ACTIVE|qmod.TERMINAL and isinstance(j.get("staged"),dict)
+                     and set(j["staged"])<=set(DEFAULTS),"Invalid job in retention inventory")
+        if j["status"] in ACTIVE or j["status"]=="blocked":whole.add(rid)
+    for w in DEFAULTS:
+        row=rows.get(w,{})
+        qmod.require(isinstance(row,dict),"Invalid scheduler row")
+        for key in ("last_request","settled_request","blocked_request"):
+            if row.get(key):history.add(qmod.request_id(row[key]))
+        if row.get("blocked_request"):whole.add(row["blocked_request"])
+        verify=row.get("verify")
+        if verify:
+            rid=verify.get("request_id") or row.get("settled_request") or row.get("last_request")
+            qmod.require(bool(rid),"Publication verification has no job identity")
+            whole.add(qmod.request_id(rid))
+        publication=row.get("publication")
+        if isinstance(publication,dict) and publication.get("request_id"):
+            rid=qmod.request_id(publication["request_id"])
+            history.add(rid)
+            if publication.get("status")=="retry":whole.add(rid)
+        scheduled=[j for j in jobs if w in (j.get("schedule") or {})]
+        if scheduled:
+            latest=scheduled[-1];rid=latest["request_id"]
+            history.add(rid)
+            # If retention runs before terminal reconciliation, preserve its
+            # artifact even if it is older than the ordinary preview window.
+            if row.get("settled_request")!=rid:whole.add(rid)
+        qualified=[j for j in jobs if w in j["staged"]]
+        for j in qualified[-RETENTION["latest_per_widget"]:]:
+            rid=j["request_id"];history.add(rid);stages.add((rid,w))
+    return history|whole,whole,stages
+
+def retention_inventory(q,data,deadline):
+    """Measure logical bytes, never follow links or inspect unrelated data."""
+    def check():
+        if time.monotonic()>=deadline:raise RetentionBudget()
+    stats={"staged_bytes":0,"mp4_bytes":0,"png_bytes":0,"metadata_bytes":0,"staged_files":0,
+           "history_bytes":0,"history_files":0,"published_bytes":0,"previous_bytes":0,"unsafe_entries":0}
+    # Include unknown/orphan regular files in totals, but do not follow links.
+    for directory,dirs,files in os.walk(q.stage,followlinks=False):
+        check()
+        parent=Path(directory)
+        for name in list(dirs):
+            if (parent/name).is_symlink():dirs.remove(name);stats["unsafe_entries"]+=1
+        for name in files:
+            check();p=parent/name
+            if p.is_symlink() or not p.is_file():stats["unsafe_entries"]+=1;continue
+            n=p.stat().st_size
+            stats["staged_bytes"]+=n;stats["staged_files"]+=1
+            key="mp4_bytes" if p.suffix==".mp4" else "png_bytes" if p.suffix==".png" else "metadata_bytes"
+            stats[key]+=n
+    for p in q.jobs.glob("*.json"):
+        check()
+        if p.is_symlink() or not p.is_file():stats["unsafe_entries"]+=1;continue
+        stats["history_bytes"]+=p.stat().st_size;stats["history_files"]+=1
+    if data is not None:
+        for w in DEFAULTS:
+            check()
+            base=data/"widgets/video-poc";d=base if w=="club-progress" else base/w
+            if any(p.is_symlink() for p in (data/"widgets",base,d)):stats["unsafe_entries"]+=1;continue
+            for name,key in ((w+".mp4","published_bytes"),("previous.mp4","previous_bytes")):
+                p=d/name
+                if p.is_symlink():stats["unsafe_entries"]+=1
+                elif p.is_file():stats[key]+=p.stat().st_size
+    return stats
+
+def maintain_retention(q,now=None,budget=8,max_removals=100):
+    """One bounded maintenance slice. Never expire active or referenced work.
+
+    The scheduler and queue locks protect publication/retries, and the same
+    shared Release Control lock prevents cleanup from a demoted release.
+    Only known staged widget directories and expired job JSONs may be removed.
+    Orphans, unknown files, and unresolved blocked jobs remain untouched.
+    """
+    now=time.time() if now is None else now
+    deadline=time.monotonic()+budget
+    root=q.root
+    state=retention_state(root)
+    if now<state.get("next_at",0):return state
+    if not os.environ.get("P2K_VWE_RELEASE_MARKER"):return state
+    data=public_data()
+    release_path=Path(os.environ["P2K_VWE_STATE_FILE"])
+    with lock(root),q.lock(),file_lock(release_path.parent/"state.lock",shared=True):
+        release_guard()
+        # Validate all job records and scheduler references before any deletion.
+        for p in q.jobs.glob("*.json"):
+            qmod.require(not p.is_symlink() and p.is_file() and p.stat().st_size<=2_000_000,"Unsafe queue history")
+        jobs=q.all()
+        if any(j["status"] in ACTIVE for j in jobs):return state
+        schedule_state=read(root/"schedule-state.json",{"schema":1,"widgets":{}})
+        qmod.require(schedule_state.get("schema")==1,"Invalid scheduler state")
+        refs,whole,stages=retention_protections(jobs,schedule_state)
+        if state.get("status")!="running":
+            state={"schema":1,"status":"running","started_at":now,"next_at":0,
+                   "removed_stage_groups":0,"removed_history":0,"reclaimed_bytes":0,
+                   "previous_completed":state.get("last_completed"),"before":None}
+        if state.get("before") is None:
+            try:state["before"]=retention_inventory(q,data,deadline)
+            except RetentionBudget:
+                state["status"]="deferred";state["next_at"]=now+300
+                state["error"]="Storage inventory exceeded maintenance budget"
+                qmod.put(root/RETENTION_FILE,state);return state
+        qmod.put(root/RETENTION_FILE,state)
+        removals=0;deferred=False;warnings=[]
+        stage_cut=now-RETENTION["stage_hours"]*3600
+        history_cut=now-RETENTION["history_days"]*86400
+        # The newest three per widget are always kept; all other staged
+        # payloads may expire only after a full 24 hours since job completion.
+        for j in jobs:
+            if time.monotonic()>=deadline or removals>=max_removals:deferred=True;break
+            rid=j["request_id"]
+            age=max(j["created_at"],j.get("updated_at",j["created_at"]))
+            if rid in whole or age>=stage_cut:continue
+            for w in j["staged"]:
+                if time.monotonic()>=deadline or removals>=max_removals:deferred=True;break
+                if (rid,w) in stages:continue
+                try:
+                    path,files=retained_files(q,j,w)
+                    if not path.exists():continue
+                    # Count bytes actually unlinked. Interrupted cleanups are
+                    # safe to resume, since generation outcome stays immutable.
+                    for p in files:
+                        n=p.stat().st_size;p.unlink()
+                        state["reclaimed_bytes"]+=n
+                    path.rmdir()
+                    parent=path.parent
+                    if not any(parent.iterdir()):parent.rmdir()
+                    state["removed_stage_groups"]+=1;removals+=1
+                    qmod.put(root/RETENTION_FILE,state)
+                except (qmod.Invalid,OSError) as e:
+                    if len(warnings)<10:warnings.append(str(e)[:180])
+        # Preserve referenced histories, jobs with still-existing artifacts,
+        # and both sides of any retry lineage that crosses the retention cutoff.
+        if not deferred:
+            keep=set(refs)
+            for j in jobs:
+                rid=j["request_id"];path=q.stage/rid
+                age=max(j["created_at"],j.get("updated_at",j["created_at"]))
+                if age>=history_cut or path.exists() or path.is_symlink():keep.add(rid)
+            links=[(j["request_id"],qmod.request_id(j["retry_of"])) for j in jobs if j.get("retry_of")]
+            changed=True
+            while changed:
+                if time.monotonic()>=deadline:deferred=True;break
+                changed=False
+                for a,b in links:
+                    if (a in keep or b in keep) and not (a in keep and b in keep):
+                        keep.update((a,b));changed=True
+            # Delete children before parents. If interrupted, a parent with a
+            # retained child cannot become spuriously eligible for retry.
+            if not deferred:
+                for j in reversed(jobs):
+                    if time.monotonic()>=deadline or removals>=max_removals:deferred=True;break
+                    rid=j["request_id"]
+                    if rid in keep:continue
+                    path=q.jobs/(rid+".json")
+                    try:
+                        # Keep the parent if a child could not be removed.
+                        if any(b==rid and (q.jobs/(a+".json")).exists() for a,b in links):continue
+                        n=path.stat().st_size;path.unlink()
+                        state["reclaimed_bytes"]+=n;state["removed_history"]+=1;removals+=1
+                        qmod.put(root/RETENTION_FILE,state)
+                    except OSError as e:
+                        if len(warnings)<10:warnings.append(str(e)[:180])
+        state["warnings"]=warnings
+        try:state["storage"]=retention_inventory(q,data,deadline)
+        except RetentionBudget:deferred=True
+        state["measured_at"]=now if not deferred else state.get("measured_at")
+        if deferred:
+            state["status"]="running";state["next_at"]=now+60
+        else:
+            state["status"]="complete";state["last_completed"]=now
+            state["next_at"]=now+RETENTION["interval_seconds"]
+        qmod.put(root/RETENTION_FILE,state)
+        print("RETENTION",state["status"],"staged removed",state["removed_stage_groups"],
+              "history removed",state["removed_history"],"bytes reclaimed",state["reclaimed_bytes"],flush=True)
+        return state
+
 def cycle(q):
     start=time.monotonic()
     result=pump.pump(q,budget=35)
@@ -386,6 +599,11 @@ def cycle(q):
         request=schedule(q,budget=remaining)
         if request and time.monotonic()-start<40:
             pump.pump(q,budget=max(1,min(15,40-(time.monotonic()-start))))
+        elif not request and os.environ.get("P2K_VWE_RELEASE_MARKER") and time.monotonic()-start<32:
+            try:maintain_retention(q,budget=min(8,40-(time.monotonic()-start)))
+            except (qmod.Invalid,qmod.Network,OSError,KeyError,ValueError,TypeError) as e:
+                # Never let storage maintenance interrupt generation or publication.
+                print("RETENTION deferred:",str(e)[:400],flush=True)
     except qmod.Network as e:
         if str(e) not in ("Queue busy; no changes made","Schedule busy; no changes made"):raise
         print("SCHEDULE",str(e),flush=True)

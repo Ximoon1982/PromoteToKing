@@ -35,7 +35,7 @@ const ADMIN_DETAIL_DEFS = {
     ]},
     lppm: { title:"Leaderboard Progression and Projection Monitor", tabs:[{key:"overview",label:"Overview & projections",src:"server/team-points/public/lppm.php?embedded=1&release=2.16.2-lppm-5"}]},
     trophies: { title:"Trophy Gallery", tabs:[{key:"gallery",label:"Trophy Gallery",mode:"native",nativeKey:"trophy-gallery"}]},
-    "video-widget-engine": { title:"Video Widget Engine", tabs:[{key:"queue",label:"Video Widget Engine",src:"assets/admin/video-widget-engine.html?embedded=1&release=2.16.3-vwe-6"}]},
+    "video-widget-engine": { title:"Video Widget Engine", tabs:[{key:"queue",label:"Video Widget Engine",src:"assets/admin/video-widget-engine.html?embedded=1&release=2.16.3-vwe-7"}]},
     [widgetDetail]: { title:v3 ? "UI v3 Widgets" : "Widgets", tabs:[
       {key:"match-showcase",label:"Match Showcase",mode:"native",nativeKey:"match-showcase"},
       {key:"club-pulse",label:"Club Points",mode:"native",nativeKey:"p2k-widget-club-pulse"},

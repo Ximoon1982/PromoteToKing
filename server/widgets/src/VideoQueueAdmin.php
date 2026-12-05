@@ -37,7 +37,7 @@ final class VideoQueueAdmin {
         foreach(glob($this->root.'/jobs/*.json')?:[] as $p){
             $id=basename($p,'.json');
             if(!self::validId($id))continue;
-            $j=$this->read($p);
+            try{$j=$this->read($p);}catch(\Throwable $e){clearstatcache(true,$p);if(!file_exists($p)&&!is_link($p))continue;throw $e;}
             if(($j['request_id']??null)!==$id)throw new \RuntimeException('Queue identity mismatch.');
             $jobs[]=$j;
         }
@@ -155,12 +155,32 @@ final class VideoQueueAdmin {
             return ['widget'=>$widget,'policy'=>$p];
         }finally{flock($lock,LOCK_UN);fclose($lock);}
     }
+    private function hasPreview(array $j,string $w): bool {
+        $id=$j['request_id']??'';
+        if(!is_string($id)||!self::validId($id)||!in_array($w,self::WIDGETS,true))return false;
+        $entry=$j['staged'][$w]??null;
+        $dir=$this->root.'/staged/'.$id.'/'.$w;$p=$dir.'/'.$w.'.mp4';
+        clearstatcache(true,$p);
+        return is_array($entry)&&!is_link($this->root.'/staged')&&!is_link(dirname($dir))&&!is_link($dir)&&!is_link($p)&&is_file($p)&&filesize($p)===($entry['bytes']??null);
+    }
+    private function retentionStatus(): array {
+        $policy=['latest_per_widget'=>3,'stage_hours'=>24,'history_days'=>90,'github_artifact_days'=>7];
+        try{
+            $p=$this->root.'/retention-state.json';
+            if(!is_file($p))return ['policy'=>$policy,'status'=>'pending'];
+            $s=$this->read($p);
+            if(($s['schema']??null)!==1)throw new \RuntimeException('Invalid retention status.');
+            return ['policy'=>$policy]+array_intersect_key($s,array_flip(['status','started_at','last_completed','next_at','measured_at','storage','removed_stage_groups','removed_history','reclaimed_bytes','before','warnings','error','previous_completed']));
+        }catch(\Throwable $e){
+            return ['policy'=>$policy,'status'=>'unavailable','error'=>'Storage maintenance status unavailable.'];
+        }
+    }
     public function status(): array {
         $jobs=$this->jobs();$active=0;$latest=[];
         foreach($jobs as $j){
             if(in_array($j['status']??'',self::ACTIVE,true))$active++;
             foreach($j['staged']??[] as $w=>$v){
-                if(!in_array($w,self::WIDGETS,true)||isset($latest[$w]))continue;
+                if(!in_array($w,self::WIDGETS,true)||isset($latest[$w])||!$this->hasPreview($j,$w))continue;
                 $latest[$w]=['request_id'=>$j['request_id'],'bytes'=>$v['bytes']??0,'sha256'=>$v['sha256']??'',
                   'renderer_seconds'=>$j['report']['results'][$w]['renderer_seconds']??null,
                   'generated_at'=>$j['report']['finished_at_utc']??null];
@@ -168,7 +188,7 @@ final class VideoQueueAdmin {
         }
         $rows=[];
         foreach(array_slice($jobs,0,50) as $j){
-            $staged=[];foreach($j['staged']??[] as $w=>$v)if(in_array($w,self::WIDGETS,true))$staged[$w]=['bytes'=>$v['bytes']??0,'sha256'=>$v['sha256']??''];
+            $staged=[];foreach($j['staged']??[] as $w=>$v)if(in_array($w,self::WIDGETS,true))$staged[$w]=['bytes'=>$v['bytes']??0,'sha256'=>$v['sha256']??'','preview_available'=>$this->hasPreview($j,$w)];
             $rows[]=['request_id'=>$j['request_id'],'widgets'=>$j['widgets']??[],'status'=>$j['status']??'unknown',
                 'run_id'=>$j['run_id']??null,'remote_status'=>$j['remote_status']??null,'created_at'=>$j['created_at']??0,
                 'updated_at'=>$j['updated_at']??0,'next_at'=>$j['next_at']??0,'attempt'=>$j['attempt']??1,
@@ -177,7 +197,7 @@ final class VideoQueueAdmin {
                 'origin'=>isset($j['schedule'])?'scheduled':'manual','schedule_reasons'=>array_map(static fn($v)=>$v['reason']??'',is_array($j['schedule']??null)?$j['schedule']:[])];
         }
         return ['installed'=>$this->installed(),'head'=>$this->head(),'pump'=>$this->pump(),'active'=>$active,
-            'total'=>count($jobs),'jobs'=>$rows,'latest'=>$latest,'schedule'=>$this->scheduleStatus()];
+            'total'=>count($jobs),'jobs'=>$rows,'latest'=>$latest,'schedule'=>$this->scheduleStatus(),'retention'=>$this->retentionStatus()];
     }
     public function enqueue(array $ws,?string $retry=null): array {
         if(!$this->installed()||!($head=$this->head()))throw new \RuntimeException('Private VWE queue or trusted source revision not configured.');
@@ -225,7 +245,10 @@ final class VideoQueueAdmin {
     }
     public function preview(string $id,string $w): string {
         if(!self::validId($id)||!in_array($w,self::WIDGETS,true))throw new \InvalidArgumentException('Invalid video reference.');
-        $j=$this->read($this->root.'/jobs/'.$id.'.json');
+        $record=$this->root.'/jobs/'.$id.'.json';
+        if(!is_file($record))throw new \InvalidArgumentException('Generation history expired or unavailable.');
+        $j=$this->read($record);
+        if(!$this->hasPreview($j,$w))throw new \InvalidArgumentException('Staged preview expired or unavailable.');
         $entry=$j['staged'][$w]??null;
         $path=$this->root.'/staged/'.$id.'/'.$w.'/'.$w.'.mp4';
         if(($j['request_id']??null)!==$id||!is_array($entry)||!is_file($path)||is_link($path)

@@ -10,7 +10,7 @@
 <script src="/assets/js/shared/embedded-page.js?v=2.11.5-bf6a828490f57"></script>
 <link rel="stylesheet" href="/assets/css/admin-embedded.css">
 <link rel="stylesheet" href="/assets/css/vwe-admin.css?v=3">
-<script defer src="/assets/js/admin/vwe-admin.js?v=6"></script>
+<script defer src="/assets/js/admin/vwe-admin.js?v=7"></script>
 </head><body><main class="vwe">
 <header><a href="/ui-v2.html?view=admin&adminCategory=team">← Administration</a><h1>Video Widget Engine</h1><p>Manual and scheduled generation · Verified staging · Optional automatic publication</p></header>
 <p id="vweMessage" role="status" aria-live="polite">Connecting to administration…</p>
@@ -22,6 +22,7 @@
 <p id="vweScheduleHealth" role="status">Checking scheduling worker…</p>
 <progress id="vweScheduleProgress" value="0" max="4" aria-label="Scheduled widget source checks" hidden></progress>
 <div id="vweSchedule" class="vwe-grid"></div></section>
+<section><h2>Storage and retention</h2><div id="vweRetention" role="status">Waiting for the first maintenance cycle…</div></section>
 <section><h2>Generation queue</h2><p id="vweSummary"></p><div id="vweJobs"></div></section>
 <section><h2>Staged video preview</h2><p id="vwePreviewLabel">Select a qualified video to preview.</p><video id="vwePreview" controls muted loop playsinline hidden></video></section>
 </main></body></html>

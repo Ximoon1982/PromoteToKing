@@ -81,8 +81,24 @@ async function saveSchedule(w,policy){
  }catch(e){message(e.message,true)}
  finally{busy=false;document.activeElement?.blur();render()}
 }
+function renderRetention(){
+ const host=$("vweRetention");if(!host)return;host.replaceChildren();
+ const r=state.retention||{},p=r.policy||{},s=r.storage;
+ const mb=v=>v==null?"—":(v/1048576).toFixed(2)+" MiB";
+ host.append(node("p",state.preview?"Candidate preview — no production retention access.":"Daily maintenance · "+(r.status||"pending")+" · Last complete: "+date(r.last_completed||r.previous_completed)));
+ if(state.preview)return;
+ host.append(node("p","Keep newest "+(p.latest_per_widget||3)+" per widget and all staged files for "+(p.stage_hours||24)+" h; history "+(p.history_days||90)+" days. Active and referenced jobs are protected. GitHub artifacts: "+(p.github_artifact_days||7)+" days."));
+ if(s){
+  host.append(node("p","Storage snapshot: "+date(r.measured_at)),node("p","Staged: "+mb(s.staged_bytes)+" ("+s.staged_files+" files) · MP4 "+mb(s.mp4_bytes)+" · PNG "+mb(s.png_bytes)+" · metadata "+mb(s.metadata_bytes)),
+   node("p","History: "+mb(s.history_bytes)+" ("+s.history_files+" requests) · Published "+mb(s.published_bytes)+" · Previous "+mb(s.previous_bytes)));
+  if(s.unsafe_entries)host.append(node("p",s.unsafe_entries+" unsafe entries excluded from measurement.","vwe-error"));
+ }
+ host.append(node("p","Last cleanup: "+(r.removed_stage_groups||0)+" staged widget sets, "+(r.removed_history||0)+" job records · Reclaimed "+mb(r.reclaimed_bytes)+" · Next: "+date(r.next_at)));
+ if(r.error)host.append(node("p",r.error,"vwe-error"));
+ for(const warning of r.warnings||[])host.append(node("p",warning,"vwe-error"));
+}
 function render(){
- const s=state;renderSchedule();const p=s.pump;const age=p?Date.now()/1000-p.at:Infinity;
+ const s=state;renderSchedule();renderRetention();const p=s.pump;const age=p?Date.now()/1000-p.at:Infinity;
  $("vweHealth").textContent=s.preview?"Candidate preview — queue access and writes disabled.":!s.installed?"Private queue installation not visible to web PHP.":!p?"Queue installed; pump has not reported yet.":age>180?"Queue pump heartbeat stale · "+date(p.at):"Queue pump "+(p.exit===0?"active":"reported an error")+" · "+date(p.at);
  $("vweSource").textContent=s.head?"Trusted rendering source: "+s.head.slice(0,12)+" · token expiry not available from local metadata.":"Trusted rendering revision not configured.";
  const grid=$("vweWidgets");grid.replaceChildren();
@@ -100,7 +116,7 @@ function render(){
  if(j.run_id&&/^\d+$/.test(j.run_id)){const a=node("a","View GitHub activity");a.href="https://github.com/Ximoon1982/PromoteToKing/actions/runs/"+j.run_id;a.target="_blank";a.rel="noopener noreferrer";e.append(a)}
  if(j.last_error)e.append(node("p",j.last_error,"vwe-error"));
  for(const [w,err] of Object.entries(j.widget_errors||{}))e.append(node("p",labels[w]+": "+err,"vwe-error"));
- const acts=node("div",null,"vwe-actions");for(const w of Object.keys(j.staged||{}))acts.append(button("Preview "+labels[w],()=>preview(j.request_id,w)));
+ const acts=node("div",null,"vwe-actions");for(const [w,v] of Object.entries(j.staged||{})){if(v.preview_available!==false)acts.append(button("Preview "+labels[w],()=>preview(j.request_id,w)));else acts.append(node("small",labels[w]+" preview expired / unavailable"));}
  if(["failed","partial_failure"].includes(j.status)&&j.attempt<3&&!s.jobs.some(x=>x.retry_of===j.request_id)){const b=button("Retry failed widgets",()=>mutate("retry",{request_id:j.request_id}));b.disabled=!canWrite();acts.append(b)}
  e.append(acts);list.append(e)}
  if(!s.jobs.length)list.append(node("p","No generation requests."));
