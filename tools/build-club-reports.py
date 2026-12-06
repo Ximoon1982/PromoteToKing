@@ -10,12 +10,20 @@ head=git("rev-parse","HEAD")
 base="d342316f60fab4c65b81b8f285e7f820d9b49540"
 assert subprocess.run(["git","merge-base","--is-ancestor",base,head],cwd=ROOT).returncode==0
 live=get("ui-v2.html")
-m=re.search(rb'p2k-(2\.16\.3)-([0-9a-f]{12})-([0-9a-f]{16})',live)
-if not m:raise SystemExit("Expected installed stamped 2.16.3 build; refusing unsafe overlay.")
+m=re.search(rb'p2k-(2\.16\.[34])-([0-9a-f]{12})-([0-9a-f]{16})',live)
+if not m:raise SystemExit("Expected installed stamped 2.16.3 or 2.16.4 build; refusing unsafe overlay.")
+liveversion=m.group(1).decode()
 livehead=git("rev-parse",m.group(2).decode()+"^{commit}")
+prior="8fa4d317fde12d15ca46e7925aa865f7a134de78"
+if liveversion=="2.16.4" and livehead!=prior:
+    raise SystemExit("Unexpected installed 2.16.4 build; refusing to overwrite newer work.")
+expected=prior if liveversion=="2.16.4" else base
 for p in ["assets/js/admin/admin-shell.js","assets/js/admin/tool-registry.js"]:
-    baseline=subprocess.check_output(["git","show",base+":"+p],cwd=ROOT)
-    if get(p+"?v="+livehead)!=baseline:raise SystemExit("Installed source differs from audited main: "+p)
+    baseline=subprocess.check_output(["git","show",expected+":"+p],cwd=ROOT)
+    if get(p+"?v="+livehead)!=baseline:raise SystemExit("Installed source differs from audited baseline: "+p)
+if liveversion=="2.16.4":
+    for p in ["assets/js/admin/club-reports.js","assets/css/club-reports.css","assets/admin/club-reports.html"]:
+        if get(p+"?v="+livehead)!=subprocess.check_output(["git","show",prior+":"+p],cwd=ROOT):raise SystemExit("Installed CRG source differs: "+p)
 key=f"p2k-2.16.4-{head[:12]}-{sha((head+'|club-reports').encode())[:16]}"
 # Preserve actual deployed UI, changing only cache stamps for this release.
 live=live.replace(m.group(0),key.encode())
@@ -40,7 +48,7 @@ with zipfile.ZipFile(previous) as z:
     (directory/"RECOVERY_PLANE.sha256").write_bytes(manifest)
 manifest="".join(sha((payload/p).read_bytes())+"  ./"+p+"\n" for p in sorted(paths))
 (directory/"CANDIDATE_PAYLOAD.sha256").write_text(manifest)
-meta={"schema_version":1,"version":"2.16.4","source_head":head,"cache_key":key,"build_id":"p2k-crg-"+head[:12],"qualification_workflow":"p2k-club-reports.yml","payload_manifest_sha256":sha(manifest.encode()),"accepted_public_builds":[{"version":"2.16.3","source_head":livehead}]}
+meta={"schema_version":1,"version":"2.16.4","source_head":head,"cache_key":key,"build_id":"p2k-crg-"+head[:12],"qualification_workflow":"p2k-club-reports.yml","payload_manifest_sha256":sha(manifest.encode()),"accepted_public_builds":[{"version":liveversion,"source_head":livehead}]}
 (directory/"CANDIDATE_RELEASE.json").write_text(json.dumps(meta,indent=2)+"\n")
 (directory/"README.txt").write_text((ROOT/"docs/club-reports.md").read_text())
 archive=out/(directory.name+"_"+head[:12]+".zip")

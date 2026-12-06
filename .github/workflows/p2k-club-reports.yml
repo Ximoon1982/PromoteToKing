@@ -20,6 +20,7 @@ jobs:
           php tests/club_reports_test.php
           node --check assets/js/admin/club-reports.js
           node tests/club_reports_export_test.cjs
+          node tests/club_reports_table_browser.cjs
           python3 -c 'import zipfile; z=zipfile.ZipFile("/tmp/crg-export-test.zip"); assert z.testzip() is None; assert z.read("announcement.html")==b"<p>Test</p>"'
           node --check assets/js/admin/admin-shell.js
           node --check assets/js/admin/tool-registry.js
