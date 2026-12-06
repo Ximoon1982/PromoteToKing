@@ -3,7 +3,7 @@ declare(strict_types=1);
 require_once dirname(__DIR__,3).'/api/_common.php';
 require_once dirname(__DIR__,2).'/shared/FilesystemCache.php';
 use P2K\TeamPoints\{Auth,PreviewIsolation,ApiException};
-use P2K\TeamPoints\ClubReports\{ReportPeriod,ReportStore,ReportDataService};
+use P2K\TeamPoints\ClubReports\{ReportPeriod,ReportStore,ReportDataService,RecognitionPolicy};
 use P2K\Shared\FilesystemCache;
 try{
     $method=strtoupper((string)($_SERVER['REQUEST_METHOD']??'GET'));$action=(string)($_GET['action']??'list');
@@ -28,10 +28,10 @@ try{
         api_error(403,'PREVIEW_READ_ONLY','Candidate preview does not access production report drafts.');
     }
     $config=p2k_tp_config();$root=FilesystemCache::runtimeRoot($config['storage']??[]).'/club-reports';
-    $store=new ReportStore($root);
+    $store=new ReportStore($root);$club=(string)$config['app']['club_slug'];
     if($method==='GET'){
         if($action==='list')json_response(200,['ok'=>true,'preview'=>false,'reports'=>$store->listing()]);
-        if($action==='get')json_response(200,['ok'=>true,'report'=>$store->get((string)($_GET['id']??''))]);
+        if($action==='get')json_response(200,['ok'=>true,'report'=>RecognitionPolicy::publicationView($store->get((string)($_GET['id']??'')),$club)]);
         api_error(400,'INVALID_ACTION','Unknown report action.');
     }
     $body=body_json(1048576);
@@ -54,7 +54,7 @@ try{
         }catch(Throwable $e){error_log('CRG '.$key.': '.$e->getMessage());$s['state']='failed';$s['error']='Source unavailable or query failed. Previous data, if any, retained; retry this section.';}
         $s['duration_seconds']=round(microtime(true)-$started,3);unset($s);return $r;
     });
-    json_response(200,['ok'=>true,'report'=>$report]);
+    json_response(200,['ok'=>true,'report'=>RecognitionPolicy::publicationView($report,$club)]);
 }catch(ApiException $e){api_error($e->httpStatus,$e->errorCode,$e->getMessage(),$e->details);}
 catch(InvalidArgumentException $e){api_error(400,'INVALID_REPORT_REQUEST',$e->getMessage());}
 catch(Throwable $e){error_log('CRG: '.$e->getMessage());api_error(503,'REPORT_UNAVAILABLE','Report storage or service unavailable.');}

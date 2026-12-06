@@ -18,6 +18,8 @@ jobs:
           php -l server/team-points/public/club-reports.php
           for p in server/team-points/src/ClubReports/*.php; do php -l "$p"; done
           php tests/club_reports_test.php
+          php tests/club_reports_recognition_test.php
+          php tests/tournament_hall_fair_play_v2152_test.php
           node --check assets/js/admin/club-reports.js
           node tests/club_reports_export_test.cjs
           node tests/club_reports_table_browser.cjs
