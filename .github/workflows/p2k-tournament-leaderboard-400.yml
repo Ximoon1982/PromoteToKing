@@ -1,0 +1,129 @@
+name: Daily tournament leaderboard - first 400 pages
+on:
+  workflow_dispatch:
+  push:
+    branches: [diagnostics/daily-tournament-directory-20261207]
+    paths: ['.github/workflows/p2k-tournament-leaderboard-400.yml']
+permissions:
+  contents: read
+concurrency:
+  group: chesscom-daily-tournament-leaderboard
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Collect public leaderboard usernames
+        shell: bash
+        run: |
+          mkdir -p output
+          python3 -u - <<'PY'
+          import csv, json, re, time, urllib.request, urllib.error
+          from html.parser import HTMLParser
+          from urllib.parse import urlsplit, unquote
+          from pathlib import Path
+          BASE='https://www.chess.com/tournaments/leaderboard?&page='
+          LIMIT=400
+          INTERVAL=1.05
+          out=Path('output')
+          class Rows(HTMLParser):
+              def __init__(self):
+                  super().__init__(convert_charrefs=True)
+                  self.rows=[]; self.row=None; self.cell=None
+              def handle_starttag(self,tag,attrs):
+                  if tag=='tr': self.row={'cells':[],'names':[]}
+                  if self.row is None: return
+                  if tag in ('td','th'):
+                      self.cell=[]
+                  if tag=='a':
+                      href=dict(attrs).get('href','')
+                      u=urlsplit(href)
+                      if u.netloc and u.netloc.lower() not in ('www.chess.com','chess.com'): return
+                      m=re.fullmatch(r'/member/([^/]+)/?',u.path,re.I)
+                      if m:
+                          name=unquote(m.group(1))
+                          if re.fullmatch(r'[A-Za-z0-9_-]+',name):
+                              self.row['names'].append(name)
+              def handle_data(self,data):
+                  if self.cell is not None: self.cell.append(data)
+              def handle_endtag(self,tag):
+                  if tag in ('td','th') and self.row is not None and self.cell is not None:
+                      self.row['cells'].append(' '.join(' '.join(self.cell).split()));self.cell=None
+                  if tag=='tr' and self.row is not None:
+                      self.rows.append(self.row);self.row=None;self.cell=None
+          def parse(body):
+              p=Rows();p.feed(body);p.close()
+              result=[]
+              for row in p.rows:
+                  if not row['cells']: continue
+                  rank=re.fullmatch(r'#?\s*([\d,]+)',row['cells'][0])
+                  names=list(dict.fromkeys(n.lower() for n in row['names']))
+                  if rank and len(names)==1:
+                      result.append((int(rank.group(1).replace(',','')),row['names'][0]))
+              return result
+          # Local fixture: unrelated links excluded, duplicate avatar/profile links accepted.
+          assert parse('<a href="/member/noise">noise</a><table><tr><td>#51</td><td><a href="/member/Foo">Foo</a><a href="https://www.chess.com/member/foo">avatar</a></td><td>12</td></tr></table>')==[(51,'Foo')]
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,req,fp,code,msg,headers,newurl): return None
+          opener=urllib.request.build_opener(NoRedirect)
+          seen={}; rows=[]; pages=[]; fingerprints=set()
+          reason='completed'; last_start=None
+          started=time.monotonic()
+          def save():
+              (out/'player-names.txt').write_text(''.join(n+'\n' for n in seen.values()),encoding='utf-8')
+              with (out/'leaderboard-players.csv').open('w',newline='',encoding='utf-8') as f:
+                  w=csv.writer(f);w.writerow(['page','rank','username']);w.writerows(rows)
+              (out/'summary.json').write_text(json.dumps({'requested_pages':LIMIT,'attempted_pages':len(pages),'successful_pages':sum(x.get('accepted',False) for x in pages),'unique_players':len(seen),'rows':len(rows),'stop_reason':reason,'minimum_request_start_spacing_seconds':INTERVAL,'pages':pages},indent=2),encoding='utf-8')
+          try:
+              for page in range(1,LIMIT+1):
+                  if last_start is not None:
+                      time.sleep(max(0,INTERVAL-(time.monotonic()-last_start)))
+                  url=BASE+str(page)
+                  req=urllib.request.Request(url,headers={'User-Agent':'PromoteToKing leaderboard research (+https://www.promotetoking.org)','Accept':'text/html','Accept-Language':'en-US,en;q=0.9'})
+                  last_start=time.monotonic()
+                  info={'page':page,'url':url,'accepted':False}
+                  pages.append(info)
+                  try:
+                      with opener.open(req,timeout=25) as r:
+                          info['http_status']=r.status
+                          body=r.read(4000000).decode('utf-8','replace')
+                  except urllib.error.HTTPError as e:
+                      info['http_status']=e.code
+                      reason=f'HTTP {e.code} on page {page}; stopped without retry'
+                      print(reason);break
+                  except Exception as e:
+                      reason=f'Request error on page {page}: {e}'
+                      print(reason);break
+                  if re.search(r'<title[^>]*>\s*(?:Just a moment|Access denied|Verify you are human)',body,re.I):
+                      reason=f'Access challenge on page {page}; stopped';break
+                  entries=parse(body)
+                  if not entries:
+                      reason=f'No validated leaderboard rows on page {page}; stopped';break
+                  fingerprint=tuple((rank,name.lower()) for rank,name in entries)
+                  if fingerprint in fingerprints:
+                      reason=f'Repeated leaderboard page {page}; stopped';break
+                  fingerprints.add(fingerprint)
+                  expected=(page-1)*50+1
+                  if entries[0][0]!=expected or any(rank!=expected+i for i,(rank,name) in enumerate(entries)) or len(entries)>50:
+                      info['observed_first_rank']=entries[0][0]
+                      reason=f'Unexpected ranking range on page {page}; stopped';break
+                  for rank,name in entries:
+                      rows.append((page,rank,name));seen.setdefault(name.lower(),name)
+                  info.update(accepted=True,rows=len(entries),first_rank=entries[0][0],last_rank=entries[-1][0])
+                  elapsed=time.monotonic()-started
+                  print(f'Page {page}/{LIMIT}: {len(entries)} rows, {len(seen)} unique players, {elapsed:.1f}s elapsed',flush=True)
+                  save()
+                  if len(entries)<50:
+                      reason=f'Partial final page {page}';break
+          finally:
+              save()
+              print('FINAL_SUMMARY',json.dumps({'reason':reason,'attempted_pages':len(pages),'successful_pages':sum(x.get('accepted',False) for x in pages),'unique_players':len(seen)}),flush=True)
+          PY
+      - name: Export player names and crawl status
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tournament-leaderboard-player-names
+          path: output/
+          retention-days: 7
