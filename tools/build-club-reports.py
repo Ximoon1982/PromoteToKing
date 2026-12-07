@@ -14,7 +14,7 @@ m=re.search(rb'p2k-(2\.16\.[34])-([0-9a-f]{12})-([0-9a-f]{16})',live)
 if not m:raise SystemExit("Expected installed stamped 2.16.3 or 2.16.4 build; refusing unsafe overlay.")
 liveversion=m.group(1).decode()
 livehead=git("rev-parse",m.group(2).decode()+"^{commit}")
-qualified_priors={"8fa4d317fde12d15ca46e7925aa865f7a134de78","1246a5c97fc3bdee5cc12e1424c477083ca5e0fd"}
+qualified_priors={"8fa4d317fde12d15ca46e7925aa865f7a134de78","1246a5c97fc3bdee5cc12e1424c477083ca5e0fd","9c8b90e00eb28993de355bca7be06ac7bc165866"}
 if liveversion=="2.16.4" and livehead not in qualified_priors:
     raise SystemExit("Unexpected installed 2.16.4 build; refusing to overwrite newer work.")
 prior=livehead

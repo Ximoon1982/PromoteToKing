@@ -9,8 +9,8 @@
 <script src="/assets/js/shared/simulated-oauth.js?v=2.11.5-bf6a828490f57"></script><script defer src="/assets/js/shared/authenticated-member-refresh.js?v=2.11.5-bf6a828490f57"></script>
 <script src="/assets/js/shared/embedded-page.js?v=2.11.5-bf6a828490f57"></script>
 <link rel="stylesheet" href="/assets/css/admin-embedded.css">
-<link rel="stylesheet" href="/assets/css/club-reports.css?v=2.16.4-3">
-<script defer src="/assets/js/admin/club-reports.js?v=2.16.4-3"></script>
+<link rel="stylesheet" href="/assets/css/club-reports.css?v=2.16.4-4">
+<script defer src="/assets/js/admin/club-reports.js?v=2.16.4-4"></script>
 
 </head><body><main class="crg">
 <header><a href="/ui-v2.html?view=admin&amp;adminCategory=team">← Administration</a><h1>Club Reports Generator</h1><p>Monthly · Quarterly · Annual — Green analytics and editorial review</p></header>
@@ -27,5 +27,5 @@
 <div class="crg-controls"><button id="crgSave" type="button">Save edits</button><button id="crgGenerate" type="button">Generate pending / retry failed</button><button id="crgStop" type="button" disabled>Stop after current section</button><button id="crgReload" type="button">Reload saved draft</button></div>
 <progress id="crgProgress" max="1" value="0" aria-label="Report generation progress"></progress><p id="crgProgressText" aria-live="polite"></p>
 <div id="crgSections"></div></section>
-<section id="crgOutput" hidden><h2>Publication preview</h2><p id="crgExportWarning"></p><div class="crg-controls"><button id="crgCopyHTML" type="button">Copy HTML</button><button id="crgCopyRich" type="button">Copy formatted</button><button id="crgCopyImages" type="button">Copy formatted with PNG</button><button id="crgDownload" type="button">Download HTML</button><button id="crgZip" type="button">Download ZIP (HTML + data + PNG charts)</button></div><article id="crgPreview"></article></section>
+<section id="crgOutput" hidden><h2>Publication preview</h2><div class="crg-export-panel"><p id="crgExportWarning" role="status" aria-live="polite"></p><div class="crg-controls"><button id="crgRefreshExport" type="button" hidden>Refresh pending sections</button><button id="crgStopExport" type="button" hidden>Stop after current section</button></div><div class="crg-controls"><button id="crgCopyHTML" type="button">Copy HTML</button><button id="crgCopyRich" type="button">Copy formatted</button><button id="crgCopyImages" type="button">Copy formatted with PNG</button><button id="crgDownload" type="button">Download HTML</button><button id="crgZip" type="button">Download ZIP (HTML + data + PNG charts)</button></div><p id="crgExportStatus" role="status" aria-live="polite"></p></div><article id="crgPreview"></article></section>
 </main></body></html>
