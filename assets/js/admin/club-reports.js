@@ -3,6 +3,21 @@
 const $=id=>document.getElementById(id),endpoint="/server/team-points/public/club-reports.php";
 let report=null,order=[],busy=false,stop=false,dirty=false,previewMode=false,charts=[],trophyImages=[],previewTimer=0;const previewReports=new Map();
 const node=(tag,value)=>{const e=document.createElement(tag);if(value!==undefined&&value!==null)e.textContent=String(value);return e;};
+function publicationHeading(tag,value){const h=node(tag,value);h.setAttribute("style","border-bottom:"+(tag==="h1"?"3":"2")+"px solid #f6b73c;padding-bottom:5px;margin:12px 0 8px;color:inherit");return h;}
+// Allow only P2K's existing static rank artwork. No profile hyperlinks or HTML injection.
+function nameList(list){
+ const block=node("div");block.setAttribute("style","margin:10px 0;max-width:100%;overflow-wrap:anywhere");
+ const p=node("p");p.setAttribute("style","margin:4px 0 10px;line-height:1.55");
+ const art=String(list.artwork||"");
+ if(/^https:\/\/www\.promotetoking\.org\/assets\/images\/(?:ranks|live-ranks)\/[A-Za-z0-9_]+\.png$/.test(art)){
+  const img=node("img");img.src=art;img.alt=list.title;img.width=56;img.setAttribute("style","width:56px;max-width:100%;height:auto;vertical-align:middle;margin:0 10px 4px 0");
+  p.append(img);
+ }
+ p.append(node("strong",list.title));
+ block.append(p,node("p",(list.names||[]).join(", ")||"No eligible candidates."));
+ return block;
+}
+function publicationVisible(key,s,e){return !!e?.enabled&&(!["daily-promotions","live-promotions"].includes(key)||s.state!=="ready"||!!String(e.note||"").trim()||!!s.data?.name_lists?.length);}
 const button=(name,fn)=>{const b=node("button",name);b.type="button";b.addEventListener("click",fn);return b;};
 const status=(message,error=false)=>{$("crgStatus").textContent=message;$("crgStatus").className=error?"crg-error":"";};
 async function remote(action,method="GET",body=null,params={}){
@@ -23,7 +38,7 @@ async function request(action,method="GET",body=null,params={}){
 let exporting=false,exportRefreshing=false;
 const exportButtons=["crgCopyHTML","crgCopyRich","crgCopyImages","crgDownload","crgZip"];
 function pendingSections(d=draft()){return report?order.filter(k=>d.sections[k]?.enabled&&report.sections[k].mode!=="manual"&&report.sections[k].state!=="ready"):[];}
-function blockedSections(d=draft()){return report?["daily","arena","tournaments","achievements"].filter(k=>d.sections[k]?.enabled&&report.sections[k]?.state!=="ready"):[];}
+function blockedSections(d=draft()){return report?["daily","arena","tournaments","achievements","daily-promotions","live-promotions"].filter(k=>d.sections[k]?.enabled&&report.sections[k]?.state!=="ready"):[];}
 function exportStatus(message,error=false){const el=$("crgExportStatus");el.textContent=message;el.classList.toggle("crg-error",error);}
 function syncExportControls(d=draft()){
  const blocked=blockedSections(d),pending=pendingSections(d),running=busy||exporting;
@@ -37,7 +52,7 @@ function syncExportControls(d=draft()){
 const setBusy=v=>{busy=v;document.querySelectorAll(".crg button,.crg input,.crg select,.crg textarea").forEach(e=>{e.disabled=v;});$("crgStop").disabled=!v;$("crgRefresh").disabled=v;syncExportControls();};
 const safeURL=value=>{try{const u=new URL(String(value));return u.protocol==="https:"&&!u.username&&!u.password?u.href:null;}catch{return null;}};
 function cell(value){const td=node("td");if(value&&typeof value==="object"){const href=safeURL(value.url);if(href){const a=node("a",value.text);a.href=href;td.append(a);}else td.textContent=value.text||"";}else td.textContent=value===null||value===undefined?"—":String(value);return td;}
-// DMA publication convention: compact turquoise header, restrained row separators,
+// DMA publication structure with P2K's gold accent and warm row separators,
 // a ten-row first table and native details/summary for the remainder.
 // Unlike DMA's wide analytics tables, CRG always uses the same fixed-width columns.
 function tableColumns(columns,rows){
@@ -61,7 +76,7 @@ function tableColumns(columns,rows){
 }
 function table(t){
  const wrap=node("div");wrap.className="crg-table-wrap";wrap.setAttribute("style","width:100%;max-width:600px;box-sizing:border-box;margin:8px 0 14px");
- wrap.append(node("h3",t.title));const rows=t.rows||[];
+ wrap.append(publicationHeading("h3",t.title));const rows=t.rows||[];
  if(!rows.length){wrap.append(node("p","No recorded entries for this selection."));return wrap;}
  const cols=tableColumns(t.columns,rows),minWidth=cols.reduce((sum,c)=>sum+c.min,0);
  const render=part=>{
@@ -73,13 +88,13 @@ function table(t){
   for(let i=0;i<t.columns.length;i++){
    const c=cols[i],col=node("col");col.setAttribute("style","width:"+c.width);cg.append(col);
    const th=node("th",t.columns[i]);th.setAttribute("scope","col");
-   th.setAttribute("style","width:"+c.width+";padding:6px 3px;border:0;border-bottom:2px solid #2699ae;text-align:"+c.align+";vertical-align:bottom;white-space:normal;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box");
+   th.setAttribute("style","width:"+c.width+";padding:6px 3px;border:0;border-bottom:2px solid #f6b73c;text-align:"+c.align+";vertical-align:bottom;white-space:normal;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box");
    tr.append(th);
   }
   head.append(tr);const body=node("tbody");
   for(const row of part){
    const r=node("tr");for(let i=0;i<t.columns.length;i++){
-    const td=cell(row[i]);td.setAttribute("style","padding:5px 3px;border:0;border-bottom:1px solid #8799a54a;text-align:"+cols[i].align+";vertical-align:top;white-space:normal;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box");
+    const td=cell(row[i]);td.setAttribute("style","padding:5px 3px;border:0;border-bottom:1px solid #9b876b55;text-align:"+cols[i].align+";vertical-align:top;white-space:normal;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box");
     r.append(td);
    }body.append(r);
   }
@@ -113,23 +128,23 @@ function render(){
   if(s.error){const e=node("p",s.error);e.className="crg-error";card.append(e);}
   const note=node("textarea");note.value=s.note;note.maxLength=40000;note.placeholder="Editorial text, objectives, comments or links…";note.setAttribute("aria-label",s.title+" editorial text");card.append(note);
   if(key==="recruitment"){for(const m of s.data?.candidates||[]){const l=node("label");l.className="crg-match";const c=node("input");c.type="checkbox";c.dataset.match=m.id;c.checked=s.selected.includes(m.id);l.append(c,node("span",matchText(m)));card.append(l);}}
-  const detail=node("details");detail.append(node("summary","Generated data and source notes"));for(const w of s.data?.warnings||[])detail.append(node("p",w));for(const t of s.data?.tables||[])detail.append(table(t));if(s.data)card.append(detail);
+  const detail=node("details");detail.append(node("summary","Generated data and source notes"));for(const w of s.data?.warnings||[])detail.append(node("p",w));for(const t of s.data?.tables||[])detail.append(table(t));for(const list of s.data?.name_lists||[])detail.append(nameList(list));if(s.data)card.append(detail);
   card.addEventListener("input",markDirty);host.append(card);
  }
  dirty=false;renderPreview();updateProgress();
 }
 function matchText(m){return m.name+" · "+m.category+" · "+m.start+" · "+(m.min??"?")+"–"+(m.max??(m.max_known?"open":"?"))+" · "+(m.verified?m.ours+" vs "+m.opponent:"unverified roster");}
-function chartCanvas(chart){const c=node("canvas");c.width=1000;c.height=500;const ctx=c.getContext("2d");if(!ctx)return null;ctx.fillStyle="#fff";ctx.fillRect(0,0,c.width,c.height);ctx.fillStyle="#22334a";ctx.font="bold 24px sans-serif";ctx.fillText(chart.title,32,40);const rows=chart.rows||[];if(!rows.length)return null;const top=75,bottom=430,left=80,right=970,max=Math.max(1,...rows.map(r=>Number(r[1])||0));ctx.font="15px sans-serif";ctx.strokeStyle="#c7d0db";for(let i=0;i<=4;i++){const y=bottom-(bottom-top)*i/4;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();ctx.fillText(Math.round(max*i/4).toString(),12,y+5);}const step=(right-left)/rows.length;rows.forEach((r,i)=>{const v=Number(r[1])||0,x=left+i*step+step*.16,h=(bottom-top)*v/max;ctx.fillStyle="#35668c";ctx.fillRect(x,bottom-h,step*.68,h);ctx.fillStyle="#22334a";ctx.save();ctx.translate(x+step*.28,bottom+8);ctx.rotate(-.5);ctx.textAlign="right";ctx.fillText(String(r[0]),0,18);ctx.restore();});return c;}
+function chartCanvas(chart){const c=node("canvas");c.width=1000;c.height=500;const ctx=c.getContext("2d");if(!ctx)return null;ctx.fillStyle="#fff";ctx.fillRect(0,0,c.width,c.height);ctx.fillStyle="#342b21";ctx.font="bold 24px sans-serif";ctx.fillText(chart.title,32,40);const rows=chart.rows||[];if(!rows.length)return null;const top=75,bottom=430,left=80,right=970,max=Math.max(1,...rows.map(r=>Number(r[1])||0));ctx.font="15px sans-serif";ctx.strokeStyle="#d7c6ae";for(let i=0;i<=4;i++){const y=bottom-(bottom-top)*i/4;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();ctx.fillText(Math.round(max*i/4).toString(),12,y+5);}const step=(right-left)/rows.length;rows.forEach((r,i)=>{const v=Number(r[1])||0,x=left+i*step+step*.16,h=(bottom-top)*v/max;ctx.fillStyle="#c97c12";ctx.fillRect(x,bottom-h,step*.68,h);ctx.fillStyle="#342b21";ctx.save();ctx.translate(x+step*.28,bottom+8);ctx.rotate(-.5);ctx.textAlign="right";ctx.fillText(String(r[0]),0,18);ctx.restore();});return c;}
 function anchor(id){const a=node("a");a.id=id;a.setAttribute("name",id);return a;}
 function contents(items){const details=node("details"),summary=node("summary","Table of contents"),ol=node("ol");details.setAttribute("style","margin:12px 0;max-width:100%");summary.setAttribute("style","cursor:pointer;font-weight:bold");ol.setAttribute("style","padding-left:24px;margin:6px 0");for(const [key,title] of items){const li=node("li"),a=node("a",title);a.setAttribute("href","#crg-section-"+key);li.append(a);ol.append(li);}details.append(summary,ol);return details;}
 function contentsBack(){const p=node("p"),a=node("a","↑ Table of contents");a.setAttribute("href","#crg-contents");p.setAttribute("style","font-size:12px;text-align:right;margin:8px 0");p.append(a);return p;}
 function renderPreview(){
- if(!report)return;const d=draft(),out=$("crgPreview");out.replaceChildren();charts=[];trophyImages=[];out.append(anchor("crg-contents"),node("h1",d.title||report.title),node("p",report.period.label+" · "+report.period.start+" to "+report.period.cutoff+" UTC"));const items=order.filter(k=>d.sections[k]?.enabled).map(k=>[k,d.sections[k].title]);if(items.length)out.append(contents(items));
+ if(!report)return;const d=draft(),out=$("crgPreview");out.replaceChildren();charts=[];trophyImages=[];out.append(anchor("crg-contents"),publicationHeading("h1",d.title||report.title),node("p",report.period.label+" · "+report.period.start+" to "+report.period.cutoff+" UTC"));const items=order.filter(k=>publicationVisible(k,report.sections[k],d.sections[k])).map(k=>[k,d.sections[k].title]);if(items.length)out.append(contents(items));
  const warnings=[];
- for(const key of order){const s=report.sections[key],e=d.sections[key];if(!e?.enabled)continue;const sect=node("section");sect.append(anchor("crg-section-"+key),node("h2",e.title),noteBlocks(e.note));
+ for(const key of order){const s=report.sections[key],e=d.sections[key];if(!publicationVisible(key,s,e))continue;const sect=node("section");sect.append(anchor("crg-section-"+key),publicationHeading("h2",e.title),noteBlocks(e.note));
   if(s.mode!=="manual"&&s.state!=="ready"){warnings.push(e.title);sect.append(node("p",s.data?"Previously generated data; latest generation failed.":"Data not generated or unavailable."));}
   if(key==="recruitment"){for(const m of s.data?.candidates||[]){if(!e.selected?.includes(m.id))continue;const p=node("p"),a=node("a",m.name),url=safeURL(m.url);if(url)a.href=url;p.append(a,document.createTextNode(" — "+matchText(m).slice(m.name.length+3)));sect.append(p);}}
-  else for(const t of s.data?.tables||[])sect.append(table(t));
+  else {for(const t of s.data?.tables||[])sect.append(table(t));for(const list of s.data?.name_lists||[])sect.append(nameList(list));}
   for(const w of s.data?.warnings||[])sect.append(node("p",w));
   for(const image of s.data?.images||[]){if(!/^\/server\/trophy-gallery\/public\/media\.php\?id=[a-f0-9]{32}$/.test(image.url))continue;const fig=node("figure"),img=node("img");img.src=image.url;img.alt=image.title;img.loading="lazy";img.style.maxWidth="240px";fig.dataset.trophy=String(trophyImages.length);fig.append(img,node("figcaption",image.title));trophyImages.push({url:image.url,title:image.title,name:"trophy-"+(trophyImages.length+1)});sect.append(fig);}
   for(const chart of s.data?.charts||[]){const canvas=chartCanvas(chart);if(canvas){const fig=node("figure");fig.dataset.chart=String(charts.length);fig.append(canvas,node("figcaption",chart.title+" — PNG included in ZIP export."));charts.push({canvas,name:"chart-"+(charts.length+1)+".png"});sect.append(fig);}}

@@ -1,7 +1,7 @@
 // Real browser test of generated tables, independent of production data.
 const fs=require("node:fs"),cp=require("node:child_process"),assert=require("node:assert/strict");
 const source=fs.readFileSync("assets/js/admin/club-reports.js","utf8");
-const fixture=source.replace(/init\(\);\s*\}\)\(\);/,"globalThis.crgTest={table,contents,anchor};})();");
+const fixture=source.replace(/init\(\);\s*\}\)\(\);/,"globalThis.crgTest={table,contents,anchor,nameList,publicationVisible};})();");
 assert.notEqual(fixture,source);
 const test=String.raw`
 const host=document.getElementById("host"),columns=["#","Player","Points","W","D","L","Net wins","Games"];
@@ -25,6 +25,7 @@ try{
  const eleven=crgTest.table({title:"Eleven",columns,rows:rows.slice(0,11)});check(eleven.querySelector("details tbody").rows.length===1,"one folded row");
  const empty=crgTest.table({title:"Empty",columns,rows:[]});check(!empty.querySelector("table"),"empty result");
  const long=crgTest.table({title:"Trophies",columns:["Date","Award","League","Competition","Description"],rows:[["2026-12-01",{text:"Long award name",url:"https://www.chess.com"},"League","Long competition title","x".repeat(240)]]});host.append(long);check(long.querySelector("table").parentElement.clientWidth<=361,"long table region capped");const wide=crgTest.table({title:"Wide",columns:Array.from({length:12},(_,i)=>"Metric "+i),rows:[Array.from({length:12},(_,i)=>i)]});host.style.width="600px";host.append(wide);const region=wide.querySelector("table").parentElement;check(region.scrollWidth>region.clientWidth&&region.clientWidth<=600,"wide desktop table scrolls");const index=crgTest.contents([["daily","Daily leaders"],["tournaments","Medals"]]);host.append(index,crgTest.anchor("crg-section-daily"));check(index.querySelectorAll("a").length===2&&!index.open,"folded contents");check(index.querySelector("a").getAttribute("href")==="#crg-section-daily"&&document.getElementById("crg-section-daily"),"contents anchor");
+ const names=crgTest.nameList({title:"Gold King",artwork:"https://www.promotetoking.org/assets/images/ranks/09_Gold_King_1500_points.png",names:["@ximoon","@other"]});host.append(names);check(names.querySelector("img")&&names.textContent.includes("@ximoon, @other")&&!names.querySelector("a"),"rank art and plain mentions");check(!crgTest.publicationVisible("daily-promotions",{state:"ready",data:{name_lists:[]}},{enabled:true,note:""}),"empty rank section hidden");check(crgTest.publicationVisible("daily-promotions",{state:"pending"},{enabled:true,note:""}),"pending rank visible");
  document.body.setAttribute("data-test","PASS");
 }catch(e){document.body.setAttribute("data-test","FAIL");document.body.append(e.stack);}
 `;

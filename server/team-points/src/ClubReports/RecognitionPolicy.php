@@ -11,7 +11,7 @@ final class RecognitionPolicy {
     private array $current=[];
     private array $aliases=[];
     private static ?self $loaded=null;
-    public const SECTIONS=['daily','arena','tournaments','achievements'];
+    public const SECTIONS=['daily','arena','tournaments','achievements','daily-promotions','live-promotions'];
     private static function key(mixed $v):string{return strtolower(trim((string)(is_array($v)?($v['username']??$v['name']??$v['username_key']??''):$v)));}
     public static function isFairPlay(string $status):bool{return preg_match('/fair[\s_-]*play/i',$status)===1;}
     public static function isClosed(string $status):bool{return preg_match('/^(?:closed|disabled)(?:$|[\s:_-])/i',trim($status))===1;}
@@ -63,6 +63,7 @@ final class RecognitionPolicy {
         $archive=(new \P2K\Tournaments\TournamentService())->archive();
         return self::$loaded=self::fromEvidence($players,$departures,$mca,$archive,$aliases);
     }
+    public function canonicalUsername(string $name):string{return $this->canonical(self::key($name));}
     public function allows(mixed $name,bool $currentOnly=false):bool{
         $k=self::key($name);if($k===''||isset($this->excluded[$k]))return false;
         return !$currentOnly||isset($this->current[$this->canonical($k)]);

@@ -18,13 +18,13 @@ final class ReportDataService {
     private function rows(PDO $pdo,string $sql,array $args=[]):array{$q=$pdo->prepare($sql);$q->execute($args);return $q->fetchAll(PDO::FETCH_ASSOC)?:[];}
     private function table(string $title,array $columns,array $rows):array{return compact('title','columns','rows');}
     private function output(array $tables=[],array $warnings=[],array $extra=[]):array{return ['tables'=>$tables,'warnings'=>$warnings,'observed_at'=>gmdate(DATE_ATOM)]+$extra;}
-    private static function player(string $name):array{return ['text'=>$name,'url'=>'https://www.chess.com/member/'.rawurlencode($name)];}
+    private static function player(string $name):string{return PublicationContent::mention($name);}
     private static function link(string $name,string $url):array{return ['text'=>$name,'url'=>$url];}
     private function arena():LiveRanksService{return new LiveRanksService(PublicReadDatabase::analytics(),$this->repo(),new ChessApi($this->repo()));}
     public static function leagueOutcomeKey(string $result):?string{return ['win'=>'wins','draw'=>'draws','loss'=>'losses'][$result]??null;}
     public function section(string $key,array $p,string $eligibility):array{
         $policy=in_array($key,RecognitionPolicy::SECTIONS,true)?RecognitionPolicy::load($this->club):null;
-        $data=$this->buildSection($key,$p,$eligibility,$policy);
+        $data=PublicationContent::normalize($key,$this->buildSection($key,$p,$eligibility,$policy));
         if($policy!==null){
             $data['recognition_policy']=$policy->fingerprint($key,$eligibility);
             $data['warnings'][]='Recognition excludes recorded ineligible/closed accounts and confirmed Fair Play removals; historic club totals are unchanged.';
@@ -44,11 +44,11 @@ final class ReportDataService {
                 if((float)$x['points']<5||!$policy->allows($x['username_key']??$x['username'],$eligibility==='current'))continue;
                 $rank=count($rows)+1;$name=(string)$x['username'];
                 $rows[]=[$rank,self::player($name),(float)$x['points'],(int)$x['wins'],(int)$x['draws'],(int)$x['losses'],(int)$x['net_wins'],(int)$x['games']];
-                if($rank<=32)$ko[]=[$rank,self::player($name),(float)$x['points'],(int)$x['net_wins']];
+                if($rank<=32)$ko[]=self::player($name);
             }
             $tables=[$this->table('Daily Match Points — minimum 5',['#','Player','Points','W','D','L','Net wins','Games'],$rows)];
-            if($p['type']==='monthly')$tables[]=$this->table('Top 32 KO candidates',['#','Player','Points','Net wins'],$ko);
-            return $this->output($tables,[$cohort,'Points use game completion dates (UTC); void matches excluded.']);
+            $extra=$p['type']==='monthly'?['name_lists'=>[['title'=>'Top 32 KO candidates','names'=>$ko]]]:[];
+            return $this->output($tables,[$cohort,'Points use game completion dates (UTC); void matches excluded.'],$extra);
         case 'arena':
             $service=$this->arena();$data=$service->publicArenasInsights('leaders',$options);$rows=[];
             foreach($data['leaders']??[] as $x){if((float)$x['points']<20||($x['account_state']??'')==='closed_account'||!$policy->allows($x['username_key']??$x['username'],$eligibility==='current'))continue;$rows[]=[count($rows)+1,self::player((string)$x['username']),(float)$x['points'],(int)$x['arenas'],(int)$x['wins'],(int)$x['podiums'],$x['best_finish']??null];}
@@ -101,6 +101,17 @@ final class ReportDataService {
             foreach(['daily_rating'=>'Daily','chess960_rating'=>'Chess960'] as $col=>$name){$v=$this->rows($core,"SELECT FLOOR({$col}/100)*100 band,COUNT(*) n FROM p2k_g_players WHERE current_member=1 AND {$col}>0 GROUP BY band ORDER BY band");foreach($v as $x)$rows[]=[$name,$x['band'].'–'.((int)$x['band']+99),(int)$x['n']];}
             $countries=[];foreach($this->rows($core,"SELECT country_url,COUNT(*) n FROM p2k_g_players WHERE current_member=1 GROUP BY country_url ORDER BY n DESC") as $x)$countries[]=[($x['country_url']?strtoupper(basename((string)$x['country_url'])):'Unknown'),(int)$x['n']];
             return $this->output([$this->table('Current rating distribution',['Rules','Rating band','Members'],$rows),$this->table('Current country distribution',['Country code','Members'],$countries)],['Current roster observations on '.gmdate('Y-m-d').' UTC, NOT a historical period-end rating snapshot. Ratings may have different acquisition dates. Unrated members omitted from rating bands.']);
+        case 'daily-promotions':
+        case 'live-promotions':
+            $definitions=$key==='daily-promotions'?Repository::dailyRankDefinitions():LiveRanksService::thresholds();
+            $catalog=PublicationContent::rankCatalog($key,$definitions);
+            $placeholders=implode(',',array_fill(0,count($catalog),'?'));
+            $q=PublicReadDatabase::analytics()->prepare("SELECT username_key,achievement_key,earned_at,earned_at_precision FROM p2k_an_achievement_unlocks WHERE club_slug=? AND earned_at>=? AND earned_at<? AND achievement_key IN ($placeholders)");
+            $q->execute(array_merge($range,array_keys($catalog)));
+            $data=PublicationContent::promotions($q,$catalog,$key,$p,$policy,$eligibility==='current');
+            $warnings=[$cohort,'Highest newly earned rank per player in the selected UTC period. Only dated game-time or known MCA event-date evidence is accepted.'];
+            if($data['uncertain_players'])$warnings[]=$data['uncertain_players'].' eligible player(s) have estimated or otherwise unverified rank dates in this period; those dates were not used as promotion evidence.';
+            return $this->output([],$warnings,$data);
         case 'achievements':
             $catalog=array_column(\P2K\TeamPoints\AchievementCatalog::all(),null,'key');$analytics=PublicReadDatabase::analytics();
             $q=$analytics->prepare("SELECT username_key,achievement_key,earned_at_precision FROM p2k_an_achievement_unlocks WHERE club_slug=? AND earned_at>=? AND earned_at<?");$q->execute($range);
@@ -113,10 +124,10 @@ final class ReportDataService {
             return $this->output([$this->table('External leaderboard outlook',['Metric','Value'],$rows)],['Current external observation, not historical period-end rank. Projections are scenarios, not guaranteed results.',!empty($m['stale'])?'LPPM observation is stale.':'LPPM observation is within its freshness window.']);
         case 'trophies':
             require_once dirname(__DIR__,3).'/trophy-gallery/src/TrophyGalleryStore.php';
-            $rows=[];$images=[];foreach((new \P2K\TrophyGallery\TrophyGalleryStore())->records(true) as $x){if(!ReportPeriod::contains($p,(string)($x['award_date']??'')))continue;$rows[]=[(string)$x['award_date'],self::link((string)$x['title'],(string)($x['award_page']?:$x['competition_page'])),(string)$x['league'],(string)$x['competition'],(string)($x['description_md']??'')];
+            $rows=[];$images=[];foreach((new \P2K\TrophyGallery\TrophyGalleryStore())->records(true) as $x){if(!ReportPeriod::contains($p,(string)($x['award_date']??'')))continue;$rows[]=[(string)$x['award_date'],self::link((string)$x['title'],(string)($x['award_page']?:$x['competition_page'])),(string)$x['league'],(string)$x['competition']];
                 $id=(string)($x['vignette_media_id']??'');if(preg_match('/^[a-f0-9]{32}$/D',$id))$images[]=['title'=>(string)$x['title'],'url'=>'/server/trophy-gallery/public/media.php?id='.$id];
             }
-            return $this->output([$this->table('Published trophies',['Date','Award','League','Competition','Description'],$rows)],[],['images'=>$images]);
+            return $this->output([$this->table('Published trophies',['Date','Award','League','Competition'],$rows)],[],['images'=>$images]);
         case 'tournaments':
             require_once dirname(__DIR__,3).'/tournaments/src/bootstrap.php';
             $rows=[];$undated=0;$incomplete=0;$excluded=0;
@@ -124,7 +135,7 @@ final class ReportDataService {
                 if(strtolower((string)($x['status']??''))!=='finished')continue;
                 $date=(string)($x['finishAt']??'');if($date===''){$undated++;continue;}if(!ReportPeriod::contains($p,$date))continue;
                 $row=[substr($date,0,10),self::link((string)($x['name']??$x['slug']??'Tournament'),(string)($x['webUrl']??$x['url']??''))];
-                foreach(['gold','silver','bronze'] as $metal){$raw=is_array($x['podium'][$metal]??null)?$x['podium'][$metal]:[];$names=$policy->medalists($raw);$excluded+=max(0,count($raw)-count($names));if(!$raw)$incomplete++;$row[]=implode(', ',$names)?:null;}$rows[]=$row;
+                foreach(['gold','silver','bronze'] as $metal){$raw=is_array($x['podium'][$metal]??null)?$x['podium'][$metal]:[];$names=$policy->medalists($raw);$excluded+=max(0,count($raw)-count($names));if(!$raw)$incomplete++;$row[]=implode(', ',PublicationContent::mentions($names))?:null;}$rows[]=$row;
             }return $this->output([$this->table('Completed tournaments',['Date','Tournament','Gold','Silver','Bronze'],$rows)],[$undated.' archive tournament(s) lack finish dates and cannot be assigned to a period.',$incomplete.' medal group(s) in selected tournaments are missing.',$excluded.' recorded medal entries withheld by recognition eligibility or duplicate suppression. No medals reassigned by the report.']);
         case 'recruitment':
             require_once dirname(__DIR__,3).'/widgets/src/RecruitmentRadarGreenReadService.php';

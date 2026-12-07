@@ -8,6 +8,8 @@ final class ReportStore {
         'recruitment'=>['Matches to join','assisted'],
         'daily'=>['Daily Match Points','automatic'],
         'arena'=>['Multi Club Arena Points','automatic'],
+        'daily-promotions'=>['Daily rank promotions','automatic'],
+        'live-promotions'=>['Live rank promotions','automatic'],
         'performance'=>['Club performance','automatic'],
         'leagues'=>['League match results','automatic'],
         'arena-summary'=>['Arena activity and results','automatic'],
@@ -69,6 +71,21 @@ final class ReportStore {
         $raw=file_get_contents($path);if($raw===false)throw new \RuntimeException('Report unavailable.');
         $r=json_decode($raw,true,128,JSON_THROW_ON_ERROR);
         if(!is_array($r)||($r['schema']??null)!==1||($r['id']??null)!==$id)throw new \RuntimeException('Invalid stored report.');
+        return self::upgrade($r);
+    }
+    public static function upgrade(array $r):array {
+        // Preserve the user's ordering, inserting only newly introduced sections.
+        $after='arena';
+        foreach(['daily-promotions','live-promotions'] as $key){
+            if(!isset($r['sections'][$key])){
+                [$title,$mode]=self::SECTIONS[$key];
+                $r['sections'][$key]=['title'=>$title,'mode'=>$mode,'enabled'=>true,'note'=>'','state'=>'pending','data'=>null,'selected'=>[],'generated_at'=>null,'error'=>null];
+                $pos=array_search($after,$r['order'],true);
+                array_splice($r['order'],$pos===false?count($r['order']):$pos+1,0,[$key]);
+            }$after=$key;
+        }
+        foreach($r['sections'] as $key=>&$section)if(is_array($section['data']??null))$section['data']=PublicationContent::normalize($key,$section['data']);
+        unset($section);
         return $r;
     }
     public function listing():array {

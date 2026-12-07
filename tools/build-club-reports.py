@@ -14,7 +14,7 @@ m=re.search(rb'p2k-(2\.16\.[34])-([0-9a-f]{12})-([0-9a-f]{16})',live)
 if not m:raise SystemExit("Expected installed stamped 2.16.3 or 2.16.4 build; refusing unsafe overlay.")
 liveversion=m.group(1).decode()
 livehead=git("rev-parse",m.group(2).decode()+"^{commit}")
-qualified_priors={"8fa4d317fde12d15ca46e7925aa865f7a134de78","1246a5c97fc3bdee5cc12e1424c477083ca5e0fd","9c8b90e00eb28993de355bca7be06ac7bc165866"}
+qualified_priors={"8fa4d317fde12d15ca46e7925aa865f7a134de78","1246a5c97fc3bdee5cc12e1424c477083ca5e0fd","9c8b90e00eb28993de355bca7be06ac7bc165866","b1adbe33f211ca36954dab8c24e4469aff8bd567"}
 if liveversion=="2.16.4" and livehead not in qualified_priors:
     raise SystemExit("Unexpected installed 2.16.4 build; refusing to overwrite newer work.")
 prior=livehead
@@ -32,7 +32,7 @@ for p in [b"admin-shell",b"tool-registry"]:
     live,n=re.subn(rb"assets/js/admin/"+p+rb"\.js(?:\?v=[^\"'\s<>]*)?",b"assets/js/admin/"+p+b".js?v="+key.encode(),live)
     assert n==1
 paths=["VERSION","ui-v2.html","assets/js/admin/admin-shell.js","assets/js/admin/tool-registry.js","assets/admin/club-reports.html","assets/css/club-reports.css","assets/js/admin/club-reports.js","server/team-points/public/club-reports.php"]
-paths+=["server/team-points/src/ClubReports/"+p for p in ["ReportPeriod.php","ReportStore.php","ReportDataService.php","RecognitionPolicy.php"]]
+paths+=["server/team-points/src/ClubReports/"+p for p in ["ReportPeriod.php","ReportStore.php","ReportDataService.php","RecognitionPolicy.php","PublicationContent.php"]]
 out=ROOT/"dist";directory=out/"P2K_2.16.4_ClubReports_RC";payload=directory/"payload";payload.mkdir(parents=True,exist_ok=True)
 def write(path,data):
     target=payload/path;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(data)

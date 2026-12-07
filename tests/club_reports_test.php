@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/../server/team-points/src/ApiException.php';
 require_once __DIR__.'/../server/shared/FilesystemCache.php';
 require_once __DIR__.'/../server/team-points/src/ClubReports/ReportPeriod.php';
+require_once __DIR__.'/../server/team-points/src/ClubReports/PublicationContent.php';
 require_once __DIR__.'/../server/team-points/src/ClubReports/ReportStore.php';
 require_once __DIR__.'/../server/team-points/src/ClubReports/ReportDataService.php';
 use P2K\TeamPoints\ClubReports\{ReportPeriod,ReportStore};
@@ -13,6 +14,8 @@ check(ReportPeriod::previous(ReportPeriod::make('monthly',2024,1))['start']==='2
 check(\P2K\TeamPoints\ClubReports\ReportDataService::leagueOutcomeKey('loss')==='losses','League losses');
 check(\P2K\TeamPoints\ClubReports\ReportDataService::leagueOutcomeKey('unknown')===null,'Unknown result');
 $preview=ReportStore::template($p,'all');check($preview['eligibility']==='all','Pure preview template');
+$legacy=$preview;foreach(['daily-promotions','live-promotions'] as $k){unset($legacy['sections'][$k]);$legacy['order']=array_values(array_diff($legacy['order'],[$k]));}
+$legacy['sections']['opening']['note']='Keep original';$up=ReportStore::upgrade($legacy);check($up['sections']['opening']['note']==='Keep original'&&$up['sections']['daily-promotions']['state']==='pending'&&$up['order']===array_keys(ReportStore::SECTIONS),'Upgrade old reports preserves content and inserts promotions');check(ReportStore::upgrade($up)===$up,'Upgrade idempotent');
 $dir=sys_get_temp_dir().'/p2k-crg-'.bin2hex(random_bytes(8));$store=new ReportStore($dir);
 try{
  $r=$store->create($p,'current');check($r['revision']===1&&count($store->listing())===1,'Create/list');
