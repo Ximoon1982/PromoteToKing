@@ -1,0 +1,68 @@
+name: Daily tournament listing diagnostic (read only)
+on:
+  workflow_dispatch:
+  push:
+    branches: [diagnostics/daily-tournament-directory-20261207]
+    paths: ['.github/workflows/p2k-daily-tournament-directory-probe.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Fetch anonymous directory and leaderboard
+        shell: bash
+        run: |
+          mkdir -p probe
+          python3 - <<'PY'
+          import urllib.request, urllib.error, json, re, concurrent.futures
+          from html.parser import HTMLParser
+          from urllib.parse import urljoin,urlsplit
+          base='https://www.chess.com'
+          paths=['/tournaments/all?type=upcoming&sort=start_date','/tournaments/leaderboard?&page=1','/tournaments/leaderboard','/tournaments/leaderboard?page=2','/tournaments','/tournaments?page=2','/tournaments/all?type=upcoming&sort=start_date&page=2','/tournaments/all?type=current','/tournaments/all?type=completed','/tournaments/all?type=completed&page=2','/tournaments/all?keyword=promote%20to%20king&type=upcoming','/tournaments/all?keyword=promote%20to%20king&type=current','/tournaments/all?keyword=promote%20to%20king&type=completed','/tournaments?type=current','/tournaments?type=completed']
+          class Parser(HTMLParser):
+              def __init__(self):
+                  super().__init__(); self.links=[]; self.rows=[]; self.row=None; self.a=None; self.title=''; self.in_title=False
+              def handle_starttag(self,t,attrs):
+                  a=dict(attrs)
+                  if t=='a': self.a=[a.get('href',''),[]]
+                  if t=='tr': self.row=[]
+                  if t=='title': self.in_title=True
+              def handle_endtag(self,t):
+                  if t=='a' and self.a:
+                      self.links.append([self.a[0],' '.join(self.a[1])]); self.a=None
+                  if t=='tr' and self.row is not None: self.rows.append(' '.join(self.row)); self.row=None
+                  if t=='title': self.in_title=False
+              def handle_data(self,d):
+                  d=' '.join(d.split())
+                  if not d: return
+                  if self.a: self.a[1].append(d)
+                  if self.row is not None: self.row.append(d)
+                  if self.in_title: self.title+=d
+          def fetch(item):
+              i,path=item; url=base+path
+              req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36','Accept':'text/html,application/xhtml+xml','Accept-Language':'en-US,en;q=0.9'})
+              try:
+                  with urllib.request.urlopen(req,timeout=18) as r:
+                      body=r.read(4000000).decode('utf-8','replace'); status=r.status; final=r.url
+              except urllib.error.HTTPError as e:
+                  body=e.read(200000).decode('utf-8','replace'); status=e.code; final=e.url
+              except Exception as e: return {'index':i,'url':url,'error':str(e)}
+              open(f'probe/page-{i}.html','w').write(body)
+              p=Parser(); p.feed(body)
+              tour={h:label for h,label in p.links if re.search(r'/tournament/[^/?#]+',h) and '/live' not in h}
+              members={h:label for h,label in p.links if '/member/' in h}
+              pag=[(h,label) for h,label in p.links if 'page=' in h][:12]
+              return {'index':i,'url':url,'status':status,'final':final,'bytes':len(body),'title':p.title,'tournament_links':len(tour),'examples':list(tour.items())[:5],'member_links':len(members),'member_examples':list(members.items())[:5],'rows':len(p.rows),'row_examples':p.rows[:5],'pagination':pag,'blocked':bool(re.search(r'just a moment|access denied|verify you are human',p.title,re.I))}
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              result=list(pool.map(fetch,enumerate(paths)))
+          for r in result: print('PROBE_RESULT',json.dumps(r,ensure_ascii=False),flush=True)
+          open('probe/results.json','w').write(json.dumps(result,indent=2,ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: daily-tournament-directory-probe
+          path: probe/
+          retention-days: 3
