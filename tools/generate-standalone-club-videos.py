@@ -227,11 +227,16 @@ def encode(page,context,out,meta):
                     end=times[n+1][0] if n+1<len(times) else duration
                     f.write(f"file '{shots[n]}'\nduration {(end-t)/1000:.6f}\n")
                 f.write(f"file '{shots[-1]}'\n")
-            subprocess.run(["ffmpeg","-v","error","-y","-f","concat","-safe","0","-i",str(d/"frames.txt"),"-t",str(duration/1000),"-r","25","-c:v","libx264","-preset","medium","-crf","19","-pix_fmt","yuv420p","-an","-movflags","+faststart",str(candidate)],check=True)
+            # One-frame concat input does not hold a static image for the
+            # requested duration. Loop it explicitly; pad animated input only
+            # enough to cover the final frame's display interval.
+            args=["-loop","1","-framerate","25","-i",str(shots[0])] if len(shots)==1 else ["-f","concat","-safe","0","-i",str(d/"frames.txt"),"-vf","tpad=stop_mode=clone:stop_duration=0.20"]
+            subprocess.run(["ffmpeg","-v","error","-y",*args,"-t",str(duration/1000),"-r","25","-c:v","libx264","-preset","medium","-crf","19","-pix_fmt","yuv420p","-an","-movflags","+faststart",str(candidate)],check=True)
             if candidate.stat().st_size<=2_000_000:break
         else:raise ValueError("Video exceeds 2 MB")
         info=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_streams","-show_format","-of","json",str(candidate)]));streams=info["streams"];s=streams[0]
         require(len(streams)==1 and s["codec_name"]=="h264" and s["pix_fmt"]=="yuv420p" and s["r_frame_rate"]=="25/1" and (s["width"],s["height"])==(520,h*2) and 0<float(info["format"]["duration"])<=15.1,"Video qualification failed")
+        require(abs(float(info["format"]["duration"])-duration/1000)<=0.081,"Encoded duration does not match planned scene")
         raw=candidate.read_bytes();require(raw.find(b"moov")<raw.find(b"mdat") and raw.find(b"moov")>0,"Not faststart")
         out.write_bytes(raw)
     meta.update(width=520,height=h*2,bytes=out.stat().st_size,duration_seconds=float(info["format"]["duration"]),animated_assets=len(animated),image_fallbacks=len(missing),layout=layout,generated_at_utc=datetime.now(timezone.utc).isoformat())
