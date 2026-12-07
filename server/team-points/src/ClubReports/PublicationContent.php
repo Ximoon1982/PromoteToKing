@@ -32,7 +32,7 @@ final class PublicationContent {
                     $i=array_search($metal,$columns,true);if($i===false)continue;
                     foreach($table['rows'] as &$row){
                         $raw=$row[$i]??null;
-                        $row[$i]=$raw===null?null:implode(', ',self::mentions(is_array($raw)?$raw:explode(',',$raw)))?:null;
+                        $row[$i]=$raw===null?null:(implode(', ',self::mentions(is_array($raw)?$raw:explode(',',$raw)))?:null);
                     }unset($row);
                 }
             }
