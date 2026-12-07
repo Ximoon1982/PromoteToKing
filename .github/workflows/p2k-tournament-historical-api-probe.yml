@@ -1,0 +1,66 @@
+name: Daily tournament historical routes and PubAPI diagnostic
+on:
+  workflow_dispatch:
+  push:
+    branches: [diagnostics/daily-tournament-directory-20261207]
+    paths: ['.github/workflows/p2k-tournament-historical-api-probe.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch historical routes and documented API
+        shell: bash
+        run: |
+          mkdir -p probe
+          python3 - <<'PY'
+          import urllib.request, urllib.error, json, re
+          from html.parser import HTMLParser
+          from urllib.parse import urljoin
+          urls=['https://www.chess.com/tournaments/myhome.html','https://www.chess.com/tournaments/leaderboard/total','https://www.chess.com/tournaments/leaderboard/gl','https://www.chess.com/tournaments/leaderboard/TEMPLATE','https://www.chess.com/tournament/live/completed','https://www.chess.com/tournament/live/arena','https://api.chess.com/pub/player/ximoon/tournaments']
+          def get(url,i):
+              req=urllib.request.Request(url,headers={'User-Agent':'PromoteToKing read-only tournament diagnostic (+https://www.promotetoking.org)','Accept':'application/json,text/html'})
+              try:
+                  with urllib.request.urlopen(req,timeout=15) as r:
+                      body=r.read(8000000).decode('utf-8','replace'); status=r.status; final=r.url
+              except urllib.error.HTTPError as e:
+                  body=e.read(200000).decode('utf-8','replace'); status=e.code; final=e.url
+              except Exception as e: print('PROBE_RESULT',json.dumps({'url':url,'error':str(e)}),flush=True);return None
+              open(f'probe/response-{i}.txt','w').write(body)
+              info={'url':url,'status':status,'final':final,'bytes':len(body),'title':(re.findall(r'<title[^>]*>(.*?)</title>',body,re.S|re.I)or[''])[0][:150]}
+              try:
+                  obj=json.loads(body)
+                  if isinstance(obj,dict):
+                      info['keys']=list(obj);info['counts']={k:len(v) for k,v in obj.items() if isinstance(v,list)}; info['samples']={k:v[:2] for k,v in obj.items() if isinstance(v,list)}
+              except Exception:
+                  info['tournament_links']=len(set(re.findall(r'href=["\x27]([^"\x27]*?/tournament/[^"\x27]+)',body,re.I)))
+                  info['member_links']=len(set(re.findall(r'href=["\x27]([^"\x27]*?/member/[^"\x27]+)',body,re.I)))
+                  info['rows']=len(re.findall(r'<tr\b',body,re.I))
+                  obj=None
+              print('PROBE_RESULT',json.dumps(info,ensure_ascii=False),flush=True)
+              return obj
+          for i,url in enumerate(urls):
+              obj=get(url,i)
+          if isinstance(obj,dict):
+              found=[]
+              for v in obj.values():
+                  if isinstance(v,list):
+                      for x in v:
+                          if isinstance(x,dict):
+                              u=x.get('url') or x.get('@id')
+                              if isinstance(u,str) and '/tournament/' in u:
+                                  slug=u.rstrip('/').split('/')[-1]
+                                  if re.fullmatch(r'[a-zA-Z0-9_-]+',slug) and slug not in found:
+                                      found.append(slug)
+                                      break
+              for i,slug in enumerate(found[:3],len(urls)):
+                  get('https://api.chess.com/pub/tournament/'+slug,i)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tournament-historical-api-probe
+          path: probe/
+          retention-days: 3
