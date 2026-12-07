@@ -1,0 +1,40 @@
+name: Standalone club video visual qualification
+on:
+  push:
+    branches: ['release/v2.16.5']
+    paths: ['tools/generate-standalone-club-videos.py','.github/workflows/p2k-v2165-standalone-video-poc.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v5
+        with:
+          path: ~/.cache/p2k-vwe/ffmpeg-8.1.4.tar.xz
+          key: vwe-ffmpeg-linux-x64-e832b4561680cc0980dbeac8f02c6dcdb5a1a5f97ae8f9ea689df280603bc826
+      - name: Prepare existing VWE rendering environment
+        run: bash tools/vwe-prepare-renderer.sh
+      - name: Validate maximal fixtures and render actual club data
+        run: |
+          set -uo pipefail
+          python3 -m py_compile tools/generate-standalone-club-videos.py || exit 1
+          mkdir -p prototypes/fixture prototypes/live
+          failed=0
+          for widget in team-france-events tgp-events team-france-leaderboards; do
+            echo "=== FIXTURE $widget ==="
+            python3 -u tools/generate-standalone-club-videos.py "$widget" --fixture --output "prototypes/fixture/$widget.mp4" || failed=1
+            echo "=== LIVE $widget ==="
+            python3 -u tools/generate-standalone-club-videos.py "$widget" --output "prototypes/live/$widget.mp4" || failed=1
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: standalone-club-video-prototypes
+          path: prototypes/
+          if-no-files-found: error
+          retention-days: 7
