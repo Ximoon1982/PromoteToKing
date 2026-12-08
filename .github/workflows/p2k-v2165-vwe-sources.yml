@@ -1,0 +1,35 @@
+name: Standalone VWE snapshot and bounded acquisition qualification
+on:
+  push:
+    branches: ['release/v2.16.5']
+    paths: ['TeamFrance/Widget/**','TGP/Widget/**','TeamFrance/Leaderboard/**','tools/vwe-sources.py','tools/test-vwe-standalone-sources.py','tests/vwe_standalone_source_v2165.php','.github/workflows/p2k-v2165-vwe-sources.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - name: PHP runtime
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: pdo_sqlite, curl
+          coverage: none
+      - name: Syntax, cache-only snapshot and regression tests
+        run: |
+          set -e
+          for p in TeamFrance/Widget TGP/Widget; do
+            php -l "$p/api.php"
+            php -l "$p/src/Store.php"
+            php -l "$p/src/ChessApi.php"
+          done
+          php -l TeamFrance/Leaderboard/video-refresh.php
+          php -l TeamFrance/Leaderboard/src/Refresh.php
+          php tests/vwe_standalone_source_v2165.php
+          php tests/standalone_widget_live_v2161.php
+          php tests/team_france_leaderboard_v010.php
+          php tests/team_france_frozen_seasons.php
+          python3 -m py_compile tools/vwe-sources.py
+          python3 tools/test-vwe-standalone-sources.py

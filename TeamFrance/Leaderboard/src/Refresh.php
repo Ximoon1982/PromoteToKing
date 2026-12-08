@@ -5,13 +5,26 @@ require_once __DIR__.'/Core.php';
 use RuntimeException;
 
 final class Transport {
+    private static ?float $backgroundDeadline=null;
+    private static int $backgroundRequests=0;
+    public static function backgroundBudget(int $seconds=25,int $requests=4): void {
+        if(PHP_SAPI!=='cli')throw new RuntimeException('CLI background acquisition only.');
+        self::$backgroundDeadline=microtime(true)+max(1,min(25,$seconds));
+        self::$backgroundRequests=max(1,min(4,$requests));
+    }
     public static function get(string $url,int $timeout=8,bool $allowPlayerRedirect=false): array {
         if (!function_exists('curl_init')) throw new RuntimeException('PHP cURL required.');
         for($redirect=0;$redirect<4;$redirect++){
+            $timeoutMs=$timeout*1000;
+            if(self::$backgroundDeadline!==null){
+                $remaining=(int)floor((self::$backgroundDeadline-microtime(true))*1000);
+                if(self::$backgroundRequests<=0||$remaining<500)throw new RuntimeException('Background acquisition budget exhausted.');
+                --self::$backgroundRequests;$timeoutMs=min($timeoutMs,$remaining);
+            }
             $u=parse_url($url);$host=strtolower($u['host']??'');
             if (($u['scheme']??'')!=='https'||!in_array($host,['api.chess.com','www.chess.com','chess.com'],true)||isset($u['user'])||isset($u['pass'])||isset($u['port'])) throw new RuntimeException('Unapproved Chess.com URL.');
             $body='';$headers=[];$ch=curl_init($url);
-            curl_setopt_array($ch,[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>min(4,$timeout),CURLOPT_TIMEOUT=>$timeout,CURLOPT_ENCODING=>'',CURLOPT_USERAGENT=>'TeamFrance-Leaderboard/0.1.0 (+https://www.promotetoking.org/)',CURLOPT_HTTPHEADER=>['Accept: application/json,text/csv,text/html,*/*'],CURLOPT_HEADERFUNCTION=>static function($c,$line)use(&$headers){if(str_contains($line,':')){[$k,$v]=explode(':',$line,2);$headers[strtolower(trim($k))]=trim($v);}return strlen($line);},CURLOPT_WRITEFUNCTION=>static function($c,$chunk)use(&$body){if(strlen($body)+strlen($chunk)>12000000)return 0;$body.=$chunk;return strlen($chunk);}]);
+            curl_setopt_array($ch,[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT_MS=>min(4000,$timeoutMs),CURLOPT_TIMEOUT_MS=>$timeoutMs,CURLOPT_ENCODING=>'',CURLOPT_USERAGENT=>'TeamFrance-Leaderboard/0.1.0 (+https://www.promotetoking.org/)',CURLOPT_HTTPHEADER=>['Accept: application/json,text/csv,text/html,*/*'],CURLOPT_HEADERFUNCTION=>static function($c,$line)use(&$headers){if(str_contains($line,':')){[$k,$v]=explode(':',$line,2);$headers[strtolower(trim($k))]=trim($v);}return strlen($line);},CURLOPT_WRITEFUNCTION=>static function($c,$chunk)use(&$body){if(strlen($body)+strlen($chunk)>12000000)return 0;$body.=$chunk;return strlen($chunk);}]);
             $ok=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);curl_close($ch);
             if(!$ok)throw new RuntimeException('Chess.com transport failure.');
             if(in_array($status,[301,302,303,307,308],true)&&isset($headers['location'])){

@@ -79,7 +79,70 @@ def settings(reader,w):
     require(isinstance(s,dict) and isinstance(s.get("enabled"),bool),"Invalid public widget configuration")
     return s
 
+STANDALONE_EVENTS={"team-france-events":("TeamFrance","team-france"),"tgp-events":("TGP","the-golden-phoenix")}
+STANDALONE=set(STANDALONE_EVENTS)|{"team-france-leaderboards"}
+
+def standalone_event_projection(data,slug,now):
+    require(data.get("ok") is True and data.get("videoSourceVersion")==1 and data.get("teamSlug")==slug,"Wrong or unqualified standalone snapshot")
+    layout=data.get("layout")
+    require(isinstance(layout,dict),"Missing standalone layout")
+    result={"layout":layout,"daily":[],"live":[],"arenas":[]}
+    phases=[];boundaries=[]
+    for name,key,rows_key in (("daily","cards","dailyRows"),("live","liveCards","liveRows")):
+        limit=number(layout[rows_key])*2
+        require(type(limit) is int and 2<=limit<=(6 if name=="daily" else 4),"Invalid standalone layout")
+        for m in rows(data,key)[:limit]:
+            start=number(m["startTime"])
+            if start<=now:continue
+            require(m.get("category") in ("league","friendly") and m.get("matchId") and m.get("time_control"),"Incomplete standalone card")
+            row=subset(m,("matchId","name","opponentName","opponentLogo","category","leagueAcronyms","urgent","time_control","startTime"))
+            if name=="daily":
+                row["settings"]=m["settings"]
+                for team in ("ourTeam","opponentTeam"):
+                    t=m[team]
+                    row[team]={"locked":t.get("locked") is True,"ratings":sorted(number(p["rating"]) for p in rows(t,"players"))}
+                phase="red" if start-now<=21600 or (m["category"]=="league" and start-now<=172800) else "gold" if start-now<=259200 else "upcoming"
+                boundaries.extend(t for t in (start-259200,start-172800,start-21600,start) if t>now)
+            else:
+                phase="registration" if start-now<=3600 else "upcoming"
+                boundaries.extend(t for t in (start-3600,start) if t>now)
+            row["phase"]=phase;result[name].append(row);phases.append([name,m["matchId"],phase])
+    for a in rows(data,"arenas"):
+        if a.get("active") is not True:continue
+        start=epoch(a.get("startAt"));end=epoch(a.get("endAt")) or start+number(a.get("durationMinutes") or 0)*60
+        require(start>0 and end>start and a.get("name") and a.get("link"),"Invalid standalone arena")
+        if end<=now:continue
+        phase="upcoming" if now<start-3600 else "registration" if now<start else "ongoing"
+        result["arenas"].append({**subset(a,("name","link","timeControl","duration","urgent")),"start":start,"end":end,"phase":phase})
+    result["arenas"].sort(key=lambda a:a["start"])
+    result["arenas"]=result["arenas"][:int(layout["arenaRows"])*2]
+    for a in result["arenas"]:
+        phases.append(["arena",a["link"],a["phase"]]);boundaries.extend(t for t in (a["start"]-3600,a["start"],a["end"]) if t>now)
+    return result, digest(phases), min(boundaries) if boundaries else None
+
+def standalone_board_projection(data):
+    require(data.get("ok") is True and isinstance(data.get("sections"),dict),"Invalid Team France standings")
+    result={}
+    for k in ("daily","arena"):
+        section=data["sections"][k];total=number(section["total"]);ranked=rows(section,"rows")
+        require(section["page"]==1 and total>=0 and len(ranked)>=min(10,total),"Incomplete Team France standings")
+        season=section.get("season") or {}
+        result[k]={"season":subset(season,("id","name")),"rows":[subset(r,("rank","username","points","events","avatar")) for r in ranked[:10]]}
+    return result
+
+def observe_standalone(reader,w,now,head):
+    if w in STANDALONE_EVENTS:
+        folder,slug=STANDALONE_EVENTS[w]
+        data=reader.json("/"+folder+"/Widget/api.php?action=video-source")
+        project,phase,boundary=standalone_event_projection(data,slug,now)
+    else:
+        data=reader.json("/TeamFrance/Leaderboard/api.php?action=public&daily_expanded=1&arena_expanded=1")
+        project=standalone_board_projection(data);phase=boundary=None
+    return {"available":True,"fingerprint":digest({"schema":1,"widget":w,"renderer":head,"projection":project}),
+            "phase":phase,"next_phase_at":boundary,"confidence":"projected","note":""}
+
 def observe(reader,w,now,head):
+    if w in STANDALONE:return observe_standalone(reader,w,now,head)
     s=settings(reader,w)
     if not s["enabled"]:return {"available":False,"reason":"widget-disabled"}
     title=s.get("title") or w

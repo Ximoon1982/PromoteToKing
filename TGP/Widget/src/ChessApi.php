@@ -15,12 +15,20 @@ final class ChessApiException extends RuntimeException
 
 final class ChessApi
 {
+    private int $videoRequests = 0;
+    private float $videoDeadline = 0.0;
+    public function videoRequests(): int { return $this->videoRequests; }
     public function __construct(
         private readonly string $cacheDir,
         private readonly string $userAgent,
         private readonly int $matchTtl = 45,
         private readonly int $clubTtl = 300,
-    ) {}
+        private readonly string $videoMode = '',
+    ) {
+        if (!in_array($videoMode, ['', 'snapshot', 'refresh'], true)) throw new ChessApiException('Invalid video acquisition mode.');
+        if ($videoMode === 'refresh' && PHP_SAPI !== 'cli') throw new ChessApiException('CLI refresh only.');
+        $this->videoDeadline = microtime(true) + 10.0;
+    }
 
     public function match(string $matchId, bool $force = false): array
     {
@@ -57,14 +65,25 @@ final class ChessApi
             if (is_array($cached)) return $cached;
         }
 
+        // Snapshot reads never access Chess.com or accept expired cached rosters.
+        if ($this->videoMode === 'snapshot') throw new ChessApiException('Video source cache is not fresh.', 503);
+        $remaining = $this->videoDeadline - microtime(true);
+        $retryPath = $cachePath . '.video-retry';
+        if ($this->videoMode === 'refresh') {
+            if ($this->videoRequests >= 2 || $remaining < 0.5)
+                throw new ChessApiException('Video acquisition slice exhausted.', 503);
+            if (is_file($retryPath) && !is_link($retryPath) && (int)file_get_contents($retryPath) > time())
+                throw new ChessApiException('Video acquisition in backoff.', 503);
+            ++$this->videoRequests;
+        }
         if (!function_exists('curl_init')) throw new ChessApiException('PHP cURL is required for Chess.com access.');
         $ch = curl_init($url);
         if ($ch === false) throw new ChessApiException('Unable to initialize Chess.com request.');
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_CONNECTTIMEOUT => 6,
-            CURLOPT_TIMEOUT => 18,
+            CURLOPT_CONNECTTIMEOUT_MS => $this->videoMode === 'refresh' ? 2000 : 6000,
+            CURLOPT_TIMEOUT_MS => $this->videoMode === 'refresh' ? max(1, min(5000, (int)floor($remaining * 1000))) : 18000,
             CURLOPT_ENCODING => '',
             CURLOPT_HTTPHEADER => [
                 'Accept: application/json',
@@ -76,7 +95,11 @@ final class ChessApi
         $error = curl_error($ch);
         curl_close($ch);
         if ($body === false || $status < 200 || $status >= 300) {
-            if (!$force && is_file($cachePath)) {
+            if ($this->videoMode === 'refresh' && is_dir($this->cacheDir)) {
+                // A failed selected match must not starve other selected matches.
+                @file_put_contents($retryPath, (string)(time() + ($status === 404 ? 1800 : 300)), LOCK_EX);
+            }
+            if ($this->videoMode === '' && !$force && is_file($cachePath)) {
                 $cached = json_decode((string)file_get_contents($cachePath), true);
                 if (is_array($cached)) return $cached;
             }
@@ -85,7 +108,12 @@ final class ChessApi
             throw new ChessApiException($message, $status);
         }
         $decoded = json_decode((string)$body, true);
-        if (!is_array($decoded)) throw new ChessApiException('Chess.com returned invalid JSON.', $status);
+        if (!is_array($decoded)) {
+            if ($this->videoMode === 'refresh' && is_dir($this->cacheDir))
+                @file_put_contents($retryPath, (string)(time() + 300), LOCK_EX);
+            throw new ChessApiException('Chess.com returned invalid JSON.', $status);
+        }
+        if ($this->videoMode === 'refresh' && is_file($retryPath)) @unlink($retryPath);
 
         if (!is_dir($this->cacheDir)) @mkdir($this->cacheDir, 0775, true);
         if (is_dir($this->cacheDir)) {

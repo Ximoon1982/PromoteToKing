@@ -346,8 +346,76 @@ function item_payload(array $item, string $teamSlug, ChessApi $chess, array $con
     }
 }
 
-$action = strtolower(trim((string)($_GET['action'] ?? 'cards')));
+$videoCli = PHP_SAPI === 'cli' && ($argv[1] ?? '') === '--video-refresh';
+$action = $videoCli ? 'video-refresh' : strtolower(trim((string)($_GET['action'] ?? 'cards')));
 try {
+    if ($action === 'video-source' || $action === 'video-refresh') {
+        if ($action === 'video-refresh' && !$videoCli) reply(403, ['ok'=>false,'error'=>['message'=>'CLI refresh only.']]);
+        request_method('GET');
+        $refresh = $action === 'video-refresh';
+        $guard = null;
+        if ($refresh) {
+            // A single CLI acquisition slice per club. The normal public
+            // widget remains unchanged and shares its atomically written cache.
+            $guard = fopen(__DIR__.'/data/video-refresh.lock', 'c+');
+            if (!$guard || !flock($guard, LOCK_EX|LOCK_NB)) reply(200, ['ok'=>true,'busy'=>true]);
+        }
+        $videoChess = new ChessApi(__DIR__.'/data/cache', (string)$config['user_agent'], 900, 21600, $refresh?'refresh':'snapshot');
+        $state = $store->readVideoSnapshot();
+        $layout = $state['layout'];
+        $cards=[];$liveCards=[];$missing=[];$started=[];$startedLive=[];
+        foreach (['daily','live'] as $kind) {
+            $limit = ($kind==='daily' ? $layout['dailyRows'] : $layout['liveRows'])*2;
+            $out=[];$considered=0;
+            foreach ($state[$kind==='daily'?'items':'liveItems'] as $item) {
+                if (!$item['enabled']) continue;
+                if ($considered >= $limit) break;
+                $id=(string)$item['matchId'];
+                try {
+                    $match=$kind==='daily'?$videoChess->match($id):$videoChess->liveMatch($id);
+                    // Verify identity and club before accepting started evidence.
+                    validate_match($match,$teamSlug,$kind);
+                    $expected=match_api_path($id,$kind);
+                    if (rtrim((string)($match['@id']??''),'/')!==rtrim($expected,'/'))
+                        throw new RuntimeException('Unexpected match identity.');
+                    if (is_started_daily_status($match['status']??null)) {
+                        if ($kind==='daily') $started[]=$id; else $startedLive[]=$id;
+                        continue;
+                    }
+                    $start=$match['start_time']??$match['startTime']??null;
+                    if (is_numeric($start) && (int)$start>0 && (int)$start<=time()) continue;
+                    $card=card_payload($match,$id,(bool)$item['urgent'],$teamSlug,$videoChess,$config,$kind);
+                    if (!$card['startTime'] || !$card['time_control']) throw new RuntimeException('Incomplete video timing.');
+                    if ($kind==='daily') {
+                        if (!is_array($match['settings']??null)) throw new RuntimeException('Missing Daily settings.');
+                        foreach (['ourTeam','opponentTeam'] as $team) {
+                            if (!is_array($card[$team]['players']??null)) throw new RuntimeException('Incomplete Daily roster.');
+                            $ratings=[];
+                            foreach ($card[$team]['players'] as $player) {
+                                if (!is_numeric($player['rating']??null) || (float)$player['rating']<=0)
+                                    throw new RuntimeException('Incomplete Daily rating.');
+                                $ratings[]=['rating'=>(float)$player['rating']];
+                            }
+                            $card[$team]=['players'=>$ratings,'locked'=>($card[$team]['locked']??false)===true];
+                        }
+                        $card['settings']=array_intersect_key($card['settings'],array_flip(['min_rating','max_rating','min_team_players','max_team_players','time_control']));
+                    } else { unset($card['ourTeam'],$card['opponentTeam'],$card['settings']); }
+                    $out[]=$card;
+                } catch (Throwable $e) { $missing[]=$kind.':'.$id; }
+                ++$considered;
+            }
+            if ($kind==='daily') $cards=$out; else $liveCards=$out;
+        }
+        // Only the CLI may prune, and only on a fresh, positively identified
+        // started match. GET video-source never writes configuration or caches.
+        if ($refresh && ($started!==[]||$startedLive!==[])) $store->pruneStartedMatches($started,$startedLive);
+        if ($refresh) reply(200,['ok'=>true,'requests'=>$videoChess->videoRequests(),'missing'=>count($missing),'pruned'=>count($started)+count($startedLive)]);
+        if ($missing!==[]) reply(503,['ok'=>false,'error'=>['message'=>'Selected video match details are not yet fresh.'],'missing'=>count($missing)]);
+        $after=$store->readVideoSnapshot();
+        if ($after!==$state) reply(503,['ok'=>false,'error'=>['message'=>'Showcase changed during snapshot.']]);
+        reply(200,['ok'=>true,'videoSourceVersion'=>1,'teamSlug'=>$teamSlug,'selectionRevision'=>$state['revision'],'cards'=>$cards,'liveCards'=>$liveCards,
+            'arenas'=>array_slice(array_values(array_filter($state['arenas'],static fn(array $a):bool=>$a['active']===true)),0,$layout['arenaRows']*2),'layout'=>$layout]);
+    }
     if ($action === 'cards') {
         request_method('GET');
         $state = $store->read();

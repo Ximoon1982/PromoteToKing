@@ -37,6 +37,16 @@ final class Store
         });
     }
 
+    /** Read the atomically replaced configuration without migrations or writes. */
+    public function readVideoSnapshot(): array
+    {
+        if (!is_file($this->statePath) || is_link($this->statePath)) throw new RuntimeException('Video showcase configuration unavailable.', 503);
+        $raw = $this->readJson($this->statePath);
+        if (!is_array($raw) || !isset($raw['revision'], $raw['items'], $raw['arenas'], $raw['layout']))
+            throw new RuntimeException('Invalid video showcase configuration.', 503);
+        return $this->normalizeState($raw);
+    }
+
     public function save(array $payload, int $expectedRevision): array
     {
         return $this->withLock(function () use ($payload, $expectedRevision): array {
