@@ -5,6 +5,7 @@ on:
     paths: ['tools/vwe-generate.py','tools/vwe-queue.py','tools/test-vwe-standalone-contract.py','.github/workflows/p2k-v2165-vwe-contract.yml']
 permissions:
   contents: read
+  actions: read
 jobs:
   qualify:
     runs-on: ubuntu-latest
@@ -15,12 +16,40 @@ jobs:
         with:
           path: ~/.cache/p2k-vwe/ffmpeg-8.1.4.tar.xz
           key: vwe-ffmpeg-linux-x64-e832b4561680cc0980dbeac8f02c6dcdb5a1a5f97ae8f9ea689df280603bc826
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47377603343
+          name: vwe-source-probe
+          path: fixtures
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47365827822
+          name: vwe-report-1
+          path: fixtures/report
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47365827822
+          name: vwe-hall-of-fame-1
+          path: fixtures/hall
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47365827822
+          name: vwe-competition-1
+          path: fixtures/competition
       - name: Existing scheduler and identity regression tests
         run: |
           python3 -m py_compile tools/vwe-*.py tools/generate-*-video.py
-          python3 tools/test-vwe-schedule.py
-          python3 tools/test-vwe-identity.py
+          VWE_SOURCE_FIXTURE="$PWD/fixtures/source-probe.json" python3 tools/test-vwe-schedule.py
+          VWE_FIXTURES="$PWD/fixtures" python3 tools/test-vwe-queue.py
+          VWE_FIXTURES="$PWD/fixtures" python3 tools/test-vwe-pump.py
+          VWE_FIXTURES="$PWD/fixtures" python3 tools/test-vwe-identity.py
+          VWE_FIXTURES="$PWD/fixtures" python3 tools/test-vwe-publication.py
           python3 tools/test-vwe-retention.py
+          python3 tools/test-vwe-release-launcher.py
       - name: Prepare shared VWE environment
         run: bash tools/vwe-prepare-renderer.sh
       - name: Render through the actual VWE worker
