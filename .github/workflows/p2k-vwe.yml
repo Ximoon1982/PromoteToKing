@@ -91,6 +91,27 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v6
+        if: always() && hashFiles('vwe-dist/team-france-events/manifest.json') != ''
+        with:
+          name: vwe-team-france-events-${{ github.run_attempt }}
+          path: vwe-dist/team-france-events/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v6
+        if: always() && hashFiles('vwe-dist/tgp-events/manifest.json') != ''
+        with:
+          name: vwe-tgp-events-${{ github.run_attempt }}
+          path: vwe-dist/tgp-events/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v6
+        if: always() && hashFiles('vwe-dist/team-france-leaderboards/manifest.json') != ''
+        with:
+          name: vwe-team-france-leaderboards-${{ github.run_attempt }}
+          path: vwe-dist/team-france-leaderboards/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v6
         if: always() && hashFiles('vwe-dist/report.json') != ''
         with:
           name: vwe-report-${{ github.run_attempt }}

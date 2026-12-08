@@ -176,7 +176,7 @@ def board_page(page,context,fixture):
     page.set_content(shell(True,'<div class="widget">'+inner+'</div>',style+CSS+BOARD_CSS))
     return {"source":"fixture" if fixture else "public standings API","rows":counts,"source_updated":data.get("updated")}
 
-def encode(page,context,out,meta):
+def encode(page,context,out,meta,started):
     # All media is decoded once from approved public hosts. No scripts,
     # credentials, or account sessions are loaded in this isolated browser.
     urls=page.locator("img[src]").evaluate_all("(els)=>els.map(e=>e.getAttribute('src'))")
@@ -246,12 +246,13 @@ def encode(page,context,out,meta):
         require(color=={"color_space":"bt709","color_primaries":"bt709","color_transfer":"bt709","color_range":"tv"},"Incorrect video color signaling "+str(color))
         raw=candidate.read_bytes();require(raw.find(b"moov")<raw.find(b"mdat") and raw.find(b"moov")>0,"Not faststart")
         out.write_bytes(raw)
-    meta.update(**color,width=520,height=h*2,bytes=out.stat().st_size,duration_seconds=float(info["format"]["duration"]),animated_assets=len(animated),image_fallbacks=len(missing),layout=layout,generated_at_utc=datetime.now(timezone.utc).isoformat())
+    meta.update(generation_seconds=round(time.monotonic()-started,3),**color,width=520,height=h*2,bytes=out.stat().st_size,duration_seconds=float(info["format"]["duration"]),animated_assets=len(animated),image_fallbacks=len(missing),layout=layout,generated_at_utc=datetime.now(timezone.utc).isoformat())
     out.with_suffix(".json").write_text(json.dumps(meta,ensure_ascii=False,indent=2))
     print("QUALIFIED",json.dumps(meta,ensure_ascii=False),flush=True)
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("widget",choices=IDS);p.add_argument("--fixture",action="store_true");p.add_argument("--output",type=Path,required=True);a=p.parse_args()
+    started=time.monotonic()
     with sync_playwright() as pw:
         with pw.chromium.launch(args=["--no-sandbox"],**({"executable_path":os.environ["VWE_CHROMIUM_EXECUTABLE"]} if os.environ.get("VWE_CHROMIUM_EXECUTABLE") else {})) as browser:
             fr=a.widget!="tgp-events"
@@ -259,6 +260,6 @@ def main():
             page=context.new_page()
             page.route("**/*",lambda route:route.abort())
             meta=event_page(page,context,a.widget,a.fixture) if a.widget in CLUBS else board_page(page,context,a.fixture)
-            encode(page,context,a.output,meta)
+            encode(page,context,a.output,meta,started)
 
 if __name__=="__main__":main()

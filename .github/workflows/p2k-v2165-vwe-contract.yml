@@ -1,0 +1,35 @@
+name: VWE seven-widget contract qualification
+on:
+  push:
+    branches: ['release/v2.16.5']
+    paths: ['tools/vwe-generate.py','tools/vwe-queue.py','tools/test-vwe-standalone-contract.py','.github/workflows/p2k-v2165-vwe-contract.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v5
+        with:
+          path: ~/.cache/p2k-vwe/ffmpeg-8.1.4.tar.xz
+          key: vwe-ffmpeg-linux-x64-e832b4561680cc0980dbeac8f02c6dcdb5a1a5f97ae8f9ea689df280603bc826
+      - name: Existing scheduler and identity regression tests
+        run: |
+          python3 -m py_compile tools/vwe-*.py tools/generate-*-video.py
+          python3 tools/test-vwe-schedule.py
+          python3 tools/test-vwe-identity.py
+          python3 tools/test-vwe-retention.py
+      - name: Prepare shared VWE environment
+        run: bash tools/vwe-prepare-renderer.sh
+      - name: Render through the actual VWE worker
+        run: python3 -u tools/vwe-generate.py --widgets team-france-events,tgp-events,team-france-leaderboards --request-id "integration-${{ github.run_id }}" --output vwe-dist
+      - name: Verify real artifacts with queue validation and negative tests
+        run: python3 tools/test-vwe-standalone-contract.py vwe-dist
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: vwe-standalone-contract
+          path: vwe-dist/
+          retention-days: 7

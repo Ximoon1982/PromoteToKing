@@ -19,7 +19,18 @@ WIDGETS = {
     "trophy-spotlight": (520, 760),
     "hall-of-fame": (520, 1020),
     "competition": (520, 1280),
+    "team-france-events": (520, None),
+    "tgp-events": (520, None),
+    "team-france-leaderboards": (520, None),
 }
+STANDALONE = {"team-france-events", "tgp-events", "team-france-leaderboards"}
+COLOR = {"color_space":"bt709","color_primaries":"bt709","color_transfer":"bt709","color_range":"tv"}
+
+def dimensions(widget, width, height):
+    if widget in STANDALONE:
+        return type(width) is int and type(height) is int and width == 520 and 100 <= height <= 2500 and height % 2 == 0
+    return (width, height) == WIDGETS[widget]
+
 TOOLS = Path(__file__).resolve().parent
 LIMIT = 2_000_000
 
@@ -63,14 +74,19 @@ def validate_mp4(path, widget):
     s = streams[0]
     duration = float(info["format"]["duration"])
     if (s["codec_name"] != "h264" or s["codec_type"] != "video"
-        or (s["width"], s["height"]) != WIDGETS[widget]
+        or not dimensions(widget, s["width"], s["height"])
         or s["pix_fmt"] != "yuv420p" or s["r_frame_rate"] != "25/1"
         or not 0 < duration <= 15.1):
         raise ValueError("Unexpected video format")
     if widget == "hall-of-fame" and abs(duration-2) > .05:
         raise ValueError("Unexpected Hall of Fame duration")
-    return {"bytes": size, "sha256": sha(path), "duration_seconds": duration,
+    result = {"bytes": size, "sha256": sha(path), "duration_seconds": duration,
             "width": s["width"], "height": s["height"], "codec": "h264", "fps": 25}
+    if widget in STANDALONE:
+        if not 1.96 <= duration <= 15.1 or any(s.get(k) != v for k,v in COLOR.items()):
+            raise ValueError("Invalid standalone video duration or color profile")
+        result.update(COLOR)
+    return result
 
 def selection(raw):
     parts = raw.split(",")
@@ -82,8 +98,11 @@ def selection(raw):
 
 def run_renderer(widget, dest):
     env = dict(os.environ, VWE_OUTPUT=str(dest / (widget + ".mp4")), PYTHONUNBUFFERED="1")
-    proc = subprocess.Popen([sys.executable, "-u", str(TOOLS / ("generate-" + widget + "-video.py"))],
-                            env=env, start_new_session=True)
+    command = [sys.executable, "-u", str(TOOLS / ("generate-" + widget + "-video.py"))]
+    if widget in STANDALONE:
+        command = [sys.executable, "-u", str(TOOLS / "generate-standalone-club-videos.py"), widget,
+                   "--output", str(dest / (widget + ".mp4"))]
+    proc = subprocess.Popen(command, env=env, start_new_session=True)
     try:
         if proc.wait(timeout=240) != 0:
             raise RuntimeError(f"Renderer exit {proc.returncode}")
@@ -132,6 +151,12 @@ def main():
                     raise ValueError("Renderer metadata size mismatch")
                 if widget == "competition" and details.get("complete_match_details") is not True:
                     raise ValueError("Incomplete competition data")
+                if widget in STANDALONE:
+                    expected = "public standings API" if widget == "team-france-leaderboards" else "public cards API"
+                    if details.get("source") != expected or any(details.get(k) != validated[k] for k in ("width","height","duration_seconds",*COLOR)):
+                        raise ValueError("Standalone source/format metadata mismatch")
+                    if details.get("layout",{}).get("overflow") is not False or details.get("layout",{}).get("clipped") != []:
+                        raise ValueError("Unqualified standalone layout")
                 if not details.get("generated_at_utc"):
                     raise ValueError("Missing renderer timestamp")
                 files = []

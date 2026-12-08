@@ -23,7 +23,15 @@ BRANCH = "feature/club-progress-video-poc"
 WORKFLOW = "p2k-vwe.yml"
 RENDER_PREFIX = "vwe-render/"
 WIDGETS = {"club-progress": (520,580), "trophy-spotlight": (520,760),
-           "hall-of-fame": (520,1020), "competition": (520,1280)}
+           "hall-of-fame": (520,1020), "competition": (520,1280),
+           "team-france-events": (520,None), "tgp-events": (520,None), "team-france-leaderboards": (520,None)}
+STANDALONE = {"team-france-events","tgp-events","team-france-leaderboards"}
+COLOR = {"color_space":"bt709","color_primaries":"bt709","color_transfer":"bt709","color_range":"tv"}
+
+def dimensions(w,width,height):
+    if w in STANDALONE:
+        return type(width) is int and type(height) is int and width==520 and 100<=height<=2500 and height%2==0
+    return (width,height)==WIDGETS[w]
 MAX = 10_000_000
 TERMINAL = {"ready","partial_failure","failed","blocked"}
 ACTIVE = {"dispatching","running","collecting"}
@@ -164,7 +172,8 @@ def validate_widget(raw,job,w):
     require(m.get("widget")==w and m.get("status")=="qualified","Widget identity mismatch")
     required={w+".mp4",w+".json"}
     previews={"club-progress":set(),"trophy-spotlight":{"trophy-1.png","trophy-2.png","trophy-3.png"},
-              "hall-of-fame":{"hall-of-fame.png"},"competition":{"competition-league.png","competition-friendly.png"}}[w]
+              "hall-of-fame":{"hall-of-fame.png"},"competition":{"competition-league.png","competition-friendly.png"},
+              **{name:{name+".png"} for name in STANDALONE}}[w]
     listed=m["files"];names=[x["name"] for x in listed]
     require(len(names)==len(set(names)) and set(names)==set(files)-{"manifest.json"}
             and required<=set(names)<=required|previews,"Manifest file set mismatch")
@@ -174,12 +183,17 @@ def validate_widget(raw,job,w):
     video=m["video"];b=files[w+".mp4"];faststart(b)
     require(video==job["report"]["results"][w]["video"],"Manifest/report video mismatch")
     require(video["bytes"]==len(b) and video["sha256"]==sha(b)
-            and (video["width"],video["height"])==WIDGETS[w] and video["codec"]=="h264" and video["fps"]==25
+            and dimensions(w,video["width"],video["height"]) and video["codec"]=="h264" and video["fps"]==25
             and 0<float(video["duration_seconds"])<=15.1,"Invalid qualified video properties")
     if w=="hall-of-fame": require(abs(float(video["duration_seconds"])-2)<.05,"Invalid Hall duration")
     meta=json_bytes(files[w+".json"])
     require(meta.get("bytes")==len(b) and bool(meta.get("generated_at_utc")),"Invalid renderer metadata")
     if w=="competition": require(meta.get("complete_match_details") is True,"Incomplete competition data")
+    if w in STANDALONE:
+        expected="public standings API" if w=="team-france-leaderboards" else "public cards API"
+        require(meta.get("source")==expected and all(video.get(k)==v and meta.get(k)==v for k,v in COLOR.items()),"Standalone source or color profile mismatch")
+        require(1.96<=float(video["duration_seconds"])<=15.1 and all(meta.get(k)==video[k] for k in ("width","height","duration_seconds")),"Standalone video metadata mismatch")
+        require(meta.get("layout",{}).get("overflow") is False and meta.get("layout",{}).get("clipped")==[],"Standalone layout not qualified")
     return files
 
 class Queue:
