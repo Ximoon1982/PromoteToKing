@@ -235,7 +235,7 @@ def encode(page,context,out,meta):
             # Convert the actual samples, then signal the same matrix/range
             # in H.264 and the MP4 container; metadata alone is insufficient.
             color_filter="scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
-            if len(shots)>1:color_filter="tpad=stop_mode=clone:stop_duration=0.20,"+color_filter
+            if len(shots)>1:color_filter="fps=25,tpad=stop_mode=clone:stop_duration=0.20,"+color_filter
             subprocess.run(["ffmpeg","-v","error","-y",*args,"-vf",color_filter,"-t",str(duration/1000),"-r","25","-c:v","libx264","-preset","medium","-crf","19","-pix_fmt","yuv420p","-colorspace","bt709","-color_primaries","bt709","-color_trc","bt709","-color_range","tv","-an","-movflags","+faststart",str(candidate)],check=True)
             if candidate.stat().st_size<=2_000_000:break
         else:raise ValueError("Video exceeds 2 MB")
