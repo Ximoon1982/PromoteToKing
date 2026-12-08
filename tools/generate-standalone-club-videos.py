@@ -230,16 +230,23 @@ def encode(page,context,out,meta):
             # One-frame concat input does not hold a static image for the
             # requested duration. Loop it explicitly; pad animated input only
             # enough to cover the final frame's display interval.
-            args=["-loop","1","-framerate","25","-i",str(shots[0])] if len(shots)==1 else ["-f","concat","-safe","0","-i",str(d/"frames.txt"),"-vf","tpad=stop_mode=clone:stop_duration=0.20"]
-            subprocess.run(["ffmpeg","-v","error","-y",*args,"-t",str(duration/1000),"-r","25","-c:v","libx264","-preset","medium","-crf","19","-pix_fmt","yuv420p","-an","-movflags","+faststart",str(candidate)],check=True)
+            args=["-loop","1","-framerate","25","-i",str(shots[0])] if len(shots)==1 else ["-f","concat","-safe","0","-i",str(d/"frames.txt")]
+            # Match the Galactic Conflict RGB-to-video color correction.
+            # Convert the actual samples, then signal the same matrix/range
+            # in H.264 and the MP4 container; metadata alone is insufficient.
+            color_filter="scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+            if len(shots)>1:color_filter="tpad=stop_mode=clone:stop_duration=0.20,"+color_filter
+            subprocess.run(["ffmpeg","-v","error","-y",*args,"-vf",color_filter,"-t",str(duration/1000),"-r","25","-c:v","libx264","-preset","medium","-crf","19","-pix_fmt","yuv420p","-colorspace","bt709","-color_primaries","bt709","-color_trc","bt709","-color_range","tv","-an","-movflags","+faststart",str(candidate)],check=True)
             if candidate.stat().st_size<=2_000_000:break
         else:raise ValueError("Video exceeds 2 MB")
         info=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_streams","-show_format","-of","json",str(candidate)]));streams=info["streams"];s=streams[0]
         require(len(streams)==1 and s["codec_name"]=="h264" and s["pix_fmt"]=="yuv420p" and s["r_frame_rate"]=="25/1" and (s["width"],s["height"])==(520,h*2) and 0<float(info["format"]["duration"])<=15.1,"Video qualification failed")
         require(abs(float(info["format"]["duration"])-duration/1000)<=0.081,"Encoded duration does not match planned scene")
+        color={k:s.get(k) for k in ("color_space","color_primaries","color_transfer","color_range")}
+        require(color=={"color_space":"bt709","color_primaries":"bt709","color_transfer":"bt709","color_range":"tv"},"Incorrect video color signaling "+str(color))
         raw=candidate.read_bytes();require(raw.find(b"moov")<raw.find(b"mdat") and raw.find(b"moov")>0,"Not faststart")
         out.write_bytes(raw)
-    meta.update(width=520,height=h*2,bytes=out.stat().st_size,duration_seconds=float(info["format"]["duration"]),animated_assets=len(animated),image_fallbacks=len(missing),layout=layout,generated_at_utc=datetime.now(timezone.utc).isoformat())
+    meta.update(**color,width=520,height=h*2,bytes=out.stat().st_size,duration_seconds=float(info["format"]["duration"]),animated_assets=len(animated),image_fallbacks=len(missing),layout=layout,generated_at_utc=datetime.now(timezone.utc).isoformat())
     out.with_suffix(".json").write_text(json.dumps(meta,ensure_ascii=False,indent=2))
     print("QUALIFIED",json.dumps(meta,ensure_ascii=False),flush=True)
 
