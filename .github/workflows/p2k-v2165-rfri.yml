@@ -1,0 +1,44 @@
+name: Registration Forecast and Recruitment Indicators qualification
+on:
+  push:
+    branches: ['release/v2.16.5']
+    paths:
+      - 'assets/js/shared/match-lineup-model.js'
+      - 'assets/js/shared/registration-forecast.js'
+      - 'assets/js/pages/analyze-match.js'
+      - 'assets/js/pages/match-creation-*.js'
+      - 'assets/css/match-creation-analyzer.css'
+      - 'AnalyzeMatch.html'
+      - 'MatchCreationAnalyzer.htm'
+      - 'tests/*registration_forecast*'
+      - 'tools/build-p2k-v2165-rfri.py'
+      - '.github/workflows/p2k-v2165-rfri.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Validate shared model and browser integration
+        run: |
+          for f in assets/js/shared/match-lineup-model.js assets/js/shared/registration-forecast.js assets/js/pages/analyze-match.js assets/js/pages/match-creation-analyzer.js assets/js/pages/match-creation-charts.js; do node --check "$f"; done
+          node tests/registration_forecast_v2165.cjs
+          node tests/registration_forecast_browser_v2165.cjs
+          python3 -m py_compile tools/build-p2k-v2165-rfri.py
+      - name: Build guarded RFRI-only release candidate
+        run: |
+          python3 tools/build-p2k-v2165-rfri.py
+          php -r 'require "server/release-control/src/ReleaseSlotPolicy.php"; require "server/release-control/src/ReleaseCandidatePackage.php"; $m=(new \P2K\ReleaseControl\ReleaseCandidatePackage($argv[1]))->validate(); echo "PASS ".$m["release_id"].PHP_EOL;' dist/P2K_2.16.5_RFRI_RC
+      - uses: actions/upload-artifact@v6
+        with:
+          name: P2K-2.16.5-RFRI-installer
+          path: |
+            dist/P2K_2.16.5_RFRI_RC_*.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14

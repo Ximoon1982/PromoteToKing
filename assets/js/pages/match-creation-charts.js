@@ -289,12 +289,14 @@
     const note=section.querySelector(".p2k-upcoming-note"),balance=section.querySelector(".p2k-forecast-balance");
     const t=data.total;
     if(svg){svg.innerHTML=chartSVG(data.dateKeys,values,averageValue,mode,unknownValues,data.matchValues,data.days);svg.setAttribute("aria-label",meta.label+" by scheduled start date, next 15 days");}
-    if(averageLabel){averageLabel.textContent="Average: "+fmt(averageValue)+" "+meta.unit+" per day"+(unknownValues.some(v=>v>0)?" (known only)":"");averageLabel.style.color=meta.labelColor;}
+    if(averageLabel){const unavailable=(mode==="points"&&t.total>0&&t.known===0)||(mode==="members"&&t.total>0&&t.knownMembers===0);averageLabel.textContent=unavailable?"Average unavailable":"Average: "+fmt(averageValue)+" "+meta.unit+" per day"+(unknownValues.some(v=>v>0)?" (known only)":"");averageLabel.style.color=meta.labelColor;}
     if(swatch)swatch.style.background=meta.bar;
     if(label)label.textContent=meta.label;
     if(balance){
       balance.hidden=mode!=="points"&&mode!=="members";
-      if(mode==="points")balance.innerHTML='<strong>15-day balance (known matches)</strong><div>Forecast <b>'+fmt(t.projected)+'</b> · Expected value <b>'+fmt(t.expected)+'</b> · Maximum <b>'+fmt(t.maximum)+'</b></div><div>80% prediction interval <b>'+fmt(t.low)+'–'+fmt(t.high)+'</b> · Standard deviation '+fmt(t.sd)+' · Coverage '+t.known+'/'+t.total+' matches'+(t.unknown?' · Incomplete: '+t.unknown+' missing forecasts':'')+'</div>';
+      if(mode==="points"&&t.total>0&&t.known===0)balance.textContent="15-day forecast unavailable — coverage 0/"+t.total+" matches. Load match details or select a date to refresh that bucket.";
+      else if(mode==="points")balance.innerHTML='<strong>15-day balance (known matches)</strong><div>Forecast <b>'+fmt(t.projected)+'</b> · Expected value <b>'+fmt(t.expected)+'</b> · Maximum <b>'+fmt(t.maximum)+'</b></div><div>80% prediction interval <b>'+fmt(t.low)+'–'+fmt(t.high)+'</b> · Standard deviation '+fmt(t.sd)+' · Coverage '+t.known+'/'+t.total+' matches'+(t.unknown?' · Incomplete: '+t.unknown+' missing forecasts':'')+'</div>';
+      else if(mode==="members"&&t.total>0&&t.knownMembers===0)balance.textContent="Eligible registrations unavailable — coverage 0/"+t.total+" matches.";
       else if(mode==="members")balance.textContent="15-day total: "+fmt(t.members)+" eligible P2K registrations · Coverage "+t.knownMembers+"/"+t.total+" matches"+(t.unknownMembers?" · Incomplete: "+t.unknownMembers+" missing rosters":"");
     }
     const uncertaintyLegend=section.querySelector(".p2k-forecast-legend");if(uncertaintyLegend)uncertaintyLegend.hidden=mode!=="points";
@@ -528,7 +530,7 @@
           <div>
             <div id="p2kChartMatchOverlayTitle" class="p2k-chart-match-dialog-title">${escapeHTML(scopeLabel)} — ${escapeHTML(formatDate(dateKey))}</div>
             <div class="p2k-chart-match-dialog-summary">${records.length} match${records.length === 1 ? "" : "es"} · ${escapeHTML(boardSummary)}</div>
-            <div class="p2k-chart-match-dialog-summary" data-targeted-detail-progress aria-live="polite">${missingDetail && acquire ? `Loading board detail 0 / ${missingDetail} for this chart bucket only…` : missingDetail ? `${missingDetail} match detail request${missingDetail === 1 ? "" : "s"} still unavailable.` : "All contributing match details are cached."}</div>
+            <div class="p2k-chart-match-dialog-summary" data-targeted-detail-progress aria-live="polite">${missingDetail && acquire ? `Loading match detail 0 / ${missingDetail} for this chart bucket only…` : missingDetail ? `${missingDetail} match detail request${missingDetail === 1 ? "" : "s"} still unavailable.` : "All contributing match details are cached."}</div>
           </div>
           <button class="p2k-chart-match-close" type="button" aria-label="Close match list">Close</button>
         </div>
@@ -576,7 +578,7 @@
       const freshTrigger = root.querySelector(`.p2k-chart-bar[data-chart-scope="${CSS.escape(scope)}"][data-chart-date="${CSS.escape(dateKey)}"]`);
       if (freshTrigger && !result.busy) openChartMatchOverlay(freshTrigger, { acquire: false });
     } catch (error) {
-      if (progress?.isConnected) progress.textContent = `Targeted board-detail refresh failed: ${error?.message || error}`;
+      if (progress?.isConnected) progress.textContent = `Targeted match-detail refresh failed: ${error?.message || error}`;
     }
   }
 

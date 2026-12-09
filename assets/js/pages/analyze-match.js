@@ -595,8 +595,6 @@
       over100: { team1: 0, team2: 0 }
     };
 
-    const boardExpectedScores = [];
-
     for (let board = 0; board < boardCount; board += 1) {
       const rating1 = p2kEligibleRatings[board];
       const rating2 = opponentEligibleRatings[board];
@@ -616,8 +614,7 @@
         }
       }
 
-      boardExpectedScores.push(eloExpectedScore(rating1, rating2));
-    }
+     }
 
     const totalAvailablePoints = boardCount * 2;
     const outcomeProbabilities = paired.probabilities;
