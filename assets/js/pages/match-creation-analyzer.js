@@ -520,6 +520,12 @@
           webUrl: matchWebUrl(summary, detail),
           startTime,
           boards: normalizeBoards(detail?.boards),
+          registrationForecast: status==="registered" && detail ? (() => {
+            const teams=matchTeams(detail);
+            const own=teams.find(t=>opponentSlug(t?.["@id"]||t?.url).toLowerCase()===P2K_CLUB_SLUG);
+            const other=teams.find(t=>t!==own&&opponentSlug(t?.["@id"]||t?.url).toLowerCase()===opponentSlug(summary?.opponent).toLowerCase())|| (own&&teams.length===2?teams.find(t=>t!==own):null);
+            return globalThis.P2K_REGISTRATION_FORECAST.analyze(detail,own,other);
+          })() : null,
           p2kScore: extractP2KScore(detail),
           opponentScore: extractOpponentScore(summary, detail),
           ownPlayers: players.own,
@@ -2026,6 +2032,7 @@
           boards: record?.boards === null ? null : Number(record?.boards || 0),
           status: String(record?.status || ""),
           detailState: String(record?.detailState || "pending"),
+          registrationForecast: record?.registrationForecast ?? null,
           apiUrl: String(record?.apiUrl || record?.summary?.["@id"] || "")
         });
         window.P2K_MATCH_CREATION_CHART_BUCKETS = {

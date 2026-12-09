@@ -8,6 +8,10 @@
   const BOARD_BAR_COLOR = "#9fd8ff";
   const BOARD_LABEL_COLOR = "#b6e3ff";
   const AVERAGE_COLOR = "#91e09a";
+  const MODES={matches:{label:"Matches",unit:"matches",bar:MATCH_BAR_COLOR,labelColor:MATCH_LABEL_COLOR},boards:{label:"Boards",unit:"boards",bar:BOARD_BAR_COLOR,labelColor:BOARD_LABEL_COLOR},points:{label:"Forecast points",unit:"club points",bar:"#d98d18",labelColor:"#ffd078"},members:{label:"Registered members",unit:"eligible P2K registrations",bar:"#ad91d5",labelColor:"#d2bff0"}};
+  const fmt=v=>Number.isFinite(v)?Number(v.toFixed(1)).toLocaleString("en-GB"):"—";
+  const pct=v=>Number.isFinite(v)?(100*v).toFixed(1)+"%":"—";
+  const forecastAPI=globalThis.P2K_REGISTRATION_FORECAST;
 
   const root = document.getElementById("p2kCreationAnalyzer");
   const resultsBox = document.getElementById("p2kCreationResults");
@@ -101,7 +105,8 @@
     records.forEach(record => {
       const key = String(record?.dateKey || "");
       if (!key) return;
-      const aggregate = byDate.get(key) || { matches: 0, boards: 0, unknownBoards: 0 };
+      const aggregate = byDate.get(key) || { matches: 0, boards: 0, unknownBoards: 0, records:[] };
+      aggregate.records.push(record);
       aggregate.matches += 1;
       const boards = Number(record?.boards);
       if (record?.boards === null || record?.boards === undefined || record?.boards === "" || !Number.isFinite(boards)) {
@@ -113,11 +118,15 @@
     });
 
     const dateKeys = upcomingDateKeys();
+    const days=dateKeys.map(key=>forecastAPI.aggregate(byDate.get(key)?.records||[]));
+    const total=forecastAPI.aggregate(dateKeys.flatMap(key=>byDate.get(key)?.records||[]));
     return {
-      dateKeys,
+      dateKeys,days,total,
       matchValues: dateKeys.map(key => byDate.get(key)?.matches || 0),
       boardValues: dateKeys.map(key => byDate.get(key)?.boards || 0),
-      unknownBoardValues: dateKeys.map(key => byDate.get(key)?.unknownBoards || 0)
+      unknownBoardValues: dateKeys.map(key => byDate.get(key)?.unknownBoards || 0),
+      pointValues:days.map(d=>d.projected),unknownPointValues:days.map(d=>d.unknown),
+      memberValues:days.map(d=>d.members),unknownMemberValues:days.map(d=>d.unknownMembers)
     };
   }
 
@@ -126,13 +135,11 @@
     return values.reduce((sum, value) => sum + value, 0) / values.length;
   }
 
-  function chartSVG(dateKeys, values, averageValue, mode, unknownValues = [], bucketCounts = []) {
-    const maxValue = Math.max(1, ...values, averageValue);
+  function chartSVG(dateKeys, values, averageValue, mode, unknownValues = [], bucketCounts = [], days=[]) {
+    const maxValue = Math.max(1, ...values, averageValue,...(mode==="points"?days.flatMap(d=>[d.high,d.expected]):[]));
     const tickStep = Math.max(1, Math.ceil(maxValue / 4));
     const axisMax = tickStep * 4;
-    const unit = mode === "boards" ? "board" : "registration match";
-    const barColor = mode === "boards" ? BOARD_BAR_COLOR : MATCH_BAR_COLOR;
-    const labelColor = mode === "boards" ? BOARD_LABEL_COLOR : MATCH_LABEL_COLOR;
+    const {unit,bar:barColor,labelColor}=MODES[mode];
 
     const width = 960;
     const height = 340;
@@ -175,9 +182,10 @@
       const barHeight = (value / axisMax) * chartHeight;
       const x = left + index * slotWidth + (slotWidth - barWidth) / 2;
       const y = top + chartHeight - barHeight;
-      const suffix = unknown > 0
-        ? `; board count unavailable for ${unknown} match${unknown === 1 ? "" : "es"}`
-        : "";
+      const suffix = unknown>0?"; "+unknown+" match(es) missing "+(mode==="boards"?"board count":mode==="points"?"forecast":"eligible roster count"):"";
+      const d=days[index],cy=v=>top+chartHeight-v/axisMax*chartHeight,cx=x+barWidth/2;
+      const uncertainty=mode==="points"&&d?.known>0?'<g pointer-events="none"><line x1="'+cx+'" x2="'+cx+'" y1="'+cy(d.high)+'" y2="'+cy(d.low)+'" stroke="#f1e4ce" stroke-width="1.5"/>'+[d.low,d.high].map(v=>'<line x1="'+(cx-5)+'" x2="'+(cx+5)+'" y1="'+cy(v)+'" y2="'+cy(v)+'" stroke="#f1e4ce" stroke-width="1.5"/>').join("")+'<circle cx="'+cx+'" cy="'+cy(d.expected)+'" r="4" fill="#70b9e8" stroke="#253749"/></g>':"";
+      const forecastTip=mode==="points"&&d?.known>0?"; expected "+fmt(d.expected)+"; 80% interval "+fmt(d.low)+"–"+fmt(d.high)+"; coverage "+d.known+"/"+d.total:"";
 
       return `
         <g
@@ -188,7 +196,7 @@
           ${bucketCount > 0 ? 'role="button" tabindex="0"' : ""}
           aria-label="${escapeHTML(formatDate(key))}: ${bucketCount} corresponding match${bucketCount === 1 ? "" : "es"}${bucketCount > 0 ? ". Select to list matches." : ""}"
         >
-          <title>${escapeHTML(formatDate(key))}: ${value} ${unit}${value === 1 ? "" : "s"}${escapeHTML(suffix)}${bucketCount > 0 ? "; select to list matches" : ""}</title>
+          <title>${escapeHTML(formatDate(key))}: ${fmt(value)} ${unit}${escapeHTML(suffix+forecastTip)}${bucketCount > 0 ? "; select to list matches" : ""}</title>
           ${bucketCount > 0 ? `
             <rect
               class="p2k-chart-bar-hit"
@@ -207,6 +215,7 @@
             rx="2"
             fill="${barColor}"
           />
+          ${uncertainty}
           ${value > 0 ? `
             <text
               x="${(x + barWidth / 2).toFixed(2)}"
@@ -215,8 +224,8 @@
               font-size="10"
               font-weight="700"
               text-anchor="middle"
-            >${value}${unknown && mode === "boards" ? "+?" : ""}</text>
-          ` : unknown && mode === "boards" ? `
+            >${fmt(value)}${unknown ? "+?" : ""}</text>
+          ` : unknown ? `
             <text
               x="${(x + barWidth / 2).toFixed(2)}"
               y="${top + chartHeight - 6}"
@@ -271,41 +280,25 @@
   }
 
   function updateUpcomingChart(section, data) {
-    const values = upcomingChartMode === "boards"
-      ? data.boardValues
-      : data.matchValues;
-    const unknownValues = upcomingChartMode === "boards"
-      ? data.unknownBoardValues
-      : [];
-    const averageValue = average(values);
-    const svg = section.querySelector(".p2k-chart");
-    const averageLabel = section.querySelector(".p2k-chart-average");
-    const swatch = section.querySelector(".p2k-swatch");
-
-    if (svg) {
-      svg.innerHTML = chartSVG(
-        data.dateKeys,
-        values,
-        averageValue,
-        upcomingChartMode,
-        unknownValues,
-        data.matchValues
-      );
+    const mode=upcomingChartMode,meta=MODES[mode];
+    const values={matches:data.matchValues,boards:data.boardValues,points:data.pointValues,members:data.memberValues}[mode];
+    const unknownValues={matches:[],boards:data.unknownBoardValues,points:data.unknownPointValues,members:data.unknownMemberValues}[mode];
+    const averageValue=average(values),svg=section.querySelector(".p2k-chart");
+    const averageLabel=section.querySelector(".p2k-chart-average"),swatch=section.querySelector(".p2k-swatch");
+    const label=section.querySelector(".p2k-upcoming-legend-label");
+    const note=section.querySelector(".p2k-upcoming-note"),balance=section.querySelector(".p2k-forecast-balance");
+    const t=data.total;
+    if(svg){svg.innerHTML=chartSVG(data.dateKeys,values,averageValue,mode,unknownValues,data.matchValues,data.days);svg.setAttribute("aria-label",meta.label+" by scheduled start date, next 15 days");}
+    if(averageLabel){averageLabel.textContent="Average: "+fmt(averageValue)+" "+meta.unit+" per day"+(unknownValues.some(v=>v>0)?" (known only)":"");averageLabel.style.color=meta.labelColor;}
+    if(swatch)swatch.style.background=meta.bar;
+    if(label)label.textContent=meta.label;
+    if(balance){
+      balance.hidden=mode!=="points"&&mode!=="members";
+      if(mode==="points")balance.innerHTML='<strong>15-day balance (known matches)</strong><div>Forecast <b>'+fmt(t.projected)+'</b> · Expected value <b>'+fmt(t.expected)+'</b> · Maximum <b>'+fmt(t.maximum)+'</b></div><div>80% prediction interval <b>'+fmt(t.low)+'–'+fmt(t.high)+'</b> · Standard deviation '+fmt(t.sd)+' · Coverage '+t.known+'/'+t.total+' matches'+(t.unknown?' · Incomplete: '+t.unknown+' missing forecasts':'')+'</div>';
+      else if(mode==="members")balance.textContent="15-day total: "+fmt(t.members)+" eligible P2K registrations · Coverage "+t.knownMembers+"/"+t.total+" matches"+(t.unknownMembers?" · Incomplete: "+t.unknownMembers+" missing rosters":"");
     }
-    if (averageLabel) {
-      averageLabel.textContent = upcomingChartMode === "boards"
-        ? `Average: ${averageValue.toFixed(2)} boards per day`
-        : `Average: ${averageValue.toFixed(2)} matches per day`;
-      averageLabel.style.color = upcomingChartMode === "boards"
-        ? BOARD_LABEL_COLOR
-        : AVERAGE_COLOR;
-    }
-    if (swatch) {
-      swatch.style.background = upcomingChartMode === "boards"
-        ? BOARD_BAR_COLOR
-        : MATCH_BAR_COLOR;
-    }
-
+    const uncertaintyLegend=section.querySelector(".p2k-forecast-legend");if(uncertaintyLegend)uncertaintyLegend.hidden=mode!=="points";
+    if(note)note.textContent="Scheduled start dates: today and next 14 days, local time. "+(mode==="points"?"Bars: 80% win/loss/draw thresholds (otherwise weighted expectation); blue dot: expectation; whisker: central 80% interval assuming independent matches. Conditional on current lineups, not a guarantee of start or result. +? means incomplete data.":mode==="members"?"Rating-eligible P2K registrations before pairing and team-size cap; repeated registrations count per match. +? means incomplete roster data.": "Click a bar for its contributing matches. +? means incomplete board data.");
     section.querySelectorAll("[data-upcoming-chart-mode]").forEach(button => {
       button.setAttribute(
         "aria-pressed",
@@ -339,6 +332,8 @@
             data-upcoming-chart-mode="boards"
             aria-pressed="false"
           >Boards</button>
+          <button class="p2k-chart-toggle-button" type="button" data-upcoming-chart-mode="points" aria-pressed="false">Expected points</button>
+          <button class="p2k-chart-toggle-button" type="button" data-upcoming-chart-mode="members" aria-pressed="false">Registered members</button>
         </div>
       </div>
       <div class="p2k-chart-wrap">
@@ -353,21 +348,15 @@
         <span><i class="p2k-swatch"></i><span class="p2k-upcoming-legend-label">Daily total</span></span>
         <span><i class="p2k-average-line"></i>Daily average</span>
       </div>
-      <div class="p2k-note">
-        Includes registration matches whose scheduled start date falls between today and the next 14 days, in UTC.
-      </div>
+      <div class="p2k-note p2k-forecast-legend" hidden>● Expected value (blue) · Whiskers: central 80% prediction interval</div>
+      <div class="p2k-forecast-balance" aria-live="polite" hidden></div>
+      <div class="p2k-note p2k-upcoming-note"></div>
     `;
 
     section.querySelectorAll("[data-upcoming-chart-mode]").forEach(button => {
       button.addEventListener("click", () => {
         upcomingChartMode = button.dataset.upcomingChartMode || "matches";
-        const legendLabel = section.querySelector(".p2k-upcoming-legend-label");
-        if (legendLabel) {
-          legendLabel.textContent = upcomingChartMode === "boards"
-            ? "Boards"
-            : "Matches";
-        }
-        updateUpcomingChart(section, data);
+        updateUpcomingChart(section, readUpcomingRegistrationData());
       });
     });
 
@@ -524,7 +513,8 @@
     const unknownBoards = records.filter(record =>
       record?.boards === null || record?.boards === undefined || record?.boards === "" || !Number.isFinite(Number(record.boards))
     ).length;
-    const missingDetail = records.filter(record => record?.detailState !== "loaded" || record?.boards === null).length;
+    const isRegistration=scope==="registration";
+    const missingDetail = records.filter(record => record?.detailState !== "loaded" || record?.boards === null || (isRegistration&&(!record.registrationForecast?.forecast||record.registrationForecast?.members===null))).length;
     const scopeLabel = scope === "registration" ? "Registration matches" : "Started matches";
     const boardSummary = unknownBoards > 0
       ? `${knownBoards}${knownBoards ? "+" : ""}? boards`
@@ -544,7 +534,7 @@
         </div>
         <div class="p2k-chart-match-table-wrap">
           <table class="p2k-chart-match-table">
-            <thead><tr><th>Match</th><th>Opponent</th><th>Status</th><th>Boards</th></tr></thead>
+            <thead><tr><th>Match</th><th>Opponent</th><th>Status</th><th>Boards</th>${isRegistration?"<th>Eligible P2K</th><th>Eligible opponent</th><th>Pairable boards</th><th>Win / draw</th><th>Forecast / expected</th>":""}</tr></thead>
             <tbody>
               ${records.length ? records.map(record => `
                 <tr>
@@ -555,8 +545,9 @@
                   <td title="${escapeHTML(record.opponentName)}">${escapeHTML(record.opponentName)}</td>
                   <td>${escapeHTML(statusLabel(record.status))}</td>
                   <td>${escapeHTML(boardLabel(record.boards))}</td>
+                  ${isRegistration?'<td>'+escapeHTML(boardLabel(record.registrationForecast?.members))+'</td><td>'+escapeHTML(boardLabel(record.registrationForecast?.opponents))+'</td><td>'+escapeHTML(boardLabel(record.registrationForecast?.forecast?.boards))+'</td><td>'+escapeHTML(pct(record.registrationForecast?.forecast?.win)+" / "+pct(record.registrationForecast?.forecast?.draw))+'</td><td title="'+escapeHTML(record.registrationForecast?.reason||"Details unavailable")+'">'+escapeHTML(fmt(record.registrationForecast?.forecast?.projected)+" / "+fmt(record.registrationForecast?.forecast?.expected))+'</td>':""}
                 </tr>
-              `).join("") : '<tr><td colspan="4">No matching records are available.</td></tr>'}
+              `).join("") : '<tr><td colspan="'+(isRegistration?9:4)+'">No matching records are available.</td></tr>'}
             </tbody>
           </table>
         </div>

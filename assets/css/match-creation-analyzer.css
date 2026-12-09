@@ -1135,3 +1135,5 @@
   #p2kCreationAnalyzer .p2k-chart-match-table th:last-child,
   #p2kCreationAnalyzer .p2k-chart-match-table td:last-child { width: 10%; }
 }
+
+#p2kCreationAnalyzer .p2k-upcoming-chart-section .p2k-chart-toggle{flex-wrap:wrap;max-width:100%;flex-shrink:1}#p2kCreationAnalyzer .p2k-forecast-balance{padding:9px 10px;margin:6px 0;border:1px solid rgba(246,183,60,.32);border-radius:7px;line-height:1.55;font-size:12px}#p2kCreationAnalyzer .p2k-forecast-balance[hidden],#p2kCreationAnalyzer .p2k-forecast-legend[hidden]{display:none!important}
