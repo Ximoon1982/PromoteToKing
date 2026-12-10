@@ -1150,3 +1150,5 @@
 #p2kCreationAnalyzer .p2k-chart-match-table td:first-child a,#p2kCreationAnalyzer .p2k-chart-match-table td:first-child span{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
 #p2kCreationAnalyzer .p2k-chart-match-table td:first-child span{font-size:11px}
 @media(max-width:680px){#p2kCreationAnalyzer .p2k-chart-match-overlay{padding:6px;align-items:stretch}#p2kCreationAnalyzer .p2k-chart-match-dialog{width:100%;max-height:100%}#p2kCreationAnalyzer .p2k-chart-match-table{font-size:12px}#p2kCreationAnalyzer .p2k-chart-match-close{min-height:40px}}
+
+#p2kCreationAnalyzer .p2k-chart-match-table th{font-size:12px}#p2kCreationAnalyzer .p2k-chart-match-table td:first-child{overflow:visible;text-overflow:clip}#p2kCreationAnalyzer .p2k-chart-match-table-wrap:focus-visible{outline:2px solid #f6b73c;outline-offset:-2px}

@@ -19,8 +19,9 @@ const fixture=String.raw`
   check(section.querySelector(".p2k-forecast-balance").textContent.includes("Coverage 1/2"),"coverage");
   check(section.querySelector("svg circle")&&section.querySelector("svg").textContent.includes("100+?"),"uncertainty marker and incomplete data");
   const bar=section.querySelector(".p2k-chart-bar");await test.openChartMatchOverlay(bar,{acquire:false});
-  check(section.textContent.includes("Eligible P2K")&&section.textContent.includes("80.0% / 5.0%")&&section.textContent.includes("100 / 82"),"drill-down");
-  section.querySelector(".p2k-chart-match-close").click();
+  const popup=document.querySelector(".p2k-chart-match-overlay");
+  check(popup.querySelectorAll("th").length===3&&popup.textContent.includes("80.0%")&&popup.textContent.includes("100")&&!popup.textContent.includes("Eligible opponent"),"contextual drill-down");
+  popup.querySelector(".p2k-chart-match-close").click();
   section.querySelector('[data-upcoming-chart-mode="members"]').click();
   check(section.querySelector(".p2k-forecast-balance").textContent.includes("30 eligible P2K registrations"),"own members independent of paired boards");
   check(section.querySelector("svg").textContent.includes("30+?"),"incomplete roster marking");

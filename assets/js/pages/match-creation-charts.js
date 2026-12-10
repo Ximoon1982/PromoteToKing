@@ -23,7 +23,7 @@
   let applying = false;
   let observer = null;
   let chartOverlayTrigger = null;
-  let overlaySequence=0;
+  let overlaySequence=0,cleanupOverlay=null;
 
   function escapeHTML(value) {
     return String(value ?? "")
@@ -494,9 +494,10 @@
 
   function closeChartMatchOverlay(returnFocus = true) {
     overlaySequence++;
+    if(cleanupOverlay){cleanupOverlay();cleanupOverlay=null;}
     const overlay = root.querySelector(".p2k-chart-match-overlay");
     overlay?.remove();
-    if (returnFocus && chartOverlayTrigger?.focus) chartOverlayTrigger.focus();
+    if(returnFocus&&chartOverlayTrigger){const old=chartOverlayTrigger;const target=old.isConnected?old:root.querySelector('.p2k-chart-bar[data-chart-scope="'+CSS.escape(old.dataset.chartScope||"")+'"][data-chart-date="'+CSS.escape(old.dataset.chartDate||"")+'"]');target?.focus({preventScroll:true});}
     chartOverlayTrigger = null;
   }
 
@@ -509,7 +510,7 @@
     closeChartMatchOverlay(false);
     chartOverlayTrigger = trigger;
     const requestId=overlaySequence;
-    const mode=scope==="registration"?upcomingChartMode:(root.querySelector('[data-chart-mode="boards"][aria-pressed="true"]')?"boards":"matches");
+    const mode=scope==="registration"?upcomingChartMode:(startedChartSection()?.querySelector('[data-chart-mode="boards"][aria-pressed="true"]')?"boards":"matches");
     const records = chartBucketRecords(scope, dateKey);
     const knownBoards = records.reduce((sum, record) => {
       if (record?.boards === null || record?.boards === undefined || record?.boards === "") return sum;
@@ -536,11 +537,11 @@
           <div>
             <div id="p2kChartMatchOverlayTitle" class="p2k-chart-match-dialog-title">${escapeHTML(scopeLabel)} — ${escapeHTML(formatDate(dateKey))}</div>
             <div class="p2k-chart-match-dialog-summary">${records.length} match${records.length === 1 ? "" : "es"} · ${escapeHTML(metricSummary)}</div>
-            <div class="p2k-chart-match-dialog-summary" data-targeted-detail-progress aria-live="polite">${missingDetail && acquire ? `Loading match detail 0 / ${missingDetail} for this chart bucket only…` : missingDetail ? `${missingDetail} match detail request${missingDetail === 1 ? "" : "s"} still unavailable.` : "All contributing match details are cached."}</div>
+            <div class="p2k-chart-match-dialog-summary" data-targeted-detail-progress aria-live="polite">${missingDetail && acquire ? `Loading match detail 0 / ${missingDetail} for this chart bucket only…` : missingDetail ? `${missingDetail} match detail request${missingDetail === 1 ? "" : "s"} still unavailable.` : mode==="matches"?"Match list for this date.":"All contributing details are available."}</div>
           </div>
           <button class="p2k-chart-match-close" type="button" aria-label="Close match list">Close</button>
         </div>
-        <div class="p2k-chart-match-table-wrap">
+        <div class="p2k-chart-match-table-wrap" tabindex="0" aria-label="Match list, scroll vertically">
           <table class="p2k-chart-match-table">
             <thead><tr><th>Match</th>${!isRegistration?"<th>Status</th>":""}${mode==="boards"?"<th>Boards</th>":mode==="members"?"<th>Members</th>":mode==="points"?"<th>Win</th><th>Points</th>":""}</tr></thead>
             <tbody>
@@ -567,6 +568,12 @@
       try{if(parentFrame){const rect=parentFrame.getBoundingClientRect(),ph=parent.visualViewport?.height||parent.innerHeight;top=Math.max(0,-rect.top);height=Math.max(100,Math.min(rect.height-top,ph-Math.max(0,rect.top)));}}catch(_){}
       overlay.style.top=top+"px";overlay.style.height=height+"px";}
     position();
+    const listeners=[];
+    function listen(target,type,options){if(target){target.addEventListener(type,position,options);listeners.push(()=>target.removeEventListener(type,position,options));}}
+    listen(window,"resize");listen(viewport,"resize");listen(viewport,"scroll");
+    try{if(parentFrame){listen(parent,"scroll",true);listen(parent,"resize");listen(parent.visualViewport,"resize");listen(parent.visualViewport,"scroll");}}catch(_){}
+    cleanupOverlay=()=>listeners.forEach(f=>f());
+    overlay.addEventListener("keydown",event=>{if(event.key!=="Tab")return;const targets=[...overlay.querySelectorAll('button,a[href],[tabindex="0"]')];if(!targets.length)return;const first=targets[0],last=targets[targets.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}});
     overlay.querySelector(".p2k-chart-match-close")?.addEventListener("click", () => closeChartMatchOverlay());
     overlay.addEventListener("click", event => {
       if (event.target === overlay) closeChartMatchOverlay();
