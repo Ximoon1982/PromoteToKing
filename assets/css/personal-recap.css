@@ -72,3 +72,5 @@
  .pyr-story .pyr-slide .pyr-metric strong{color:#ffe6ad}
  .pyr-story .pyr-track{background:#59412b}
 }
+
+.pyr-story .pyr-month-values span span{display:block;border:0;padding:0}.pyr-story .pyr-slide:first-child>p:last-child{margin-top:auto;text-align:center;font-family:Georgia,serif;font-style:italic;padding:12px 0 3px;color:var(--gold);font-size:15px}

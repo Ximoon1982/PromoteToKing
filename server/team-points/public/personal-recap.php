@@ -34,10 +34,11 @@ try{
     }
     $body=body_json(8192);
     if($action==='bootstrap-sample'){
-        $m=Metrics::open();$state=$store->start($m->members(),true);
+        $m=Metrics::open();Reference::cached();$state=$store->start($m->members(),true);
         if(!$state['published']&&in_array('ximoon',$state['members'],true))$state=$store->step($m,'ximoon',true);
         json_response(200,['ok'=>true,'status'=>$state]);
     }
+    if($action==='start')Reference::cached();
     $status=match($action){'start'=>$store->start(Metrics::open()->members()),'step'=>$store->step(Metrics::open(),isset($body['member'])?(string)$body['member']:null),'retry'=>$store->retry(),'publish'=>$store->publication(true),'unpublish'=>$store->publication(false),default=>throw new InvalidArgumentException('Unknown action.')};
     json_response(200,['ok'=>true,'status'=>$status]);
 }catch(ApiException $e){api_error($e->httpStatus,$e->errorCode,$e->getMessage());}catch(InvalidArgumentException $e){api_error(400,'RECAP_REQUEST',$e->getMessage());}catch(Throwable $e){error_log('PYR: '.$e->getMessage());api_error(503,'RECAP_UNAVAILABLE','Recap source or storage unavailable; retry in administration.');}

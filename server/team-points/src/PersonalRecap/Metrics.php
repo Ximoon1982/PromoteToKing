@@ -13,7 +13,7 @@ final class Metrics {
     public function member(string $name):?array{return $this->query($this->core,'SELECT username_key,username,avatar_url FROM p2k_tp_members WHERE club_slug=? AND username_key=? AND current_member=1',[$this->club,self::key($name)])[0]??null;}
     public static function rank(float $points,array $definitions,string $folder):array{
         $best=null;foreach($definitions as $r)if($points>=(float)$r['minimum']&&($best===null||$r['minimum']>$best['minimum']))$best=$r;
-        return ['name'=>$best['name']??'Unranked','points'=>$points,'image'=>$best?'/assets/images/'.$folder.'/'.rawurlencode($best['framed_image']):null];
+        return ['name'=>$best['name']??'Unranked','minimum'=>$best['minimum']??0,'maximum'=>$best['maximum']??null,'points'=>$points,'image'=>$best?'/assets/images/'.$folder.'/'.rawurlencode($best['framed_image']):null];
     }
     /** Projected board participation overlapping the edition, or starting within it. */
     public static function overlapSql():string{

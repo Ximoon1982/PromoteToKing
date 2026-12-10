@@ -34,6 +34,7 @@ jobs:
         run: |
           php -l server/team-points/src/PersonalRecap/Metrics.php
           php -l server/team-points/src/PersonalRecap/Comparison.php
+          php -l server/team-points/src/PersonalRecap/Reference.php
           php -l server/team-points/src/PersonalRecap/Store.php
           php -l server/team-points/public/personal-recap.php
           php tests/personal_recap_v2165.php
@@ -45,12 +46,12 @@ jobs:
       - name: Guarded release candidate
         run: |
           python3 tools/build-p2k-v2165-pyr.py
-          php -r 'require "server/release-control/src/ReleaseSlotPolicy.php"; require "server/release-control/src/ReleaseCandidatePackage.php"; $m=(new \P2K\ReleaseControl\ReleaseCandidatePackage($argv[1]))->validate(); echo "PASS ".$m["release_id"].PHP_EOL;' dist/P2K_2.16.5_PYR2_RFRI2_RC
+          php -r 'require "server/release-control/src/ReleaseSlotPolicy.php"; require "server/release-control/src/ReleaseCandidatePackage.php"; $m=(new \P2K\ReleaseControl\ReleaseCandidatePackage($argv[1]))->validate(); echo "PASS ".$m["release_id"].PHP_EOL;' dist/P2K_2.16.5_PYR3_RFRI2_RC
       - uses: actions/upload-artifact@v6
         with:
-          name: P2K-2.16.5-PYR2-RFRI2-installer
+          name: P2K-2.16.5-PYR3-RFRI2-installer
           path: |
-            dist/P2K_2.16.5_PYR2_RFRI2_RC_*.zip
+            dist/P2K_2.16.5_PYR3_RFRI2_RC_*.zip
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
