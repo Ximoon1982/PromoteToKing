@@ -26,8 +26,10 @@ $a->exec("CREATE TABLE p2k_lr_attributions(club_slug TEXT,file_id INT,source_row
 CREATE TABLE p2k_lr_source_rows(club_slug TEXT,file_id INT,source_row_no INT,score REAL,games INT,wins INT,draws INT,losses INT,rank_value INT,raw_username_key TEXT);
 CREATE TABLE p2k_lr_files(club_slug TEXT,id INT,status TEXT,effective_event_date TEXT,event_date_precision TEXT,arena_id INT,actual_event_date TEXT,uploaded_at TEXT);
 INSERT INTO p2k_lr_files VALUES('p2k',1,'processed','2025-12-31','known',1,NULL,'2025-12-31'),('p2k',2,'processed','2026-12-10','known',2,NULL,'2026-12-10'),('p2k',3,'processed','2026-12-11','known',3,NULL,'2026-12-11'),('p2k',4,'processed','2026-11-30','upload-fallback',4,NULL,'2026-11-30'),('p2k',5,'processed','2026-12-12','upload-fallback',5,NULL,'2026-12-12'),('p2k',6,'processed',NULL,'upload-fallback',6,NULL,NULL);
-CREATE TABLE p2k_lr_arena_acquisition(club_slug TEXT,arena_id INT,event_date TEXT,date_precision TEXT);
-INSERT INTO p2k_lr_arena_acquisition VALUES('p2k',5,'2026-12-09','arena-machine');
+CREATE TABLE p2k_lr_arena_acquisition(club_slug TEXT,arena_id INT,event_date TEXT,date_precision TEXT,pairings_next_page INT,pairings_total_pages INT,game_count INT);
+INSERT INTO p2k_lr_arena_acquisition VALUES('p2k',5,'2026-12-09','arena-machine',3,2,2),('p2k',6,NULL,'unknown',1,3,1);
+CREATE TABLE p2k_lr_arena_games(club_slug TEXT,arena_id INT,white_username_key TEXT,black_username_key TEXT,result TEXT);
+INSERT INTO p2k_lr_arena_games VALUES('p2k',5,'old','opponent1','1 - 0'),('p2k',5,'opponent2','old','½ - ½'),('p2k',6,'ximoon','opponent3','1 - 0');
 CREATE TABLE p2k_lr_arena_players(club_slug TEXT,result_club_slug TEXT,arena_id INT,username_key TEXT,score REAL,wins INT,draws INT,losses INT,rank_value INT);
 INSERT INTO p2k_lr_arena_players VALUES('p2k','p2k',4,'ximoon',20,7,2,1,3),('p2k','p2k',2,'ximoon',15,99,0,0,1),('p2k','other',5,'ximoon',10,1,0,0,2);
 INSERT INTO p2k_lr_attributions VALUES('p2k',1,1,'ximoon',0),('p2k',2,1,'ximoon',0),('p2k',3,1,'ximoon',0),('p2k',4,1,'ximoon',0);
@@ -38,7 +40,7 @@ check($d['daily']['rank_start']['points']===1.0&&$d['daily']['rank_end']['points
 check($d['daily']['matches']===1&&$d['daily']['matches_started']===1&&$d['daily']['team_losses']===1,'distinct participation and loss');
 check($d['daily']['unique_opponents']===1&&$d['daily']['league_matches']===1,'opponents and league');
 check($d['schema']===2&&$d['arena']['points']===45.0&&$d['arena']['rank_start']['points']===45.0&&$d['arena']['rank_end']['name']==='Live Pawn','arena cutoff, discovered date override, missing attribution alias and rank');
-check($d['arena']['approximate_arenas']===1&&$d['arena']['approximate_points']===20.0&&$d['arena']['results_covered']===2&&$d['arena']['scraped_results_used']===1&&$d['arena']['games']===17&&$d['arena']['wins']===12,'coverage, no duplicate WDL, scraped fallback');
+check($d['arena']['approximate_arenas']===1&&$d['arena']['approximate_points']===20.0&&$d['arena']['results_covered']===3&&$d['arena']['scraped_results_used']===1&&$d['arena']['pairing_results_used']===1&&$d['arena']['games']===19&&$d['arena']['wins']===13,'coverage, no duplicate WDL, scraped fallback');
 check($d['arena']['undated_arenas']===1&&$d['arena']['undated_points']===5.0&&$d['arena']['rank_end']['estimated']&&$d['arena']['rank_end']['verified_points']===70.0,'date precision and verified balance');
 check($d['activity']['daily']['2026-01-01']===1&&$d['activity']['arena']['2026-12-09']===1&&!isset($d['activity']['arena']['2026-11-30']),'daily calendar and precise arena days');
 $other=$d;$other['daily']['points']=0.5;$other['daily']['games']=1;$ref=Comparison::reference([$d,$other]);$comp=Comparison::apply($d,$ref)['comparison'];check($comp['axes']['daily_points']['percentile']===75.0&&$comp['axes']['performance']['percentile']===null&&$comp['axes']['arena']['percentile']===null,'cohort percentiles and missing axes');

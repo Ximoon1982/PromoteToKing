@@ -53,7 +53,7 @@ final class Metrics {
         foreach($league as $k=>$l)$daily['leagues'][]=['name'=>$k,'games'=>$l['games'],'points'=>$l['points'],'matches'=>count($l['matches'])];
         usort($daily['leagues'],fn($a,$b)=>$b['points']<=>$a['points']);
         $start=(float)$before[0]['points'];$daily['rank_start']=self::rank($start,Repository::dailyRankDefinitions(),'ranks');$daily['rank_end']=self::rank($start+$daily['points'],Repository::dailyRankDefinitions(),'ranks');
-        $arena=['points'=>0.0,'arenas'=>0,'games'=>0,'wins'=>0,'draws'=>0,'losses'=>0,'results_covered'=>0,'best_finish'=>null,'podiums'=>0,'best_score'=>null,'approximate_arenas'=>0,'approximate_points'=>0.0,'undated_arenas'=>0,'undated_points'=>0.0,'best_month'=>null,'scraped_results_used'=>0];
+        $arena=['points'=>0.0,'arenas'=>0,'games'=>0,'wins'=>0,'draws'=>0,'losses'=>0,'results_covered'=>0,'best_finish'=>null,'podiums'=>0,'best_score'=>null,'approximate_arenas'=>0,'approximate_points'=>0.0,'undated_arenas'=>0,'undated_points'=>0.0,'best_month'=>null,'scraped_results_used'=>0,'pairing_results_used'=>0];
         $knownDates=['known','index-visible-time','index-visible-date','index-machine','arena-machine'];
         $marks=implode(',',array_fill(0,count($aliases),'?'));
         // Source scores remain authoritative. Match raw names only when attribution is absent;
@@ -61,19 +61,43 @@ final class Metrics {
         $rows=$this->query($this->analytics,"SELECT f.id,f.arena_id,f.actual_event_date,f.effective_event_date,f.event_date_precision,f.uploaded_at,ac.event_date AS discovered_date,ac.date_precision AS discovered_precision,r.raw_username_key,r.score,r.games,r.wins,r.draws,r.losses,r.rank_value FROM p2k_lr_source_rows r JOIN p2k_lr_files f ON f.club_slug=r.club_slug AND f.id=r.file_id LEFT JOIN p2k_lr_attributions a ON a.club_slug=r.club_slug AND a.file_id=r.file_id AND a.source_row_no=r.source_row_no LEFT JOIN p2k_lr_arena_acquisition ac ON ac.club_slug=f.club_slug AND ac.arena_id=f.arena_id WHERE r.club_slug=? AND f.status='processed' AND ((a.conflict=0 AND a.canonical_username_key IN ($marks)) OR (a.source_row_no IS NULL AND r.raw_username_key IN ($marks))) ORDER BY f.id,r.source_row_no",array_merge([$this->club],$aliases,$aliases));
         $scraped=[];
         foreach($this->query($this->analytics,"SELECT arena_id,username_key,score,wins,draws,losses,rank_value FROM p2k_lr_arena_players WHERE club_slug=? AND result_club_slug=? AND username_key IN ($marks)",array_merge([$this->club,$this->club],$aliases)) as $r)$scraped[(int)$r['arena_id']][strtolower($r['username_key'])]=$r;
+        // Use individual pairing records only for fully acquired pairings, and only
+        // for an exact raw participant already present in the canonical points source.
+        $pairings=[];$needsPairings=false;
+        foreach($rows as $r){$raw=strtolower((string)$r['raw_username_key']);$alt=$scraped[(int)$r['arena_id']][$raw]??null;
+            $csvComplete=$r['wins']!==null&&$r['draws']!==null&&$r['losses']!==null&&($r['games']===null||(int)$r['games']===(int)$r['wins']+(int)$r['draws']+(int)$r['losses']);
+            $scrapeComplete=$alt&&$alt['wins']!==null&&$alt['draws']!==null&&$alt['losses']!==null&&abs((float)$alt['score']-(float)$r['score'])<0.01;
+            if(!$csvComplete&&!$scrapeComplete&&(int)$r['arena_id']>0){$needsPairings=true;break;}
+        }
+        if($needsPairings){
+            $aliasSet=array_fill_keys($aliases,true);
+            $sql="SELECT g.arena_id,g.white_username_key,g.black_username_key,g.result FROM p2k_lr_arena_games g JOIN p2k_lr_arena_acquisition ac ON ac.club_slug=g.club_slug AND ac.arena_id=g.arena_id WHERE g.club_slug=? AND ac.pairings_next_page>ac.pairings_total_pages AND ac.game_count>0 AND (g.white_username_key IN ($marks) OR g.black_username_key IN ($marks))";
+            foreach($this->query($this->analytics,$sql,array_merge([$this->club],$aliases,$aliases)) as $g){
+                $white=strtolower((string)$g['white_username_key']);$black=strtolower((string)$g['black_username_key']);$result=preg_replace('/\s+/u','',(string)$g['result']);$draw=in_array($result,['½-½','1/2-1/2'],true);
+                foreach([[$white,true],[$black,false]] as [$raw,$isWhite])if(isset($aliasSet[$raw])){
+                    $k=(int)$g['arena_id'].':'.$raw;$v=$pairings[$k]??['wins'=>0,'draws'=>0,'losses'=>0,'complete'=>true];
+                    if($draw)$v['draws']++;elseif($result==='1-0'||$result==='0-1')$v[(($result==='1-0')===$isWhite)?'wins':'losses']++;else $v['complete']=false;$pairings[$k]=$v;
+                }
+            }
+        }
         $arenaBy=[];$arenaStart=0.0;$verifiedStart=0.0;$verifiedEnd=0.0;$uncertainCareer=0.0;$arenaDays=[];$used=[];
         foreach($rows as $r){
             $actual=trim((string)$r['actual_event_date']);$discovered=trim((string)$r['discovered_date']);$effective=trim((string)$r['effective_event_date']);
             $date=$actual!==''?$actual:($discovered!==''&&in_array($r['discovered_precision'],$knownDates,true)?$discovered:($effective!==''?$effective:substr((string)$r['uploaded_at'],0,10)));
             $precise=$actual!==''||($discovered!==''&&in_array($r['discovered_precision'],$knownDates,true))||($effective!==''&&in_array($r['event_date_precision'],$knownDates,true));
             if(!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$date)){$date='';$precise=false;}
-            $id=(int)$r['id'];$a=$arenaBy[$id]??['date'=>$date,'precise'=>$precise,'points'=>0.0,'games'=>0,'wins'=>0,'draws'=>0,'losses'=>0,'complete'=>true,'rank'=>null,'scraped'=>false];
+            $id=(int)$r['id'];$a=$arenaBy[$id]??['date'=>$date,'precise'=>$precise,'points'=>0.0,'games'=>0,'wins'=>0,'draws'=>0,'losses'=>0,'complete'=>true,'rank'=>null,'scraped'=>false,'pairings'=>false];
             $a['points']+=(float)$r['score'];
             $raw=strtolower((string)$r['raw_username_key']);$arenaId=(int)$r['arena_id'];$alt=$scraped[$arenaId][$raw]??null;
             // Do not guess across renamed rows or use an unrelated club's results.
             // One complete result source per raw row; never add two WDL totals.
             $complete=$r['wins']!==null&&$r['draws']!==null&&$r['losses']!==null&&($r['games']===null||(int)$r['games']===(int)$r['wins']+(int)$r['draws']+(int)$r['losses']);
             if(!$complete&&$alt&&$alt['wins']!==null&&$alt['draws']!==null&&$alt['losses']!==null&&!isset($used[$id.':'.$raw])&&abs((float)$alt['score']-(float)$r['score'])<0.01){foreach(['wins','draws','losses'] as $k)$r[$k]=$alt[$k];$r['games']=null;$complete=true;$a['scraped']=true;$used[$id.':'.$raw]=true;}
+            $pair=$pairings[$arenaId.':'.$raw]??null;
+            if(!$complete&&$pair&&$pair['complete']&&!isset($used[$id.':'.$raw])){
+                $games=$pair['wins']+$pair['draws']+$pair['losses'];
+                if($games>0&&($r['games']===null||(int)$r['games']===$games)){foreach(['wins','draws','losses'] as $k)$r[$k]=$pair[$k];$r['games']=$games;$complete=true;$a['pairings']=true;$used[$id.':'.$raw]=true;}
+            }
             if($complete){$games=(int)$r['wins']+(int)$r['draws']+(int)$r['losses'];if($r['games']!==null&&(int)$r['games']!==$games)$complete=false;}
             if($complete){$a['games']+=$games;foreach(['wins','draws','losses'] as $k)$a[$k]+=(int)$r[$k];}else $a['complete']=false;
             $rank=(int)($r['rank_value']??0);if($rank<=0&&$alt&&abs((float)$alt['score']-(float)$r['score'])<0.01)$rank=(int)$alt['rank_value'];
@@ -86,13 +110,13 @@ final class Metrics {
             if($date>=self::EXCLUSIVE)continue;
             $arena['arenas']++;$arena['points']+=$a['points'];$month=substr($date,0,7);$months[$month]['arena_points']+=$a['points'];$months[$month]['arenas']++;
             if($a['precise']){$verifiedEnd+=$a['points'];$arenaDays[$date]=($arenaDays[$date]??0)+1;}else{$arena['approximate_arenas']++;$arena['approximate_points']+=$a['points'];}
-            if($a['complete']){$arena['results_covered']++;foreach(['games','wins','draws','losses'] as $k)$arena[$k]+=$a[$k];if($a['scraped'])$arena['scraped_results_used']++;}
+            if($a['complete']){$arena['results_covered']++;foreach(['games','wins','draws','losses'] as $k)$arena[$k]+=$a[$k];if($a['scraped'])$arena['scraped_results_used']++;if($a['pairings'])$arena['pairing_results_used']++;}
             if($a['rank']!==null){$arena['best_finish']=$arena['best_finish']===null?$a['rank']:min($arena['best_finish'],$a['rank']);if($a['rank']<=3)$arena['podiums']++;}
             $arena['best_score']=max($arena['best_score']??0,$a['points']);
         }
         $arena['rank_start']=self::rank($arenaStart,LiveRanksService::thresholds(),'live-ranks');$arena['rank_end']=self::rank($arenaStart+$arena['points'],LiveRanksService::thresholds(),'live-ranks');
         foreach(['rank_start'=>$verifiedStart,'rank_end'=>$verifiedEnd] as $k=>$verified){$arena[$k]['verified_points']=$verified;$arena[$k]['estimated']=$uncertainCareer>0;$arena[$k]['uncertain_points']=$uncertainCareer;}
         foreach($months as $m=>$v){if($v['daily_points']>0&&($daily['best_month']===null||$v['daily_points']>$months[$daily['best_month']]['daily_points']))$daily['best_month']=$m;if($v['arena_points']>0&&($arena['best_month']===null||$v['arena_points']>$months[$arena['best_month']]['arena_points']))$arena['best_month']=$m;}
-        return ['schema'=>self::SCHEMA,'year'=>self::YEAR,'start'=>self::START,'end'=>self::END,'member'=>$member['username'],'avatar'=>$member['avatar_url']??null,'activity'=>['daily'=>$days,'arena'=>$arenaDays],'generated_at'=>gmdate(DATE_ATOM),'provisional'=>gmdate('Y-m-d')<self::EXCLUSIVE,'daily'=>$daily,'arena'=>$arena,'months'=>$months,'warnings'=>['Daily results use game completion dates; matches with results count participation with at least one completed game in the period, while matches started are counted separately. Team outcomes include only those matches with a recorded final outcome by the cutoff. Known opponents and club counts are lower bounds where metadata is incomplete. Arena totals use canonical processed scores and effective event dates (approximate dates are explicitly labelled); completely undated events are not assigned to a year. Game results use complete CSV or matched scraped results only, without double counting. Heatmap arena days use verified dates only. Historical ranks are estimates when arena dates are uncertain. Late data can require regeneration.']];
+        return ['schema'=>self::SCHEMA,'year'=>self::YEAR,'start'=>self::START,'end'=>self::END,'member'=>$member['username'],'avatar'=>$member['avatar_url']??null,'activity'=>['daily'=>$days,'arena'=>$arenaDays],'generated_at'=>gmdate(DATE_ATOM),'provisional'=>gmdate('Y-m-d')<self::EXCLUSIVE,'daily'=>$daily,'arena'=>$arena,'months'=>$months,'warnings'=>['Daily results use game completion dates; matches with results count participation with at least one completed game in the period, while matches started are counted separately. Team outcomes include only those matches with a recorded final outcome by the cutoff. Known opponents and club counts are lower bounds where metadata is incomplete. Arena totals use canonical processed scores and effective event dates (approximate dates are explicitly labelled); completely undated events are not assigned to a year. Game results use complete CSV, matched scraped results or fully acquired pairing records, without double counting. Heatmap arena days use verified dates only. Historical ranks are estimates when arena dates are uncertain. Late data can require regeneration.']];
     }
 }
