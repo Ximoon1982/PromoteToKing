@@ -12,7 +12,7 @@ try{
     if($action==='view'){
         if($method!=='GET')api_error(405,'METHOD','GET required.');
         $name=Metrics::key((string)($_GET['member']??''));
-        if(PreviewIsolation::active()){Auth::requireAdmin();if(session_status()===PHP_SESSION_ACTIVE)session_write_close();json_response(200,['ok'=>true,'preview'=>true,'recap'=>Metrics::open()->compute($name)]);}
+        if(PreviewIsolation::active()){Auth::requireAdmin();if(session_status()===PHP_SESSION_ACTIVE)session_write_close();json_response(200,['ok'=>true,'preview'=>true,'recap'=>\P2K\TeamPoints\PersonalRecap\Comparison::apply(Metrics::open()->compute($name),null)]);}
         $viewer=OAuthSession::authenticatedUsername();if($viewer==='')api_error(401,'LOGIN_REQUIRED','Sign in with Chess.com to see your recap.');
         if(!hash_equals($name,$viewer))api_error(403,'MEMBER_MISMATCH','This recap is available only to its member.');
         $m=Metrics::open();if(!$m->member($viewer))api_error(403,'MEMBER_REQUIRED','Current P2K membership required.');
@@ -20,15 +20,16 @@ try{
         $status=$store->status();if(!$status['published']||!isset($status['done'][$name]))api_error(404,'NOT_PUBLISHED','Your recap is not published yet.');
         $recap=$store->get($name);if(!$recap)api_error(404,'RECAP_UNAVAILABLE','Recap unavailable.');
         try{$store->record($viewer);}catch(Throwable $e){error_log('PYR access: '.$e->getMessage());}
-        json_response(200,['ok'=>true,'recap'=>$recap]);
+        json_response(200,['ok'=>true,'recap'=>$store->decorate($recap)]);
     }
     if($method==='GET')Auth::requireAdmin();elseif($method==='POST')require_admin_write('personal-recap');else api_error(405,'METHOD','GET or POST required.');
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    if(PreviewIsolation::active()&&$method==='GET'&&$action==='preview'){$name=Metrics::key((string)($_GET['member']??'ximoon'));json_response(200,['ok'=>true,'preview'=>true,'recap'=>\P2K\TeamPoints\PersonalRecap\Comparison::apply(Metrics::open()->compute($name),null)]);}
     if(PreviewIsolation::active())json_response(200,['ok'=>true,'preview'=>true,'status'=>['total'=>0,'completed'=>0,'failed'=>0,'remaining'=>0,'published'=>false],'views'=>[],'generation_open'=>false]);
     $store=new Store(FilesystemCache::runtimeRoot(p2k_tp_config()['storage']??[]).'/personal-recap/2026');
     if($method==='GET'){
         if($action==='status')json_response(200,['ok'=>true,'status'=>$store->status(),'views'=>$store->views(),'generation_open'=>gmdate('Y-m-d')>=Metrics::EXCLUSIVE]);
-        if($action==='preview'){$name=Metrics::key((string)($_GET['member']??'ximoon'));json_response(200,['ok'=>true,'preview'=>true,'recap'=>$store->get($name)??Metrics::open()->compute($name)]);}
+        if($action==='preview'){$name=Metrics::key((string)($_GET['member']??'ximoon'));json_response(200,['ok'=>true,'preview'=>true,'recap'=>$store->decorate(isset($store->status()['done'][$name])?($store->get($name)??Metrics::open()->compute($name)):Metrics::open()->compute($name))]);}
         api_error(400,'ACTION','Unknown action.');
     }
     $body=body_json(8192);

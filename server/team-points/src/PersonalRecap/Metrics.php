@@ -4,7 +4,7 @@ namespace P2K\TeamPoints\PersonalRecap;
 use PDO;
 use P2K\TeamPoints\{PublicReadDatabase,Repository,LiveRanksService};
 final class Metrics {
-    public const YEAR=2026, START='2026-01-01', END='2026-12-10', EXCLUSIVE='2026-12-11';
+    public const SCHEMA=2, YEAR=2026, START='2026-01-01', END='2026-12-10', EXCLUSIVE='2026-12-11';
     public function __construct(private PDO $core,private PDO $analytics,private string $club){}
     public static function open():self{return new self(PublicReadDatabase::core(),PublicReadDatabase::analytics(),(string)\p2k_tp_config()['app']['club_slug']);}
     public static function key(string $name):string{$k=strtolower(trim($name));if(!preg_match('/^[a-z0-9_-]{1,80}$/D',$k))throw new \InvalidArgumentException('Invalid username.');return $k;}
@@ -31,7 +31,7 @@ final class Metrics {
         foreach($events as $e){
             $url=(string)$e['game_url'];$p=(float)$e['points'];if(isset($seen[$url])){if($seen[$url]!==$p)throw new \RuntimeException('Conflicting period game events.');continue;}$seen[$url]=$p;
             $daily['points']+=$p;$daily['games']++;$daily[$p===1.0?'wins':($p===0.5?'draws':'losses')]++;
-            $date=substr($e['game_end_utc'],0,10);$days[$date]=true;$month=substr($date,0,7);$months[$month]['daily_points']+=$p;$months[$month]['daily_games']++;
+            $date=substr($e['game_end_utc'],0,10);$days[$date]=($days[$date]??0)+1;$month=substr($date,0,7);$months[$month]['daily_points']+=$p;$months[$month]['daily_games']++;
             $id=(int)$e['match_id'];$matches[$id]=$e;
             if($e['opponent_slug'])$clubs[strtolower($e['opponent_slug'])]=true;
             if((int)$e['is_league']===1){$daily['league_games']++;$daily['league_points']+=$p;$label=preg_match('/\b(1WL|TCMAC|KOTML|TMCL|WKCL|PCL|CW)\b/i',(string)$e['match_name'],$m)?strtoupper($m[1]):'Other league';$league[$label]['games']=($league[$label]['games']??0)+1;$league[$label]['points']=($league[$label]['points']??0)+$p;$league[$label]['matches'][$id]=true;}
@@ -53,23 +53,46 @@ final class Metrics {
         foreach($league as $k=>$l)$daily['leagues'][]=['name'=>$k,'games'=>$l['games'],'points'=>$l['points'],'matches'=>count($l['matches'])];
         usort($daily['leagues'],fn($a,$b)=>$b['points']<=>$a['points']);
         $start=(float)$before[0]['points'];$daily['rank_start']=self::rank($start,Repository::dailyRankDefinitions(),'ranks');$daily['rank_end']=self::rank($start+$daily['points'],Repository::dailyRankDefinitions(),'ranks');
-        $arena=['points'=>0.0,'arenas'=>0,'games'=>0,'wins'=>0,'draws'=>0,'losses'=>0,'results_covered'=>0,'best_finish'=>null,'podiums'=>0,'best_score'=>null,'approximate_excluded'=>0,'best_month'=>null];
-        $rows=$this->query($this->analytics,"SELECT f.id,f.effective_event_date,f.event_date_precision,r.score,r.games,r.wins,r.draws,r.losses,r.rank_value FROM p2k_lr_attributions a JOIN p2k_lr_source_rows r ON r.club_slug=a.club_slug AND r.file_id=a.file_id AND r.source_row_no=a.source_row_no JOIN p2k_lr_files f ON f.club_slug=r.club_slug AND f.id=r.file_id WHERE a.club_slug=? AND a.canonical_username_key=? AND a.conflict=0 AND f.status='processed' ORDER BY f.id,r.source_row_no",[$this->club,$canonical]);
-        $arenaBy=[];$arenaStart=0.0;
+        $arena=['points'=>0.0,'arenas'=>0,'games'=>0,'wins'=>0,'draws'=>0,'losses'=>0,'results_covered'=>0,'best_finish'=>null,'podiums'=>0,'best_score'=>null,'approximate_arenas'=>0,'approximate_points'=>0.0,'undated_arenas'=>0,'undated_points'=>0.0,'best_month'=>null,'scraped_results_used'=>0];
+        $knownDates=['known','index-visible-time','index-visible-date','index-machine','arena-machine'];
+        $marks=implode(',',array_fill(0,count($aliases),'?'));
+        // Source scores remain authoritative. Match raw names only when attribution is absent;
+        // never adopt a conflicting or differently attributed row.
+        $rows=$this->query($this->analytics,"SELECT f.id,f.arena_id,f.actual_event_date,f.effective_event_date,f.event_date_precision,f.uploaded_at,ac.event_date AS discovered_date,ac.date_precision AS discovered_precision,r.raw_username_key,r.score,r.games,r.wins,r.draws,r.losses,r.rank_value FROM p2k_lr_source_rows r JOIN p2k_lr_files f ON f.club_slug=r.club_slug AND f.id=r.file_id LEFT JOIN p2k_lr_attributions a ON a.club_slug=r.club_slug AND a.file_id=r.file_id AND a.source_row_no=r.source_row_no LEFT JOIN p2k_lr_arena_acquisition ac ON ac.club_slug=f.club_slug AND ac.arena_id=f.arena_id WHERE r.club_slug=? AND f.status='processed' AND ((a.conflict=0 AND a.canonical_username_key=?) OR (a.source_row_no IS NULL AND r.raw_username_key IN ($marks))) ORDER BY f.id,r.source_row_no",array_merge([$this->club,$canonical],$aliases));
+        $scraped=[];
+        foreach($this->query($this->analytics,"SELECT arena_id,username_key,score,wins,draws,losses,rank_value FROM p2k_lr_arena_players WHERE club_slug=? AND result_club_slug=? AND username_key IN ($marks)",array_merge([$this->club,$this->club],$aliases)) as $r)$scraped[(int)$r['arena_id']][strtolower($r['username_key'])]=$r;
+        $arenaBy=[];$arenaStart=0.0;$verifiedStart=0.0;$verifiedEnd=0.0;$uncertainCareer=0.0;$arenaDays=[];$used=[];
         foreach($rows as $r){
-            $date=(string)$r['effective_event_date'];if(!in_array($r['event_date_precision'],['known','index-visible-time','index-visible-date','index-machine','arena-machine'],true)||$date===''){$arena['approximate_excluded']++;continue;}
-            if($date<self::START){$arenaStart+=(float)$r['score'];continue;}if($date>=self::EXCLUSIVE)continue;
-            $id=(int)$r['id'];$a=$arenaBy[$id]??['date'=>$date,'points'=>0.0,'games'=>0,'wins'=>0,'draws'=>0,'losses'=>0,'complete'=>true,'rank'=>null];
-            $a['points']+=(float)$r['score'];foreach(['games','wins','draws','losses'] as $k){if($r[$k]===null)$a['complete']=false;else $a[$k]+=(int)$r[$k];}
-            if((int)$r['rank_value']>0)$a['rank']=$a['rank']===null?(int)$r['rank_value']:min($a['rank'],(int)$r['rank_value']);$arenaBy[$id]=$a;
+            $actual=trim((string)$r['actual_event_date']);$discovered=trim((string)$r['discovered_date']);$effective=trim((string)$r['effective_event_date']);
+            $date=$actual!==''?$actual:($discovered!==''&&in_array($r['discovered_precision'],$knownDates,true)?$discovered:($effective!==''?$effective:substr((string)$r['uploaded_at'],0,10)));
+            $precise=$actual!==''||($discovered!==''&&in_array($r['discovered_precision'],$knownDates,true))||($effective!==''&&in_array($r['event_date_precision'],$knownDates,true));
+            if(!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$date)){$date='';$precise=false;}
+            $id=(int)$r['id'];$a=$arenaBy[$id]??['date'=>$date,'precise'=>$precise,'points'=>0.0,'games'=>0,'wins'=>0,'draws'=>0,'losses'=>0,'complete'=>true,'rank'=>null,'scraped'=>false];
+            $a['points']+=(float)$r['score'];
+            $raw=strtolower((string)$r['raw_username_key']);$arenaId=(int)$r['arena_id'];$alt=$scraped[$arenaId][$raw]??null;
+            // Do not guess across renamed rows or use an unrelated club's results.
+            // One complete result source per raw row; never add two WDL totals.
+            $complete=$r['wins']!==null&&$r['draws']!==null&&$r['losses']!==null;
+            if(!$complete&&$alt&&$alt['wins']!==null&&$alt['draws']!==null&&$alt['losses']!==null&&!isset($used[$id.':'.$raw])&&abs((float)$alt['score']-(float)$r['score'])<0.01){foreach(['wins','draws','losses'] as $k)$r[$k]=$alt[$k];$r['games']=null;$complete=true;$a['scraped']=true;$used[$id.':'.$raw]=true;}
+            if($complete){$games=(int)$r['wins']+(int)$r['draws']+(int)$r['losses'];if($r['games']!==null&&(int)$r['games']!==$games)$complete=false;}
+            if($complete){$a['games']+=$games;foreach(['wins','draws','losses'] as $k)$a[$k]+=(int)$r[$k];}else $a['complete']=false;
+            $rank=(int)($r['rank_value']??0);if($rank<=0&&$alt&&abs((float)$alt['score']-(float)$r['score'])<0.01)$rank=(int)$alt['rank_value'];
+            if($rank>0)$a['rank']=$a['rank']===null?$rank:min($a['rank'],$rank);$arenaBy[$id]=$a;
         }
-        foreach($arenaBy as $a){$arena['arenas']++;$arena['points']+=$a['points'];$month=substr($a['date'],0,7);$months[$month]['arena_points']+=$a['points'];$months[$month]['arenas']++;
-            if($a['complete']){$arena['results_covered']++;foreach(['games','wins','draws','losses'] as $k)$arena[$k]+=$a[$k];}
+        foreach($arenaBy as $a){
+            $date=$a['date'];if(!$a['precise'])$uncertainCareer+=$a['points'];
+            if($date===''){$arena['undated_arenas']++;$arena['undated_points']+=$a['points'];continue;}
+            if($date<self::START){$arenaStart+=$a['points'];if($a['precise']){$verifiedStart+=$a['points'];$verifiedEnd+=$a['points'];}continue;}
+            if($date>=self::EXCLUSIVE)continue;
+            $arena['arenas']++;$arena['points']+=$a['points'];$month=substr($date,0,7);$months[$month]['arena_points']+=$a['points'];$months[$month]['arenas']++;
+            if($a['precise']){$verifiedEnd+=$a['points'];$arenaDays[$date]=($arenaDays[$date]??0)+1;}else{$arena['approximate_arenas']++;$arena['approximate_points']+=$a['points'];}
+            if($a['complete']){$arena['results_covered']++;foreach(['games','wins','draws','losses'] as $k)$arena[$k]+=$a[$k];if($a['scraped'])$arena['scraped_results_used']++;}
             if($a['rank']!==null){$arena['best_finish']=$arena['best_finish']===null?$a['rank']:min($arena['best_finish'],$a['rank']);if($a['rank']<=3)$arena['podiums']++;}
             $arena['best_score']=max($arena['best_score']??0,$a['points']);
         }
         $arena['rank_start']=self::rank($arenaStart,LiveRanksService::thresholds(),'live-ranks');$arena['rank_end']=self::rank($arenaStart+$arena['points'],LiveRanksService::thresholds(),'live-ranks');
+        foreach(['rank_start'=>$verifiedStart,'rank_end'=>$verifiedEnd] as $k=>$verified){$arena[$k]['verified_points']=$verified;$arena[$k]['estimated']=$uncertainCareer>0;$arena[$k]['uncertain_points']=$uncertainCareer;}
         foreach($months as $m=>$v){if($v['daily_points']>0&&($daily['best_month']===null||$v['daily_points']>$months[$daily['best_month']]['daily_points']))$daily['best_month']=$m;if($v['arena_points']>0&&($arena['best_month']===null||$v['arena_points']>$months[$arena['best_month']]['arena_points']))$arena['best_month']=$m;}
-        return ['schema'=>1,'year'=>self::YEAR,'start'=>self::START,'end'=>self::END,'member'=>$member['username'],'generated_at'=>gmdate(DATE_ATOM),'provisional'=>gmdate('Y-m-d')<self::EXCLUSIVE,'daily'=>$daily,'arena'=>$arena,'months'=>$months,'warnings'=>['Daily results use game completion dates; matches with results count participation with at least one completed game in the period, while matches started are counted separately. Team outcomes include only those matches with a recorded final outcome by the cutoff. Known opponents and club counts are lower bounds where metadata is incomplete. Arena results include verified event dates only; incomplete game results are not counted as losses. Historical rank totals depend on acquired dated records; late data can require regeneration.']];
+        return ['schema'=>self::SCHEMA,'year'=>self::YEAR,'start'=>self::START,'end'=>self::END,'member'=>$member['username'],'avatar'=>$member['avatar_url']??null,'activity'=>['daily'=>$days,'arena'=>$arenaDays],'generated_at'=>gmdate(DATE_ATOM),'provisional'=>gmdate('Y-m-d')<self::EXCLUSIVE,'daily'=>$daily,'arena'=>$arena,'months'=>$months,'warnings'=>['Daily results use game completion dates; matches with results count participation with at least one completed game in the period, while matches started are counted separately. Team outcomes include only those matches with a recorded final outcome by the cutoff. Known opponents and club counts are lower bounds where metadata is incomplete. Arena totals use canonical processed scores and effective event dates (approximate dates are explicitly labelled); completely undated events are not assigned to a year. Game results use complete CSV or matched scraped results only, without double counting. Heatmap arena days use verified dates only. Historical ranks are estimates when arena dates are uncertain. Late data can require regeneration.']];
     }
 }
