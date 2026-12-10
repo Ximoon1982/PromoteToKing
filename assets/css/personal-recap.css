@@ -28,3 +28,47 @@
 .pyr-rank-group .pyr-vis{height:52px;max-height:52px;min-height:0;width:100%}
 .pyr-rank-group .muted{margin:0;font-size:10px;line-height:1.15}
 @media(max-height:700px){.pyr-rank-pair img{width:56px;height:56px}.pyr-rank-group .pyr-vis{height:44px;max-height:44px}.pyr-slide:has(.pyr-rank-group) h2{font-size:23px}}
+
+/* PYR3: official P2K mark, gilded parchment and espresso navigation. */
+.pyr-story{--bg:#211711;--panel:#f8ecd5;--fg:#382317;--muted:#715438;--gold:#926015;--line:#cfa96c;background:radial-gradient(ellipse at 50% 0%,#4b3221,#211711 65%,#140f0c);color:var(--fg)}
+.pyr-story .pyr-shell{padding-top:max(8px,env(safe-area-inset-top));gap:7px}
+.pyr-story .pyr-top{color:#f4d28d;letter-spacing:.085em;font-size:10px}
+.pyr-story .pyr-top a{color:#f4d28d;font-family:Georgia,serif;font-size:15px;letter-spacing:.01em}
+.pyr-story .pyr-top img{border:1px solid #cfa96c;border-radius:8px;box-shadow:0 2px 6px #0006}
+.pyr-story #pyrStatus,.pyr-story .pyr-footer,.pyr-story #pyrPosition{color:#e1cba5}
+.pyr-story .pyr-slide{position:relative;isolation:isolate;border:1.5px solid #d6ae5d;border-radius:17px;background:radial-gradient(ellipse at 50% 20%,#fff8e9 0%,#f8ecd5 66%,#ead6b2 100%);box-shadow:inset 0 0 0 2px #fff3, inset 0 0 32px #93632815}
+.pyr-story .pyr-slide::before,.pyr-story .pyr-slide::after{content:"";position:absolute;z-index:-1;pointer-events:none}
+.pyr-story .pyr-slide::before{inset:10px 8px auto auto;width:clamp(115px,43%,240px);aspect-ratio:1;background:url('/assets/images/p2k-logo.jpg') center/contain no-repeat;opacity:.085;mix-blend-mode:multiply;filter:grayscale(1) sepia(.35)}
+.pyr-story .pyr-slide::after{inset:auto 0 0;height:35%;background:conic-gradient(from 90deg,#ac792e25 25%,transparent 0 50%,#ac792e25 0 75%,transparent 0) 0 0/38px 38px;mask-image:linear-gradient(transparent,#000);opacity:.35}
+.pyr-story .pyr-slide:first-child::before{inset:20% 5% auto auto;width:80%;max-width:380px;opacity:.09}
+.pyr-story .pyr-slide h2{color:#3f2819;font-family:Georgia,'Times New Roman',serif;font-weight:700;letter-spacing:-.025em;line-height:1.12;text-wrap:balance}
+.pyr-story .pyr-slide .eyebrow{display:flex;align-items:center;gap:7px;color:var(--gold);font-size:10px;letter-spacing:.13em}
+.pyr-story .pyr-slide .eyebrow::after{content:"";height:1px;flex:1;background:linear-gradient(90deg,#c59a51,transparent)}
+.pyr-story .pyr-hero{font-family:Georgia,'Times New Roman',serif;color:#583717}
+.pyr-story .pyr-slide:first-child .pyr-hero{text-align:center;background:linear-gradient(100deg,#382116,#5d3d22,#382116);color:#fff0c7;border-block:1px solid #b98c42;border-radius:5px;font-size:clamp(25px,6.6vw,43px);padding:7px 8px;box-shadow:0 2px 6px #44290e25}
+.pyr-story .pyr-avatar{border:2px solid #b68b40;box-shadow:0 2px 8px #61402033}
+.pyr-story .pyr-slide .pyr-metric{background:linear-gradient(145deg,#fff9eecf,#f4e3c5a6);border:1px solid #cba66a;color:#68482e;box-shadow:inset 0 1px #fff9}
+.pyr-story .pyr-slide .pyr-metric strong{color:#3c2818;font-family:Georgia,serif;font-weight:700}
+.pyr-story .pyr-nav button{background:#3d291b;border-color:#96703c;color:#f7d48e}.pyr-story .pyr-nav button:disabled{opacity:.42}
+.pyr-story .pyr-dots button{background:transparent;border:0}.pyr-story .pyr-dots button:after{background:#6f5842}.pyr-story .pyr-dots button[aria-current=true]:after{background:#e1b45e;box-shadow:0 0 4px #dfb46088}
+.pyr-story .pyr-rank-pair img{filter:drop-shadow(0 2px 2px #65432133)}
+.pyr-story .pyr-track{background:#dcc7a5}.pyr-story .pyr-fill{background:linear-gradient(90deg,#9b6418,#d6ab56)}
+.pyr-story .pyr-percentile{background:linear-gradient(110deg,#352016,#684522,#352016);color:#ffe0a2;border:1px solid #d1a759;border-radius:10px;padding:8px 12px;text-align:center;box-shadow:0 3px 7px #62451c2b}
+.pyr-story .pyr-percentile strong{display:block;color:#ffdf8d;font-family:Georgia,serif;font-size:30px;line-height:1.1}
+.pyr-story .pyr-radar-values{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px 8px;font-size:10px;line-height:1.2}
+.pyr-story .pyr-radar-values span{min-width:0;display:flex;justify-content:space-between;gap:4px;overflow-wrap:anywhere}
+.pyr-story .pyr-radar-values b{color:var(--gold);white-space:nowrap}
+.pyr-story .pyr-month-values{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));font-size:10px;gap:3px;text-align:center}
+.pyr-month-values span{border-bottom:1px solid var(--line);padding:2px;line-height:1.2}
+.pyr-story .pyr-month-values b{display:block;font-weight:600;color:var(--gold)}
+.pyr-story .pyr-radar{max-height:205px}
+@media(max-height:700px){.pyr-story .pyr-radar{max-height:165px}.pyr-story .pyr-percentile{padding:5px}.pyr-story .pyr-percentile strong{font-size:24px}}
+@media(prefers-color-scheme:dark){
+ .pyr-story{--panel:#292019;--fg:#f8ead0;--muted:#d0ba95;--gold:#f3c674;--line:#775733}
+ .pyr-story .pyr-slide{background:radial-gradient(ellipse at 40% 15%,#3b2b1f,#251c16 75%,#211811);border-color:#b58a47;box-shadow:inset 0 0 0 2px #d4ae5e14}
+ .pyr-story .pyr-slide::before{mix-blend-mode:screen;opacity:.075}.pyr-story .pyr-slide:first-child::before{opacity:.10}
+ .pyr-story .pyr-slide h2,.pyr-story .pyr-hero{color:#ffe6ad}
+ .pyr-story .pyr-slide .pyr-metric{background:linear-gradient(145deg,#4a3424d9,#32251bcc);color:#e4cda9;border-color:#765936;box-shadow:inset 0 1px #ffffff0a}
+ .pyr-story .pyr-slide .pyr-metric strong{color:#ffe6ad}
+ .pyr-story .pyr-track{background:#59412b}
+}
