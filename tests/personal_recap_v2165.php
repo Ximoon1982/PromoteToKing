@@ -2,7 +2,7 @@
 declare(strict_types=1);
 require __DIR__.'/../server/team-points/src/bootstrap.php';
 require_once __DIR__.'/../server/shared/FilesystemCache.php';
-use P2K\TeamPoints\PersonalRecap\{Metrics,Store};
+use P2K\TeamPoints\PersonalRecap\{Metrics,Store,Comparison};
 function check(bool $ok,string $m):void{if(!$ok)throw new RuntimeException($m);}
 $c=new PDO('sqlite::memory:');$a=new PDO('sqlite::memory:');foreach([$c,$a] as $db)$db->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);
 $c->exec("CREATE TABLE p2k_tp_members(club_slug TEXT,username_key TEXT,username TEXT,avatar_url TEXT,current_member INT);
@@ -23,22 +23,30 @@ INSERT INTO p2k_tp_participations VALUES('p2k','ximoon',1),('p2k','old',1),('p2k
 CREATE TABLE p2k_g_match_players(match_id INT,board_no INT,username_key TEXT,is_p2k INT);
 INSERT INTO p2k_g_match_players VALUES(1,1,'opponentplayer',0);");
 $a->exec("CREATE TABLE p2k_lr_attributions(club_slug TEXT,file_id INT,source_row_no INT,canonical_username_key TEXT,conflict INT);
-CREATE TABLE p2k_lr_source_rows(club_slug TEXT,file_id INT,source_row_no INT,score REAL,games INT,wins INT,draws INT,losses INT,rank_value INT);
-CREATE TABLE p2k_lr_files(club_slug TEXT,id INT,status TEXT,effective_event_date TEXT,event_date_precision TEXT);
-INSERT INTO p2k_lr_files VALUES('p2k',1,'processed','2025-12-31','known'),('p2k',2,'processed','2026-12-10','known'),('p2k',3,'processed','2026-12-11','known'),('p2k',4,'processed','2026-11-30','upload-fallback');
+CREATE TABLE p2k_lr_source_rows(club_slug TEXT,file_id INT,source_row_no INT,score REAL,games INT,wins INT,draws INT,losses INT,rank_value INT,raw_username_key TEXT);
+CREATE TABLE p2k_lr_files(club_slug TEXT,id INT,status TEXT,effective_event_date TEXT,event_date_precision TEXT,arena_id INT,actual_event_date TEXT,uploaded_at TEXT);
+INSERT INTO p2k_lr_files VALUES('p2k',1,'processed','2025-12-31','known',1,NULL,'2025-12-31'),('p2k',2,'processed','2026-12-10','known',2,NULL,'2026-12-10'),('p2k',3,'processed','2026-12-11','known',3,NULL,'2026-12-11'),('p2k',4,'processed','2026-11-30','upload-fallback',4,NULL,'2026-11-30'),('p2k',5,'processed','2026-12-12','upload-fallback',5,NULL,'2026-12-12'),('p2k',6,'processed',NULL,'upload-fallback',6,NULL,NULL);
+CREATE TABLE p2k_lr_arena_acquisition(club_slug TEXT,arena_id INT,event_date TEXT,date_precision TEXT);
+INSERT INTO p2k_lr_arena_acquisition VALUES('p2k',5,'2026-12-09','arena-machine');
+CREATE TABLE p2k_lr_arena_players(club_slug TEXT,result_club_slug TEXT,arena_id INT,username_key TEXT,score REAL,wins INT,draws INT,losses INT,rank_value INT);
+INSERT INTO p2k_lr_arena_players VALUES('p2k','p2k',4,'ximoon',20,7,2,1,3),('p2k','p2k',2,'ximoon',15,99,0,0,1),('p2k','other',5,'ximoon',10,1,0,0,2);
 INSERT INTO p2k_lr_attributions VALUES('p2k',1,1,'ximoon',0),('p2k',2,1,'ximoon',0),('p2k',3,1,'ximoon',0),('p2k',4,1,'ximoon',0);
-INSERT INTO p2k_lr_source_rows VALUES('p2k',1,1,45,5,3,1,1,4),('p2k',2,1,15,7,5,1,1,2),('p2k',3,1,70,7,5,1,1,1),('p2k',4,1,20,NULL,NULL,NULL,NULL,3);");
+INSERT INTO p2k_lr_source_rows VALUES('p2k',1,1,45,5,3,1,1,4,'old'),('p2k',2,1,15,7,5,1,1,2,'ximoon'),('p2k',3,1,70,7,5,1,1,1,'ximoon'),('p2k',4,1,20,NULL,NULL,NULL,NULL,NULL,'ximoon'),('p2k',5,1,10,NULL,NULL,NULL,NULL,NULL,'old'),('p2k',6,1,5,NULL,NULL,NULL,NULL,NULL,'ximoon');");
 $m=new Metrics($c,$a,'p2k');$d=$m->compute('XIMOON');
 check($d['daily']['points']===1.5&&$d['daily']['games']===2,'UTC boundary/alias/void');
 check($d['daily']['rank_start']['points']===1.0&&$d['daily']['rank_end']['points']===2.5,'rank balance');
 check($d['daily']['matches']===1&&$d['daily']['matches_started']===1&&$d['daily']['team_losses']===1,'distinct participation and loss');
 check($d['daily']['unique_opponents']===1&&$d['daily']['league_matches']===1,'opponents and league');
-check($d['arena']['points']===15.0&&$d['arena']['rank_start']['points']===45.0&&$d['arena']['rank_end']['name']==='Live Pawn','arena cutoff and rank');
-check($d['arena']['approximate_excluded']===1&&$d['arena']['results_covered']===1,'coverage');
+check($d['schema']===2&&$d['arena']['points']===45.0&&$d['arena']['rank_start']['points']===45.0&&$d['arena']['rank_end']['name']==='Live Pawn','arena cutoff, discovered date override, missing attribution alias and rank');
+check($d['arena']['approximate_arenas']===1&&$d['arena']['approximate_points']===20.0&&$d['arena']['results_covered']===2&&$d['arena']['scraped_results_used']===1&&$d['arena']['games']===17&&$d['arena']['wins']===12,'coverage, no duplicate WDL, scraped fallback');
+check($d['arena']['undated_arenas']===1&&$d['arena']['undated_points']===5.0&&$d['arena']['rank_end']['estimated']&&$d['arena']['rank_end']['verified_points']===70.0,'date precision and verified balance');
+check($d['activity']['daily']['2026-01-01']===1&&$d['activity']['arena']['2026-12-09']===1&&!isset($d['activity']['arena']['2026-11-30']),'daily calendar and precise arena days');
+$other=$d;$other['daily']['points']=0.5;$other['daily']['games']=1;$ref=Comparison::reference([$d,$other]);$comp=Comparison::apply($d,$ref)['comparison'];check($comp['axes']['daily_points']['percentile']===75.0&&$comp['axes']['performance']['percentile']===null&&$comp['axes']['arena']['percentile']===null,'cohort percentiles and missing axes');
 check($m->member('former')===null&&count($m->members())===1,'membership');
 try{Metrics::key('../outside');throw new RuntimeException('accepted path traversal');}catch(InvalidArgumentException){}
 $root=sys_get_temp_dir().'/pyr-'.bin2hex(random_bytes(6));$store=new Store($root);
 try{
+  file_put_contents($root.'/campaign.json',json_encode(['members'=>['ximoon'],'done'=>['ximoon'=>'yesterday'],'errors'=>[],'published'=>true]));file_put_contents($root.'/member-ximoon.json',json_encode(['schema'=>1]));check($store->get('ximoon')===null&&$store->status()['completed']===0&&!$store->status()['published'],'invalidate revision 1 without deleting cohort');
   $store->record('ximoon');$store->record('XIMOON');check($store->views()['ximoon']['views']===2,'named access');
   if(gmdate('Y-m-d')>=Metrics::EXCLUSIVE){
     $s=$store->start($m->members());check($s['remaining']===1&&!$s['published'],'campaign');

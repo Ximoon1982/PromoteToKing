@@ -21,7 +21,7 @@ final class Metrics {
         $key=(string)$member['username_key'];
         $canonical=$this->query($this->core,'SELECT canonical_username_key FROM p2k_miac_canonical_map WHERE club_slug=? AND username_key=? AND conflict=0',[$this->club,$key])[0]['canonical_username_key']??$key;
         $aliases=array_column($this->query($this->core,'SELECT username_key FROM p2k_miac_canonical_map WHERE club_slug=? AND canonical_username_key=? AND conflict=0',[$this->club,$canonical]),'username_key');
-        $aliases=array_values(array_unique(array_merge([$key],$aliases)));$marks=implode(',',array_fill(0,count($aliases),'?'));$args=array_merge([$this->club],$aliases);
+        $aliases=array_values(array_unique(array_merge([$key,$canonical],$aliases)));$marks=implode(',',array_fill(0,count($aliases),'?'));$args=array_merge([$this->club],$aliases);
         $where="e.club_slug=? AND e.username_key IN ($marks) AND NOT EXISTS (SELECT 1 FROM p2k_tp_match_metadata v WHERE v.club_slug=e.club_slug AND v.match_id=e.match_id AND v.is_void=1)";
         $before=$this->query($this->core,"SELECT COALESCE(SUM(x.points),0) points,COALESCE(SUM(x.conflict),0) conflicts FROM (SELECT MAX(e.points) points,CASE WHEN MIN(e.points)<>MAX(e.points) THEN 1 ELSE 0 END conflict FROM p2k_tp_point_events e WHERE $where AND e.game_end_utc<? GROUP BY e.game_url) x",array_merge($args,[self::START.' 00:00:00']));
         if((int)$before[0]['conflicts']>0)throw new \RuntimeException('Conflicting opening-balance game events.');
@@ -58,7 +58,7 @@ final class Metrics {
         $marks=implode(',',array_fill(0,count($aliases),'?'));
         // Source scores remain authoritative. Match raw names only when attribution is absent;
         // never adopt a conflicting or differently attributed row.
-        $rows=$this->query($this->analytics,"SELECT f.id,f.arena_id,f.actual_event_date,f.effective_event_date,f.event_date_precision,f.uploaded_at,ac.event_date AS discovered_date,ac.date_precision AS discovered_precision,r.raw_username_key,r.score,r.games,r.wins,r.draws,r.losses,r.rank_value FROM p2k_lr_source_rows r JOIN p2k_lr_files f ON f.club_slug=r.club_slug AND f.id=r.file_id LEFT JOIN p2k_lr_attributions a ON a.club_slug=r.club_slug AND a.file_id=r.file_id AND a.source_row_no=r.source_row_no LEFT JOIN p2k_lr_arena_acquisition ac ON ac.club_slug=f.club_slug AND ac.arena_id=f.arena_id WHERE r.club_slug=? AND f.status='processed' AND ((a.conflict=0 AND a.canonical_username_key=?) OR (a.source_row_no IS NULL AND r.raw_username_key IN ($marks))) ORDER BY f.id,r.source_row_no",array_merge([$this->club,$canonical],$aliases));
+        $rows=$this->query($this->analytics,"SELECT f.id,f.arena_id,f.actual_event_date,f.effective_event_date,f.event_date_precision,f.uploaded_at,ac.event_date AS discovered_date,ac.date_precision AS discovered_precision,r.raw_username_key,r.score,r.games,r.wins,r.draws,r.losses,r.rank_value FROM p2k_lr_source_rows r JOIN p2k_lr_files f ON f.club_slug=r.club_slug AND f.id=r.file_id LEFT JOIN p2k_lr_attributions a ON a.club_slug=r.club_slug AND a.file_id=r.file_id AND a.source_row_no=r.source_row_no LEFT JOIN p2k_lr_arena_acquisition ac ON ac.club_slug=f.club_slug AND ac.arena_id=f.arena_id WHERE r.club_slug=? AND f.status='processed' AND ((a.conflict=0 AND a.canonical_username_key IN ($marks)) OR (a.source_row_no IS NULL AND r.raw_username_key IN ($marks))) ORDER BY f.id,r.source_row_no",array_merge([$this->club],$aliases,$aliases));
         $scraped=[];
         foreach($this->query($this->analytics,"SELECT arena_id,username_key,score,wins,draws,losses,rank_value FROM p2k_lr_arena_players WHERE club_slug=? AND result_club_slug=? AND username_key IN ($marks)",array_merge([$this->club,$this->club],$aliases)) as $r)$scraped[(int)$r['arena_id']][strtolower($r['username_key'])]=$r;
         $arenaBy=[];$arenaStart=0.0;$verifiedStart=0.0;$verifiedEnd=0.0;$uncertainCareer=0.0;$arenaDays=[];$used=[];
@@ -72,7 +72,7 @@ final class Metrics {
             $raw=strtolower((string)$r['raw_username_key']);$arenaId=(int)$r['arena_id'];$alt=$scraped[$arenaId][$raw]??null;
             // Do not guess across renamed rows or use an unrelated club's results.
             // One complete result source per raw row; never add two WDL totals.
-            $complete=$r['wins']!==null&&$r['draws']!==null&&$r['losses']!==null;
+            $complete=$r['wins']!==null&&$r['draws']!==null&&$r['losses']!==null&&($r['games']===null||(int)$r['games']===(int)$r['wins']+(int)$r['draws']+(int)$r['losses']);
             if(!$complete&&$alt&&$alt['wins']!==null&&$alt['draws']!==null&&$alt['losses']!==null&&!isset($used[$id.':'.$raw])&&abs((float)$alt['score']-(float)$r['score'])<0.01){foreach(['wins','draws','losses'] as $k)$r[$k]=$alt[$k];$r['games']=null;$complete=true;$a['scraped']=true;$used[$id.':'.$raw]=true;}
             if($complete){$games=(int)$r['wins']+(int)$r['draws']+(int)$r['losses'];if($r['games']!==null&&(int)$r['games']!==$games)$complete=false;}
             if($complete){$a['games']+=$games;foreach(['wins','draws','losses'] as $k)$a[$k]+=(int)$r[$k];}else $a['complete']=false;
