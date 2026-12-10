@@ -2236,10 +2236,10 @@
         return source.filter(record => dateKeyFromTimestamp(record.startTime) === String(dateKey || ""));
       }
 
-      async function loadTargetedChartDetails(scope, dateKey, onProgress = null) {
+      async function loadTargetedChartDetails(scope, dateKey, onProgress = null, mode="boards") {
         if (isDetailedAnalysisRunning || isTargetedAnalysisRunning) return { ok: false, busy: true, requested: 0, loaded: 0, failed: 0 };
         const bucket = chartBucketSourceRecords(scope, dateKey);
-        const missing = bucket.filter(record => record.detailState !== "loaded" || record.boards === null);
+        const missing = mode==="matches"?[]:bucket.filter(record=>record.detailState!=="loaded"||(mode==="boards"?record.boards===null:mode==="members"?record.registrationForecast?.members==null:!record.registrationForecast?.forecast));
         if (!missing.length) return { ok: true, requested: 0, loaded: 0, failed: 0, cached: bucket.length };
         isTargetedAnalysisRunning = true;
         try {

@@ -1137,3 +1137,16 @@
 }
 
 #p2kCreationAnalyzer .p2k-upcoming-chart-section .p2k-chart-toggle{flex-wrap:wrap;max-width:100%;flex-shrink:1}#p2kCreationAnalyzer .p2k-forecast-balance{padding:9px 10px;margin:6px 0;border:1px solid rgba(246,183,60,.32);border-radius:7px;line-height:1.55;font-size:12px}#p2kCreationAnalyzer .p2k-forecast-balance[hidden],#p2kCreationAnalyzer .p2k-forecast-legend[hidden]{display:none!important}
+
+/* RFRI revision 2: modal independent of the scrolling chart. */
+#p2kCreationAnalyzer .p2k-chart-match-overlay{position:fixed;inset:0;z-index:10000;box-sizing:border-box;padding:12px;overflow:hidden}
+#p2kCreationAnalyzer .p2k-chart-match-dialog{display:flex;flex-direction:column;box-sizing:border-box;width:min(620px,100%);max-height:100%;min-height:0;overflow:hidden}
+#p2kCreationAnalyzer .p2k-chart-match-dialog-header{flex:0 0 auto;min-width:0}
+#p2kCreationAnalyzer .p2k-chart-match-dialog-header>div{min-width:0;overflow-wrap:anywhere}
+#p2kCreationAnalyzer .p2k-chart-match-table-wrap{flex:1 1 auto;min-height:0;max-height:none;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y}
+#p2kCreationAnalyzer .p2k-chart-match-table{table-layout:auto;font-size:13px}
+#p2kCreationAnalyzer .p2k-chart-match-table :is(th,td):nth-child(n){width:auto;text-align:right;white-space:normal;overflow-wrap:anywhere;vertical-align:top}
+#p2kCreationAnalyzer .p2k-chart-match-table :is(th,td):first-child{width:auto;text-align:left;min-width:0}
+#p2kCreationAnalyzer .p2k-chart-match-table td:first-child a,#p2kCreationAnalyzer .p2k-chart-match-table td:first-child span{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+#p2kCreationAnalyzer .p2k-chart-match-table td:first-child span{font-size:11px}
+@media(max-width:680px){#p2kCreationAnalyzer .p2k-chart-match-overlay{padding:6px;align-items:stretch}#p2kCreationAnalyzer .p2k-chart-match-dialog{width:100%;max-height:100%}#p2kCreationAnalyzer .p2k-chart-match-table{font-size:12px}#p2kCreationAnalyzer .p2k-chart-match-close{min-height:40px}}

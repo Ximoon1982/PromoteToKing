@@ -23,6 +23,7 @@
   let applying = false;
   let observer = null;
   let chartOverlayTrigger = null;
+  let overlaySequence=0;
 
   function escapeHTML(value) {
     return String(value ?? "")
@@ -492,6 +493,7 @@
   }
 
   function closeChartMatchOverlay(returnFocus = true) {
+    overlaySequence++;
     const overlay = root.querySelector(".p2k-chart-match-overlay");
     overlay?.remove();
     if (returnFocus && chartOverlayTrigger?.focus) chartOverlayTrigger.focus();
@@ -506,6 +508,8 @@
 
     closeChartMatchOverlay(false);
     chartOverlayTrigger = trigger;
+    const requestId=overlaySequence;
+    const mode=scope==="registration"?upcomingChartMode:(root.querySelector('[data-chart-mode="boards"][aria-pressed="true"]')?"boards":"matches");
     const records = chartBucketRecords(scope, dateKey);
     const knownBoards = records.reduce((sum, record) => {
       if (record?.boards === null || record?.boards === undefined || record?.boards === "") return sum;
@@ -516,7 +520,9 @@
       record?.boards === null || record?.boards === undefined || record?.boards === "" || !Number.isFinite(Number(record.boards))
     ).length;
     const isRegistration=scope==="registration";
-    const missingDetail = records.filter(record => record?.detailState !== "loaded" || record?.boards === null || (isRegistration&&(!record.registrationForecast?.forecast||record.registrationForecast?.members===null))).length;
+    const missingDetail = mode==="matches"?0:records.filter(record=>record?.detailState!=="loaded"||(mode==="boards"?record.boards===null:mode==="members"?record.registrationForecast?.members==null:!record.registrationForecast?.forecast)).length;
+    const aggregate=forecastAPI.aggregate(records);
+    const metricSummary=mode==="matches"?"Scheduled matches":mode==="boards"?knownBoards+(unknownBoards?"+?":"")+" boards":mode==="members"?fmt(aggregate.members)+(aggregate.unknownMembers?"+?":"")+" eligible registrations":fmt(aggregate.projected)+(aggregate.unknown?"+?":"")+" forecast points";
     const scopeLabel = scope === "registration" ? "Registration matches" : "Started matches";
     const boardSummary = unknownBoards > 0
       ? `${knownBoards}${knownBoards ? "+" : ""}? boards`
@@ -529,33 +535,38 @@
         <div class="p2k-chart-match-dialog-header">
           <div>
             <div id="p2kChartMatchOverlayTitle" class="p2k-chart-match-dialog-title">${escapeHTML(scopeLabel)} — ${escapeHTML(formatDate(dateKey))}</div>
-            <div class="p2k-chart-match-dialog-summary">${records.length} match${records.length === 1 ? "" : "es"} · ${escapeHTML(boardSummary)}</div>
+            <div class="p2k-chart-match-dialog-summary">${records.length} match${records.length === 1 ? "" : "es"} · ${escapeHTML(metricSummary)}</div>
             <div class="p2k-chart-match-dialog-summary" data-targeted-detail-progress aria-live="polite">${missingDetail && acquire ? `Loading match detail 0 / ${missingDetail} for this chart bucket only…` : missingDetail ? `${missingDetail} match detail request${missingDetail === 1 ? "" : "s"} still unavailable.` : "All contributing match details are cached."}</div>
           </div>
           <button class="p2k-chart-match-close" type="button" aria-label="Close match list">Close</button>
         </div>
         <div class="p2k-chart-match-table-wrap">
           <table class="p2k-chart-match-table">
-            <thead><tr><th>Match</th><th>Opponent</th><th>Status</th><th>Boards</th>${isRegistration?"<th>Eligible P2K</th><th>Eligible opponent</th><th>Pairable boards</th><th>Win / draw</th><th>Forecast / expected</th>":""}</tr></thead>
+            <thead><tr><th>Match</th>${!isRegistration?"<th>Status</th>":""}${mode==="boards"?"<th>Boards</th>":mode==="members"?"<th>Members</th>":mode==="points"?"<th>Win</th><th>Points</th>":""}</tr></thead>
             <tbody>
               ${records.length ? records.map(record => `
                 <tr>
                   <td>${record.webUrl
                     ? `<a href="${escapeHTML(record.webUrl)}" target="_blank" rel="noopener" title="${escapeHTML(record.name)}">${escapeHTML(record.name)}</a>`
                     : `<strong title="${escapeHTML(record.name)}">${escapeHTML(record.name)}</strong>`
-                  }<span>${escapeHTML(startTimeLabel(record.startTime))}</span></td>
-                  <td title="${escapeHTML(record.opponentName)}">${escapeHTML(record.opponentName)}</td>
-                  <td>${escapeHTML(statusLabel(record.status))}</td>
-                  <td>${escapeHTML(boardLabel(record.boards))}</td>
-                  ${isRegistration?'<td>'+escapeHTML(boardLabel(record.registrationForecast?.members))+'</td><td>'+escapeHTML(boardLabel(record.registrationForecast?.opponents))+'</td><td>'+escapeHTML(boardLabel(record.registrationForecast?.forecast?.boards))+'</td><td>'+escapeHTML(pct(record.registrationForecast?.forecast?.win)+" / "+pct(record.registrationForecast?.forecast?.draw))+'</td><td title="'+escapeHTML(record.registrationForecast?.reason||"Details unavailable")+'">'+escapeHTML(fmt(record.registrationForecast?.forecast?.projected)+" / "+fmt(record.registrationForecast?.forecast?.expected))+'</td>':""}
+                  }<span>${escapeHTML(record.opponentName)} · ${escapeHTML(startTimeLabel(record.startTime))}</span></td>
+                  ${!isRegistration?"<td>"+escapeHTML(statusLabel(record.status))+"</td>":""}
+                  ${mode==="boards"?"<td>"+escapeHTML(boardLabel(record.boards))+"</td>":mode==="members"?"<td>"+escapeHTML(boardLabel(record.registrationForecast?.members))+"</td>":mode==="points"?"<td>"+escapeHTML(pct(record.registrationForecast?.forecast?.win))+"</td><td>"+escapeHTML(fmt(record.registrationForecast?.forecast?.projected))+"</td>":""}
                 </tr>
-              `).join("") : '<tr><td colspan="'+(isRegistration?9:4)+'">No matching records are available.</td></tr>'}
+              `).join("") : '<tr><td colspan="'+(1+(!isRegistration?1:0)+(mode==="matches"?0:mode==="points"?2:1))+'">No matching records are available.</td></tr>'}
             </tbody>
           </table>
         </div>
       </section>`;
 
-    chartWrap.appendChild(overlay);
+    root.appendChild(overlay);
+    const viewport=window.visualViewport;
+    const parentFrame=window.frameElement;
+    // In a tall embedded iframe, constrain the fixed overlay to the visible parent viewport.
+    function position(){let top=viewport?.offsetTop||0,height=viewport?.height||window.innerHeight;
+      try{if(parentFrame){const rect=parentFrame.getBoundingClientRect(),ph=parent.visualViewport?.height||parent.innerHeight;top=Math.max(0,-rect.top);height=Math.max(100,Math.min(rect.height-top,ph-Math.max(0,rect.top)));}}catch(_){}
+      overlay.style.top=top+"px";overlay.style.height=height+"px";}
+    position();
     overlay.querySelector(".p2k-chart-match-close")?.addEventListener("click", () => closeChartMatchOverlay());
     overlay.addEventListener("click", event => {
       if (event.target === overlay) closeChartMatchOverlay();
@@ -567,7 +578,7 @@
     try {
       const result = await window.P2K_MATCH_CREATION_TARGETED_DETAIL.load(scope, dateKey, info => {
         if (progress?.isConnected) progress.textContent = `${info.message} · only contributing matches are requested.`;
-      });
+      },mode);
       if (progress?.isConnected) {
         progress.textContent = result.busy
           ? "Detailed analysis is already running; this bucket was not re-requested."
@@ -576,7 +587,11 @@
       // renderAnalysis replaces the chart DOM. Reopen the same bucket on the newly
       // rendered bar without starting another request, so the board values are fresh.
       const freshTrigger = root.querySelector(`.p2k-chart-bar[data-chart-scope="${CSS.escape(scope)}"][data-chart-date="${CSS.escape(dateKey)}"]`);
-      if (freshTrigger && !result.busy) openChartMatchOverlay(freshTrigger, { acquire: false });
+      if (freshTrigger && !result.busy && requestId===overlaySequence && overlay.isConnected) {
+        const scroll=overlay.querySelector(".p2k-chart-match-table-wrap").scrollTop;
+        openChartMatchOverlay(freshTrigger,{acquire:false});
+        const list=root.querySelector(".p2k-chart-match-table-wrap");if(list)list.scrollTop=scroll;
+      }
     } catch (error) {
       if (progress?.isConnected) progress.textContent = `Targeted match-detail refresh failed: ${error?.message || error}`;
     }

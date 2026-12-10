@@ -11,7 +11,7 @@ const ADMIN_DETAIL_DEFS = {
   competitions: {
     daily: { title:"Daily Matches", tabs:[
       {key:"upcoming",label:"Upcoming matches",src:"AnalyzeMatches.htm?embedded=1&release=2.10.6.14"},
-      {key:"creation",label:"Match creation",src:"MatchCreationAnalyzer.htm?embedded=1&release=2.10.6.14"},
+      {key:"creation",label:"Match creation",src:"MatchCreationAnalyzer.htm?embedded=1&release=2.16.5-rfri2"},
       {key:"challenge",label:"Challenge assistant",src:"ChallengeListAssistant.html?embedded=1&release=2.10.6.14"},
       {key:"analyzer",label:"Open analyzer",src:"AnalyzeMatch.html?embedded=1&release=2.10.6.14"}
     ]},
@@ -36,6 +36,7 @@ const ADMIN_DETAIL_DEFS = {
     lppm: { title:"Leaderboard Progression and Projection Monitor", tabs:[{key:"overview",label:"Overview & projections",src:"server/team-points/public/lppm.php?embedded=1&release=2.16.2-lppm-5"}]},
     trophies: { title:"Trophy Gallery", tabs:[{key:"gallery",label:"Trophy Gallery",mode:"native",nativeKey:"trophy-gallery"}]},
     "club-reports": { title:"Club Reports Generator", tabs:[{key:"reports",label:"Periodic announcements",src:"assets/admin/club-reports.html?embedded=1&release=2.16.4-crg-5"}]},
+    "personal-recap": {title:"Personal Year in Review",tabs:[{key:"recap",label:"Member recaps",src:"assets/admin/personal-recap.html?embedded=1&release=2.16.5-pyr1"}]},
     "video-widget-engine": { title:"Video Widget Engine", tabs:[{key:"queue",label:"Video Widget Engine",src:"assets/admin/video-widget-engine.html?embedded=1&release=2.16.3-vwe-7"}]},
     [widgetDetail]: { title:v3 ? "UI v3 Widgets" : "Widgets", tabs:[
       {key:"match-showcase",label:"Match Showcase",mode:"native",nativeKey:"match-showcase"},
@@ -171,6 +172,7 @@ team: [
   adminShellCard({key:"team",category:"team",eyebrow:"Team",title:"Club intelligence",description:"Authoritative team health, Club Points, snapshots, forecast and current anomalies.",metrics:[{label:"Club points",id:"adminShellTeamPoints"},{label:"Current members",id:"adminShellTeamMembers"},{label:"Open anomalies",id:"adminShellTeamAnomalies"}],source:"Green Core · Club Intelligence",links:[{label:"Open club intelligence",tab:"overview"},{label:"Forecast",tab:"forecast",secondary:true}]}),
   adminShellCard({key:"trophies",category:"team",eyebrow:"Team",title:"Trophy Gallery",description:"Create, publish and maintain the club trophy archive and its managed artwork.",metrics:[{label:"Catalog",id:"adminTrophyCatalog",value:"Persistent",note:"JSON + managed media"}],source:"Trophy Gallery catalog",links:[{label:"Open Trophy Gallery",tab:"gallery"}]}),
   adminWidgetsCard(),
+  adminShellCard({key:"personal-recap",category:"team",eyebrow:"Team · Publications",title:"Personal Year in Review",description:"Generate member recaps, preview the 2026 edition and track verified member access.",source:"Green Core · Analytics · Saved recaps",links:[{label:"Open Personal Year in Review",tab:"recap"}]}),
   adminShellCard({key:"club-reports",category:"team",eyebrow:"Team · Publications",title:"Club Reports Generator",description:"Generate monthly, quarterly and annual announcements, review statistics, edit sections and export publication-ready content.",source:"Green analytics · Saved editorial drafts",links:[{label:"Open Club Reports Generator",tab:"reports"}]}),
   adminShellCard({key:"video-widget-engine",category:"team",eyebrow:"Team · Widgets",title:"Video Widget Engine",description:"Manage video generation, inspect the GitHub rendering queue and preview qualified videos before publication.",source:"Private VWE queue · GitHub Actions",links:[{label:"Open Video Widget Engine",tab:"queue"}]}),
   adminShellCard({key:"lppm",category:"team",eyebrow:"Team · LPPM",title:"Leaderboard Progression & Projection",description:"Monitor the worldwide top 50, forecast moving competitive objectives and simulate P2K points per day.",metrics:[{label:"Observed rank",id:"adminLppmRank"},{label:"Next modeled objective",id:"adminLppmTarget"},{label:"History coverage",id:"adminLppmCoverage"}],source:"Official leaderboard · DMA initialization",links:[{label:"Open LPPM",tab:"overview"}]})
