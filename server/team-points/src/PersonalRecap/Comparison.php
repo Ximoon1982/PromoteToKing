@@ -12,6 +12,6 @@ final class Comparison {
     }
     public static function apply(array $recap,?array $ref):array{
         $out=[];foreach(self::values($recap) as $k=>$v){$list=$ref['axes'][$k]??[];$n=count($list);$p=null;if($v!==null&&$n>=2){$below=0;$equal=0;foreach($list as $x){if($x<$v)$below++;elseif(abs($x-$v)<1e-8)$equal++;}$p=round(100*($below+$equal/2)/$n,1);}$out[$k]=['value'=>$v,'percentile'=>$p,'members'=>$n,'estimated'=>$k==='arena'&&!empty($recap['arena']['rank_end']['estimated'])];}
-        $recap['comparison']=['members'=>$ref['members']??0,'axes'=>$out,'ready'=>($ref['members']??0)>=2];return $recap;
+        $recap['comparison']=['members'=>$ref['members']??0,'axes'=>$out,'ready'=>($ref['members']??0)>=2,'source'=>$ref['source']??'completed-campaign','observed_at'=>$ref['observed_at']??null];return $recap;
     }
 }
