@@ -74,3 +74,14 @@
 }
 
 .pyr-story .pyr-month-values span span{display:block;border:0;padding:0}.pyr-story .pyr-slide:first-child>p:last-child{margin-top:auto;text-align:center;font-family:Georgia,serif;font-style:italic;padding:12px 0 3px;color:var(--gold);font-size:15px}
+
+/* Calendar card stays comfortably inside portrait and embedded preview heights. */
+.pyr-story .pyr-slide:has(.pyr-month-chart){gap:5px}
+.pyr-story .pyr-month-chart{height:94px;max-height:94px}
+.pyr-story .pyr-heat{height:68px;max-height:68px}
+.pyr-story .pyr-slide:has(.pyr-month-chart) .pyr-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.pyr-story .pyr-slide:has(.pyr-month-chart) .pyr-metric{padding:7px 5px}
+.pyr-story .pyr-slide:has(.pyr-month-chart) .pyr-metric strong{font-size:clamp(16px,4.6vw,22px)}
+.pyr-story .pyr-arena-value{color:#376781}
+@media(min-width:530px){.pyr-story .pyr-month-values{grid-template-columns:repeat(12,minmax(0,1fr))}}
+@media(prefers-color-scheme:dark){.pyr-story .pyr-arena-value{color:#94c6dd}}
