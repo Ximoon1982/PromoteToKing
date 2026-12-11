@@ -20,7 +20,7 @@ with sync_playwright() as pw:
             u=urlparse(route.request.url);p=u.path
             if p=='/server/team-points/public/personal-recap.php':
                 requests.append(parse_qs(u.query));status={'login':401,'mismatch':403,'unpublished':404}.get(mode,200)
-                body={'ok':True,'recap':data,'preview':'preview=1' in path} if status==200 else {'ok':False,'error':{'message':{'login':'Sign in','mismatch':'This recap is available only to its member.','unpublished':'Your recap is not published yet.'}[mode]}}
+                body={'ok':True,'recap':data,'preview':'preview=1' in path} if status==200 else {'ok':False,'error':{'code':{'login':'LOGIN_REQUIRED','mismatch':'MEMBER_MISMATCH','unpublished':'NOT_PUBLISHED'}[mode],'message':{'login':'Sign in','mismatch':'This recap is available only to its member.','unpublished':'Your recap is not published yet.'}[mode]}}
                 return route.fulfill(status=status,json=body)
             if p.startswith('/recap2026') or p=='/assets/recap/':return route.fulfill(status=200,content_type='text/html',body=html)
             f=root/p.lstrip('/')

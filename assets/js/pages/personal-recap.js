@@ -45,7 +45,37 @@ const theme=document.getElementById('theme');function setTheme(t){document.body.
 
 const params=new URLSearchParams(location.search),route=location.pathname.match(/^\/recap2026(?:\/([a-z0-9_-]{1,80}))?\/?$/i),member=route?route[1]||'':params.get('member')||'',year=route?'2026':params.get('y')||'2026',preview=params.get('preview')==='1';
 function welcome(message,login=false){const status=document.getElementById('pyrStatus');status.textContent=login?'Chess.com authentication required':'Personal Year in Review';document.getElementById('deck').innerHTML=`<article class="slide welcome"><img src="${mark}" alt="Promote to King">${heading('crown','Personal year in review','Your 2026 in Promote to King')}<p>${esc(message)}</p>${login?`<a class="signin" href="/server/team-points/public/oauth.php?action=login&amp;return=${encodeURIComponent(location.pathname+location.search)}">Sign in with Chess.com</a>`:'<a class="signin" href="/ui-v2.html">Return to Promote to King</a>'}</article>`;}
-async function run(){const p=new URLSearchParams({action:preview?'preview':'view',y:year});if(member)p.set('member',member);const r=await fetch('/server/team-points/public/personal-recap.php?'+p,{credentials:'same-origin',cache:'no-store',referrerPolicy:'same-origin'});const d=await r.json();if(!r.ok||!d.ok){if(r.status===401){welcome(params.get('oauth_result')==='fail'?'Sign-in was not completed. Try again to discover your recap.':'Sign in with Chess.com to discover your personal Year in Review.',true);return;}welcome(d.error?.message||'Your recap is not available yet.');return;}const x=d.recap;if(x?.schema!==4)throw Error('Recap needs regeneration for revision 4.');document.getElementById('pyrStatus').textContent=(d.preview?'Administrator preview · ':'')+(x.provisional?'Provisional · ':'')+'Generated '+x.generated_at.slice(0,10)+' UTC';render(x);}
+async function jsonRequest(url,options={}){
+    const response=await fetch(url,{credentials:'same-origin',cache:'no-store',referrerPolicy:'same-origin',...options,headers:{Accept:'application/json',...options.headers}});
+    const data=await response.json();return {response,data};
+}
+async function reconnectPreview(){
+    document.getElementById('pyrStatus').textContent='Checking your existing Chess.com session…';
+    const session=await jsonRequest('/server/team-points/public/oauth.php?action=session');
+    if(!session.response.ok||session.data.ok===false||typeof session.data.authenticated!=='boolean')throw Error(session.data.error?.message||'Unable to verify your Chess.com session. Please retry.');
+    if(!session.data.authenticated)return false;
+    document.getElementById('pyrStatus').textContent='Reconnecting administrator preview…';
+    const connection=await jsonRequest('/server/team-points/public/session.php',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bootstrap_assertion:String(session.data.admin_bootstrap||'')})});
+    if(!connection.response.ok||!connection.data.ok)throw Error(connection.data.error?.message||'Unable to reconnect the administrator session.');
+    return true;
+}
+function signIn(){welcome(params.get('oauth_result')==='fail'?'Sign-in was not completed. Try again to discover your recap.':'Sign in with Chess.com to discover your personal Year in Review.',true);}
+async function run(){
+    const p=new URLSearchParams({action:preview?'preview':'view',y:year});if(member)p.set('member',member);
+    const url='/server/team-points/public/personal-recap.php?'+p;
+    let {response:r,data:d}=await jsonRequest(url);
+    // OAuth identity and Team Points admin authorization have independent lifetimes.
+    // Only the explicit recoverable admin-session error triggers one secure bootstrap.
+    if(preview&&r.status===401&&d.error?.code==='ADMIN_SESSION_REQUIRED'){
+        if(!await reconnectPreview()){signIn();return;}
+        ({response:r,data:d}=await jsonRequest(url));
+    }
+    if(!r.ok||!d.ok){
+        if(r.status===401&&(d.error?.code==='LOGIN_REQUIRED'||d.error?.code==='CANDIDATE_PREVIEW_REAUTH_REQUIRED')){signIn();return;}
+        welcome(d.error?.message||'Your recap is not available yet.');return;
+    }
+    const x=d.recap;if(x?.schema!==4)throw Error('Recap needs regeneration for revision 4.');document.getElementById('pyrStatus').textContent=(d.preview?'Administrator preview · ':'')+(x.provisional?'Provisional · ':'')+'Generated '+x.generated_at.slice(0,10)+' UTC';render(x);
+}
 run().catch(e=>welcome(e.message||'Recap unavailable.'));
 
 })();
