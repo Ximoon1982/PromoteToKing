@@ -91,8 +91,8 @@ with sync_playwright() as pw:
                 assert 'active club members' in page.locator('.signature').inner_text()
                 assert page.locator('img[data-rank-src]').count()>=2*(int(daily)+int(arena))
                 if mode=='arena-only':assert page.locator('.signature-bars').count()==1 and 'Daily Points' not in page.locator('.signature').inner_text()
-                if not arena:assert 'Arena Points' not in page.locator('.signature').inner_text() and 'Arena points' not in page.locator('.activity .key').inner_text()
-                if not daily:assert 'Daily points' not in page.locator('.activity .key').inner_text()
+                if not arena:assert 'Arena Points' not in page.locator('.signature').inner_text() and 'Arena points' not in ' '.join(page.locator('.activity .key').all_inner_texts())
+                if not daily:assert 'Daily points' not in ' '.join(page.locator('.activity .key').all_inner_texts())
             if mode not in ('empty','daily-only','arena-only','friendly-only','inactive','ongoing'):
                 assert page.locator('.rank-marker path').count()>=2
                 page.locator('#index button').nth(4).evaluate('(b)=>b.click()')

@@ -30,7 +30,7 @@ try{
     $store=new Store(FilesystemCache::runtimeRoot(p2k_tp_config()['storage']??[]).'/personal-recap/2026');
     if($method==='GET'){
         if($action==='status')json_response(200,['ok'=>true,'status'=>$store->status(),'views'=>$store->views(),'generation_open'=>gmdate('Y-m-d')>=Metrics::EXCLUSIVE]);
-        if($action==='preview'){$name=Metrics::key((string)($_GET['member']??'ximoon'));json_response(200,['ok'=>true,'preview'=>true,'recap'=>$store->decorate(isset($store->status()['done'][$name])?($store->get($name)??($m=Metrics::open())->compute($name)):($m=Metrics::open())->compute($name),true,$m??Metrics::open())]);}
+        if($action==='preview'){$name=Metrics::key((string)($_GET['member']??'ximoon'));$m=Metrics::open();$saved=isset($store->status()['done'][$name])?$store->get($name):null;json_response(200,['ok'=>true,'preview'=>true,'recap'=>$saved?$store->decorate($saved,true,$m):$store->decorate($m->compute($name),true)]);}
         api_error(400,'ACTION','Unknown action.');
     }
     $body=body_json(8192);

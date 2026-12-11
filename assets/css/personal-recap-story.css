@@ -85,9 +85,9 @@
 .mini-chart .donut{height:clamp(120px,20vh,170px);max-height:none}
 .slide.fit-tight .mini-chart .donut{height:110px}
 .slide.fit-compact .mini-chart .donut{height:85px}
-.rank .wide-rank:only-of-type .rank-graph{height:clamp(160px,35vh,300px)}
-.slide.fit-tight .wide-rank:only-of-type .rank-graph{height:160px}
-.slide.fit-compact .wide-rank:only-of-type .rank-graph{height:120px}
+.rank:not(:has(.wide-rank~.wide-rank)) .rank-graph{height:clamp(160px,35vh,300px)}
+.slide.fit-tight .wide-rank:not(:has(~.wide-rank)):not(.wide-rank~.wide-rank) .rank-graph{height:160px}
+.slide.fit-compact .wide-rank:not(:has(~.wide-rank)):not(.wide-rank~.wide-rank) .rank-graph{height:120px}
 .percentiles:has(>.percent:only-child),.monthly-summary:has(>.tile:only-child){grid-template-columns:1fr}
 .signature-bars{display:grid;gap:8px;padding:12px}
 .cover .tiles:empty{display:none}
