@@ -19,3 +19,64 @@
 .signature{gap:7px}.signature .radar{max-height:230px}.signature .percentiles{padding:7px}.signature .percent svg{width:80px;height:80px}.signature .motto{font-size:12px;margin:0}.signature .caption{font-size:9px}.signature details{line-height:1.15}.signature .note{line-height:1.2}.signature .heading{gap:3px}
 @media(min-height:790px){.signature .radar{max-height:260px}.signature .percent svg{width:90px;height:90px}}
 @media(max-height:780px){.signature .radar{max-height:190px}.signature .percent svg{width:70px;height:70px}.signature .percentiles{padding:6px}.signature .percent b{font-size:12px}.signature .percent small{font-size:9px}}
+
+/* PYR5: member-facing presentation; never create a nested vertical scroller. */
+@media(min-width:751px){.app{grid-template-columns:minmax(0,248px) minmax(0,600px);gap:clamp(16px,3vw,34px)}.device{height:min(940px,calc(100dvh - 24px))}}
+.league .bars,.rank .milestones,.mini-chart .legend{max-height:none;overflow:visible}
+.league .bars{gap:4px 12px}
+.league .barrow{grid-template-columns:minmax(64px,auto) minmax(12px,1fr) 24px;gap:4px;line-height:1.15}
+.league .barrow span{overflow-wrap:anywhere}
+.league .bars.dense{grid-template-columns:repeat(2,minmax(0,1fr))}
+.league .bars>.note{grid-column:1/-1}
+.rank .wide-rank{position:relative}
+.rank .rank-graph{height:clamp(125px,20vh,188px);max-height:none}
+.rank .milestones{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 6px}
+.rank .milestone{display:block;font-size:10px;line-height:1.25;padding:1px 0;overflow-wrap:anywhere}
+.rank .milestones:empty{display:none}
+.rank-marker{cursor:pointer;outline:none}
+.rank-marker-bg{fill:var(--paper);stroke:var(--gold);stroke-width:1}
+.rank-marker-piece{fill:var(--ink);pointer-events:none}
+.rank-marker-link{stroke:var(--gold);stroke-width:1}
+.rank-marker:focus .rank-marker-bg,.rank-marker.selected .rank-marker-bg{stroke-width:2.5}
+.rank-selection{position:absolute;z-index:2;left:8px;right:8px;bottom:25px;padding:5px 8px;border:1px solid var(--gold);border-radius:6px;background:var(--paper);color:var(--ink);box-shadow:0 2px 8px #0003;font-size:11px;text-align:center;pointer-events:none}
+.rank-selection[hidden]{display:none}
+.signature .radar{max-height:clamp(210px,36vh,340px)}
+.signature .percentiles{padding:0}
+.signature .percent svg{width:clamp(74px,12vh,114px);height:clamp(74px,12vh,114px)}
+.slide{overflow-x:hidden;overflow-y:auto}
+.slide.fit-tight,.slide.fit-compact{justify-content:flex-start;gap:6px;padding-top:10px;padding-bottom:9px}
+.slide.fit-tight .heading,.slide.fit-compact .heading{gap:2px}
+.slide.fit-tight .heading h2,.slide.fit-compact .heading h2{font-size:25px}
+.slide.fit-tight .chartpair .donut,.slide.fit-compact .chartpair .donut{max-height:120px}
+.slide.fit-tight .tile,.slide.fit-compact .tile{padding:5px}
+.slide.fit-tight .rate,.slide.fit-compact .rate{padding:4px}
+.slide.fit-tight .statline,.slide.fit-compact .statline{padding:4px 1px}
+.slide.fit-tight .rank-graph,.slide.fit-compact .rank-graph{height:128px;min-height:0}
+.slide.fit-tight .activitychart,.slide.fit-compact .activitychart{height:125px}
+.slide.fit-tight .radar,.slide.fit-compact .radar{max-height:225px}
+.slide.fit-tight .mini-chart .donut,.slide.fit-compact .mini-chart .donut{height:90px}
+.slide.fit-tight .mini-chart .legend,.slide.fit-compact .mini-chart .legend{gap:2px}
+.slide.fit-compact{gap:4px;padding-top:7px;padding-bottom:7px}
+.slide.fit-compact .heading h2{font-size:23px}
+.slide.fit-compact .ornament{height:15px}
+.slide.fit-compact .ornament .ico{height:15px;width:15px}
+.slide.fit-compact .chartpair .donut{max-height:99px}
+.slide.fit-compact .chartpair .legend{gap:3px}
+.slide.fit-compact .tile b,.slide.fit-compact .rate b{font-size:21px}
+.slide.fit-compact .tile .ico{height:14px;width:14px;margin-bottom:1px}
+.slide.fit-compact .statline b{font-size:15px}
+.slide.fit-compact .rank-graph{height:104px}
+.slide.fit-compact .rank-medal{width:31px;height:31px;flex-basis:31px}
+.slide.fit-compact .rank-medal img{width:31px;height:31px}
+.slide.fit-compact .wide-rank{gap:3px;padding-top:3px}
+.slide.fit-compact .activitychart{height:100px}
+.slide.fit-compact .calendar{max-height:70px}
+.slide.fit-compact .opponent-hero{padding:4px 2px}
+.slide.fit-compact .mini-chart .donut{height:76px}
+.slide.fit-compact .callout{padding:6px 8px}
+.slide.fit-compact .callout b{font-size:22px}
+.slide.fit-compact .cover-art{min-height:36px}
+@media(max-width:410px){.league .bars.dense{gap:3px 6px}.league .barrow{grid-template-columns:minmax(51px,auto) minmax(10px,1fr) 19px;font-size:10px;gap:3px}.league .barrow b{font-size:12px}.league .track{height:7px}}
+@media(max-height:670px){.month-table{display:grid}.slide .rank-graph{height:104px}}
+/* Exceptional content or accessibility zoom may still scroll the entire card. */
+.slide.fit-scroll{overflow-y:auto}

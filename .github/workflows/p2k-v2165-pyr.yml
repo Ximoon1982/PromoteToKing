@@ -1,4 +1,4 @@
-name: PYR revision 4 and RFRI revision 2 qualification
+name: PYR revision 5 and RFRI revision 2 qualification
 on:
   push:
     branches: ['release/v2.16.5']
@@ -54,12 +54,12 @@ jobs:
       - name: Guarded release candidate
         run: |
           python3 tools/build-p2k-v2165-pyr.py
-          php -r 'require "server/release-control/src/ReleaseSlotPolicy.php"; require "server/release-control/src/ReleaseCandidatePackage.php"; $m=(new \P2K\ReleaseControl\ReleaseCandidatePackage($argv[1]))->validate(); echo "PASS ".$m["release_id"].PHP_EOL;' dist/P2K_2.16.5_PYR4_AUTH1_RFRI2_RC
+          php -r 'require "server/release-control/src/ReleaseSlotPolicy.php"; require "server/release-control/src/ReleaseCandidatePackage.php"; $m=(new \P2K\ReleaseControl\ReleaseCandidatePackage($argv[1]))->validate(); echo "PASS ".$m["release_id"].PHP_EOL;' dist/P2K_2.16.5_PYR5_AUTH1_RFRI2_RC
       - uses: actions/upload-artifact@v6
         with:
-          name: P2K-2.16.5-PYR4-AUTH1-RFRI2-installer
+          name: P2K-2.16.5-PYR5-AUTH1-RFRI2-installer
           path: |
-            dist/P2K_2.16.5_PYR4_AUTH1_RFRI2_RC_*.zip
+            dist/P2K_2.16.5_PYR5_AUTH1_RFRI2_RC_*.zip
             dist/SHA256SUMS
             dist/install-pyr4-short-url.php
           if-no-files-found: error

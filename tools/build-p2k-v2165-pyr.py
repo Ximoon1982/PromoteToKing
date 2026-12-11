@@ -19,14 +19,15 @@ pyr1="84d9bdbaadec1beee89f53b721e40b826877a3b4"
 pyr2="ce04b5de5978e3ecefa3b91ba382100ef5f227dd"
 pyr3="5aa5749a65b9f92a70b550223f9896c51c514729"
 pyr4="96aec241cc1e8883d0676c700e6b6d3a3e177df4"
-if livehead not in {base,prior,pyr1,pyr2,pyr3,pyr4}:raise SystemExit("Unexpected live build; refusing unsafe overlay.")
+auth1="eeed5a22662379bed90dcb8d5fe3ad4414e330e2"
+if livehead not in {base,prior,pyr1,pyr2,pyr3,pyr4,auth1}:raise SystemExit("Unexpected live build; refusing unsafe overlay.")
 # Preserve production HTML and all unrelated source versions. Validate modified
 # JS/CSS against the exact audited main baseline before overlaying the new files.
 existing=["assets/js/pages/analyze-match.js","assets/js/pages/match-creation-analyzer.js","assets/js/pages/match-creation-charts.js","assets/css/match-creation-analyzer.css","assets/js/admin/admin-shell.js","assets/js/admin/tool-registry.js"]
 for p in existing:
     baseline=subprocess.check_output(["git","show",livehead+":"+p],cwd=ROOT)
     if get(p+"?v="+livehead)!=baseline:raise SystemExit("Installed source differs from audited baseline: "+p)
-key=f"p2k-2.16.5-{head[:12]}-{sha((head+'|pyr4-auth1-rfri2').encode())[:16]}"
+key=f"p2k-2.16.5-{head[:12]}-{sha((head+'|pyr5-auth1-rfri2').encode())[:16]}"
 live=live.replace(m.group(0),key.encode())
 for path in [b"assets/js/admin/admin-shell.js",b"assets/js/admin/tool-registry.js"]:
     live,n=re.subn(re.escape(path)+rb'(?:\?v=[^"\s<>]*)?',lambda _:path+b'?v='+key.encode(),live);assert n==1,path
@@ -46,7 +47,7 @@ for p,page in [("AnalyzeMatch.html","analyze-match"),("MatchCreationAnalyzer.htm
             html,n=re.subn(re.escape(path)+rb'(?:\?v=[^"]*)?',lambda _:path+b'?v='+key.encode(),html);assert n==1,path
     patched[p]=html
 paths=["VERSION","ui-v2.html",*patched,*existing,"assets/js/shared/match-lineup-model.js","assets/js/shared/registration-forecast.js","server/team-points/src/PersonalRecap/Metrics.php","server/team-points/src/PersonalRecap/Comparison.php","server/team-points/src/PersonalRecap/Reference.php","server/team-points/src/PersonalRecap/Store.php","server/team-points/public/personal-recap.php","assets/recap/index.html","assets/recap/p2k-watermark.webp","assets/css/personal-recap-story.css","assets/css/personal-recap.css","assets/js/pages/personal-recap.js","assets/admin/personal-recap.html","assets/js/admin/personal-recap.js"]
-out=ROOT/"dist";directory=out/"P2K_2.16.5_PYR4_AUTH1_RFRI2_RC";payload=directory/"payload";payload.mkdir(parents=True,exist_ok=True)
+out=ROOT/"dist";directory=out/"P2K_2.16.5_PYR5_AUTH1_RFRI2_RC";payload=directory/"payload";payload.mkdir(parents=True,exist_ok=True)
 def write(path,data):
     target=payload/path;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(data)
 for p in paths:write(p,b"2.16.5\n" if p=="VERSION" else live if p=="ui-v2.html" else patched[p] if p in patched else (ROOT/p).read_bytes())
@@ -62,7 +63,7 @@ with zipfile.ZipFile(previous) as z:
     (directory/"RECOVERY_PLANE.sha256").write_bytes(manifest)
 manifest="".join(sha((payload/p).read_bytes())+"  ./"+p+"\n" for p in sorted(paths))
 (directory/"CANDIDATE_PAYLOAD.sha256").write_text(manifest)
-meta={"schema_version":1,"version":"2.16.5","source_head":head,"cache_key":key,"build_id":"p2k-pyr4-auth1-rfri2-"+head[:12],"qualification_workflow":"p2k-v2165-pyr.yml","payload_manifest_sha256":sha(manifest.encode()),"accepted_public_builds":[{"version":liveversion,"source_head":livehead}]}
+meta={"schema_version":1,"version":"2.16.5","source_head":head,"cache_key":key,"build_id":"p2k-pyr5-auth1-rfri2-"+head[:12],"qualification_workflow":"p2k-v2165-pyr.yml","payload_manifest_sha256":sha(manifest.encode()),"accepted_public_builds":[{"version":liveversion,"source_head":livehead}]}
 (directory/"CANDIDATE_RELEASE.json").write_text(json.dumps(meta,indent=2)+"\n")
 (directory/"README.txt").write_text((ROOT/"docs/v2165-pyr.md").read_text())
 archive=out/(directory.name+"_"+head[:12]+".zip")

@@ -1,4 +1,4 @@
-"""Chromium qualification of the real revision 4 shell with deterministic API fixtures."""
+"""Chromium qualification of the real revision 5 shell with deterministic API fixtures."""
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from urllib.parse import urlparse, parse_qs
@@ -11,11 +11,17 @@ html=(root/'assets/recap/index.html').read_text()
 with sync_playwright() as pw:
     browser=pw.chromium.launch(executable_path=chrome,headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
     cases=[(390,844,'light','/recap2026/',None,'ok'),(360,740,'light','/recap2026/ximoon','ximoon','ok'),(360,740,'dark','/recap2026/ximoon?preview=1','ximoon','ok'),(620,720,'light','/assets/recap/?y=2026&member=ximoon&preview=1','ximoon','ok'),(1280,900,'dark','/recap2026/',None,'ok'),(390,844,'light','/recap2026/',None,'empty'),(390,844,'light','/recap2026/',None,'login'),(390,844,'light','/recap2026/other','other','mismatch'),(390,844,'light','/recap2026/',None,'unpublished')]
+    cases += [(w,h,t,'/recap2026/',None,'dense' if dense else 'ok') for w,h in [(1920,1080),(1366,768),(1280,720),(430,932),(390,844),(360,740)] for t in ['light','dark'] for dense in [False,True]]
     for w,h,theme,path,expected,mode in cases:
         page=browser.new_page(viewport={'width':w,'height':h},color_scheme=theme,reduced_motion='reduce')
         data=json.loads(json.dumps(fixture));requests=[];errors=[];page.on('pageerror',lambda e: errors.append(str(e)))
         if mode=='empty':
             data['seniority']={};data['arena'].update(arenas=0,points=0,wins=0,draws=0,losses=0,games=0,results_covered=0,best_streak=None,best_score=None,best_finish=None,milestones=[],progression=[]);data['comparison']['axes']['arena']['percentile']=None;data['comparison']['axes']['performance']['percentile']=None
+        if mode=='dense':
+            data['daily']['league_starts']={k:i+1 for i,k in enumerate(['1WL','TCMAC','KOTML','TMCL','WKCL','PCL','CW','Other league'])}
+            for domain in ['daily','arena']:
+                r=data[domain];start=r['rank_start']['points'];end=r['rank_end']['points']
+                r['milestones']=[{'name':('Live ' if domain=='arena' else '')+name,'minimum':start+(end-start)*(i+1)/7,'date':'2026-03-12','precision':'exact','achievement':True} for i,name in enumerate(['Pawn','Knight','Bishop','Rook','Queen','King'])]
         def serve(route):
             u=urlparse(route.request.url);p=u.path
             if p=='/server/team-points/public/personal-recap.php':
@@ -36,7 +42,22 @@ with sync_playwright() as pw:
         else:
             assert page.locator('.slide').count()==8
             sizes=page.locator('.slide').evaluate_all('(a)=>a.map(e=>[e.className,e.clientHeight,e.scrollHeight,e.clientWidth,e.scrollWidth])')
-            assert all(a[4]<=a[3]+2 and a[2]<=a[1]+24 for a in sizes),sizes
+            assert all(a[4]<=a[3]+2 and a[2]<=a[1]+2 for a in sizes),sizes
+            assert page.locator('.slide .endnote,.signature details,.signature .motto').count()==0
+            assert page.locator('.across .mini-chart').nth(1).locator('.legendrow').filter(has_text='Unknown').count()==0
+            assert '32' in page.locator('.across .mini-chart').nth(1).locator('.legendrow').filter(has_text='Open').inner_text()
+            nested=page.locator('.league .bars,.rank .milestones,.mini-chart .legend').evaluate_all('(a)=>a.map(e=>[e.className,e.clientHeight,e.scrollHeight,getComputedStyle(e).overflowY])')
+            assert all(h+2>=s and o=='visible' for _,h,s,o in nested),nested
+            if mode=='dense':
+                assert page.locator('.league .barrow').count()==8
+                assert page.locator('.rank-marker').count()==12
+            if mode!='empty':
+                assert page.locator('.rank-marker path').count()>=2
+                page.locator('#index button').nth(4).evaluate('(b)=>b.click()')
+                page.locator('.rank-marker').first.evaluate("(m)=>m.dispatchEvent(new MouseEvent('click',{bubbles:true}))")
+                assert not page.locator('.rank-selection').first.get_attribute('hidden')
+                assert 'pts' in page.locator('.rank-selection').first.inner_text()
+                page.locator('#index button').first.evaluate('(b)=>b.click()')
             assert page.locator('.calendar rect').count()==344 and page.locator('.percent').count()==2
             assert page.locator('.rank-graph').count()==2 and page.locator('.mini-chart').count()==2 and page.locator('.rate').count()==4
             assert page.locator('.seniority').count()==1 and 'p2k-watermark.webp' in page.locator('.cover').evaluate('(el)=>getComputedStyle(el,"::before").backgroundImage')
@@ -48,4 +69,4 @@ with sync_playwright() as pw:
         assert not errors,errors
         print(f'PASS {w}x{h} {theme} {path} {mode}',flush=True);page.close()
     browser.close()
-print('PASS PYR4: POC rendering, all routes, auth states, missing data, native cards and global keyboard navigation')
+print('PASS PYR5: responsive fit, dense league and rank fixtures, rating presentation, plot markers, all routes, auth states and native keyboard navigation')
