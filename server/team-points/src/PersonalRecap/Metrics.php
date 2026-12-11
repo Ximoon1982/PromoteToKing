@@ -42,15 +42,23 @@ final class Metrics {
             'monthly_arenas'=>array_sum(array_column($m,'arenas'))===$a['arenas'],
             'started_classes'=>$d['matches_started']===$d['league_started']+$d['friendly_started']+$d['unclassified_started'],'started_formats'=>count(array_filter($d['formats'],fn($v)=>array_sum($v)!==$d['matches_started']))===0,'league_team_outcomes'=>$d['league_finished']===$d['league_team_wins']+$d['league_team_draws']+$d['league_team_losses']+$d['league_team_unknown'],'arena_rank_balance'=>$near($a['rank_start']['points']+$a['points'],$a['rank_end']['points'])];
     }
+    private static function joinedTimestamp(mixed $value):?int{
+        if(!is_string($value)||!preg_match('/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}Z?$/D',$value))return null;
+        $raw=str_replace('T',' ',rtrim($value,'Z'));$dt=\DateTimeImmutable::createFromFormat('!Y-m-d H:i:s',$raw,new \DateTimeZone('UTC'));
+        return $dt&&$dt->format('Y-m-d H:i:s')===$raw?$dt->getTimestamp():null;
+    }
+    public function seniorityFor(string $name):array{return $this->seniority($this->member($name)??[]);}
     private function seniority(array $member):array{
-        $date=substr((string)($member['joined_at']??''),0,10);
-        $end=new \DateTimeImmutable(self::END,new \DateTimeZone('UTC'));
-        $joined=\DateTimeImmutable::createFromFormat('!Y-m-d',$date,new \DateTimeZone('UTC'));
-        $valid=$joined&&$joined->format('Y-m-d')===$date&&$joined<=$end;
-        $rank=null;$known=0;$total=0;$older=0;
-        foreach($this->query($this->core,'SELECT joined_at FROM p2k_tp_members WHERE club_slug=? AND current_member=1',[$this->club]) as $r){$total++;$d=substr((string)$r['joined_at'],0,10);$dt=\DateTimeImmutable::createFromFormat('!Y-m-d',$d,new \DateTimeZone('UTC'));if(!$dt||$dt->format('Y-m-d')!==$d)continue;$known++;if($valid&&$d<$date)$older++;}
-        if(!$valid)return ['joined'=>($joined&&$joined->format('Y-m-d')===$date)?$date:null,'years'=>null,'months'=>null,'days'=>null,'rank'=>null,'known_members'=>$known,'members'=>$total];
-        $diff=$joined->diff($end);return ['joined'=>$date,'years'=>$diff->y,'months'=>$diff->m,'days'=>$diff->d,'rank'=>$known===$total?$older+1:null,'known_rank'=>$older+1,'known_members'=>$known,'members'=>$total];
+        $raw=(string)($member['joined_at']??'');$date=substr($raw,0,10);$utc=new \DateTimeZone('UTC');
+        $end=new \DateTimeImmutable(self::END,$utc);$exclusive=strtotime(self::EXCLUSIVE.' UTC');
+        $joined=\DateTimeImmutable::createFromFormat('!Y-m-d',$date,$utc);$stamp=self::joinedTimestamp($raw);
+        $valid=$joined&&$joined->format('Y-m-d')===$date&&$joined<=$end;$known=0;$total=0;$older=0;
+        foreach($this->query($this->core,'SELECT joined_at FROM p2k_tp_members WHERE club_slug=? AND current_member=1',[$this->club]) as $r){
+            $total++;$ts=self::joinedTimestamp($r['joined_at']);if($ts===null)continue;$known++;if($valid&&$stamp!==null&&$ts<$stamp)$older++;
+        }
+        $rank=$valid&&$stamp!==null&&$stamp<$exclusive?$older+1:null;
+        $result=['joined'=>$joined&&$joined->format('Y-m-d')===$date?$date:null,'years'=>null,'months'=>null,'days'=>null,'rank'=>$known===$total?$rank:null,'known_rank'=>$rank,'known_members'=>$known,'members'=>$total];
+        if($valid){$diff=$joined->diff($end);$result=array_replace($result,['years'=>$diff->y,'months'=>$diff->m,'days'=>$diff->d]);}return $result;
     }
     private static function leagueName(string $name):string{return preg_match('/\b(1WL|TCMAC|KOTML|TMCL|WKCL|PCL|CW)\b/i',$name,$m)?strtoupper($m[1]):'Other league';}
     private static function timeControl(?string $value):string{

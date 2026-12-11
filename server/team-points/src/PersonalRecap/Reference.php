@@ -9,7 +9,7 @@ final class Reference {
         $cfg=\p2k_tp_config();$club=(string)$cfg['app']['club_slug'];
         // Preview config maps the cache into its own protected sandbox.
         $cache=new ResponseCache($cfg['storage']??[]);
-        try{return $cache->remember('pyr-reference|'.Metrics::SCHEMA.'|'.$club.'|'.Metrics::EXCLUSIVE.'|'.gmdate('Y-m-d'),900,static fn()=>(new self(PublicReadDatabase::core(),PublicReadDatabase::analytics(),$club))->build(),0)['payload'];}catch(\Throwable $e){error_log('PYR comparison: '.$e->getMessage());return ['schema'=>Metrics::SCHEMA,'members'=>0,'axes'=>[],'source'=>'reference-unavailable','observed_at'=>gmdate(DATE_ATOM)];}
+        try{return $cache->remember('pyr-reference|'.Metrics::SCHEMA.'|'.Comparison::REVISION.'|'.$club.'|'.Metrics::EXCLUSIVE.'|'.gmdate('Y-m-d'),900,static fn()=>(new self(PublicReadDatabase::core(),PublicReadDatabase::analytics(),$club))->build(),0)['payload'];}catch(\Throwable $e){error_log('PYR comparison: '.$e->getMessage());return ['schema'=>Metrics::SCHEMA,'revision'=>Comparison::REVISION,'members'=>0,'axes'=>[],'source'=>'reference-unavailable','observed_at'=>gmdate(DATE_ATOM)];}
     }
     private function query(PDO $pdo,string $sql,array $args):\Generator{$q=$pdo->prepare($sql);$q->execute($args);while($r=$q->fetch(PDO::FETCH_ASSOC))yield $r;$q->closeCursor();}
     public function build():array{

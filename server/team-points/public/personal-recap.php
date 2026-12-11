@@ -21,7 +21,7 @@ try{
         $status=$store->status();if(!$status['published']||!isset($status['done'][$name]))api_error(404,'NOT_PUBLISHED','Your recap is not published yet.');
         $recap=$store->get($name);if(!$recap)api_error(404,'RECAP_UNAVAILABLE','Recap unavailable.');
         try{$store->record($viewer);}catch(Throwable $e){error_log('PYR access: '.$e->getMessage());}
-        json_response(200,['ok'=>true,'recap'=>$store->decorate($recap)]);
+        json_response(200,['ok'=>true,'recap'=>$store->decorate($recap,false,$m)]);
     }
     if($method==='GET')Auth::requireAdmin();elseif($method==='POST')require_admin_write('personal-recap');else api_error(405,'METHOD','GET or POST required.');
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
@@ -30,7 +30,7 @@ try{
     $store=new Store(FilesystemCache::runtimeRoot(p2k_tp_config()['storage']??[]).'/personal-recap/2026');
     if($method==='GET'){
         if($action==='status')json_response(200,['ok'=>true,'status'=>$store->status(),'views'=>$store->views(),'generation_open'=>gmdate('Y-m-d')>=Metrics::EXCLUSIVE]);
-        if($action==='preview'){$name=Metrics::key((string)($_GET['member']??'ximoon'));json_response(200,['ok'=>true,'preview'=>true,'recap'=>$store->decorate(isset($store->status()['done'][$name])?($store->get($name)??Metrics::open()->compute($name)):Metrics::open()->compute($name),true)]);}
+        if($action==='preview'){$name=Metrics::key((string)($_GET['member']??'ximoon'));json_response(200,['ok'=>true,'preview'=>true,'recap'=>$store->decorate(isset($store->status()['done'][$name])?($store->get($name)??($m=Metrics::open())->compute($name)):($m=Metrics::open())->compute($name),true,$m??Metrics::open())]);}
         api_error(400,'ACTION','Unknown action.');
     }
     $body=body_json(8192);
@@ -40,6 +40,6 @@ try{
         json_response(200,['ok'=>true,'status'=>$state]);
     }
     if($action==='start')Reference::cached();
-    $status=match($action){'start'=>$store->start(Metrics::open()->members()),'step'=>$store->step(Metrics::open(),isset($body['member'])?(string)$body['member']:null),'retry'=>$store->retry(),'publish'=>$store->publication(true),'unpublish'=>$store->publication(false),default=>throw new InvalidArgumentException('Unknown action.')};
+    $status=match($action){'start'=>$store->start(Metrics::open()->members()),'step'=>$store->step(Metrics::open(),isset($body['member'])?(string)$body['member']:null),'retry'=>$store->retry(),'repair-comparison'=>$store->repairComparison(),'publish'=>$store->publication(true),'unpublish'=>$store->publication(false),default=>throw new InvalidArgumentException('Unknown action.')};
     json_response(200,['ok'=>true,'status'=>$status]);
 }catch(ApiException $e){api_error($e->httpStatus,$e->errorCode,$e->getMessage());}catch(InvalidArgumentException $e){api_error(400,'RECAP_REQUEST',$e->getMessage());}catch(Throwable $e){error_log('PYR: '.$e->getMessage());api_error(503,'RECAP_UNAVAILABLE','Recap source or storage unavailable; retry in administration.');}

@@ -1,4 +1,4 @@
-"""Chromium qualification of the real revision 5 shell with deterministic API fixtures."""
+"""Chromium qualification of the real revision 6 shell with deterministic API fixtures."""
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from urllib.parse import urlparse, parse_qs
@@ -12,6 +12,7 @@ with sync_playwright() as pw:
     browser=pw.chromium.launch(executable_path=chrome,headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
     cases=[(390,844,'light','/recap2026/',None,'ok'),(360,740,'light','/recap2026/ximoon','ximoon','ok'),(360,740,'dark','/recap2026/ximoon?preview=1','ximoon','ok'),(620,720,'light','/assets/recap/?y=2026&member=ximoon&preview=1','ximoon','ok'),(1280,900,'dark','/recap2026/',None,'ok'),(390,844,'light','/recap2026/',None,'empty'),(390,844,'light','/recap2026/',None,'login'),(390,844,'light','/recap2026/other','other','mismatch'),(390,844,'light','/recap2026/',None,'unpublished')]
     cases += [(w,h,t,'/recap2026/',None,'dense' if dense else 'ok') for w,h in [(1920,1080),(1366,768),(1280,720),(430,932),(390,844),(360,740)] for t in ['light','dark'] for dense in [False,True]]
+    cases += [(w,h,t,'/recap2026/',None,mode) for w,h in [(1366,768),(360,740)] for t in ['light','dark'] for mode in ['daily-only','arena-only','friendly-only','inactive','ongoing','zero-score','random-limits']]
     for w,h,theme,path,expected,mode in cases:
         page=browser.new_page(viewport={'width':w,'height':h},color_scheme=theme,reduced_motion='reduce')
         data=json.loads(json.dumps(fixture));requests=[];errors=[];page.on('pageerror',lambda e: errors.append(str(e)))
@@ -22,6 +23,24 @@ with sync_playwright() as pw:
             for domain in ['daily','arena']:
                 r=data[domain];start=r['rank_start']['points'];end=r['rank_end']['points']
                 r['milestones']=[{'name':('Live ' if domain=='arena' else '')+name,'minimum':start+(end-start)*(i+1)/7,'date':'2026-03-12','precision':'exact','achievement':True} for i,name in enumerate(['Pawn','Knight','Bishop','Rook','Queen','King'])]
+        if mode in ('daily-only','friendly-only','inactive','ongoing'):
+            data['arena'].update(arenas=0,points=0,wins=0,draws=0,losses=0,games=0,undated_arenas=0,approximate_arenas=0,milestones=[],progression=[])
+            data['activity']['arena']={}
+            for mo in data['months'].values():mo['arena_points']=0
+        if mode in ('arena-only','inactive','ongoing'):
+            for k in ['games','points','wins','draws','losses','matches_played','matches_started','matches_finished','games_started_recorded','ongoing_at_cutoff','carried_in','league_matches','league_started','league_finished','league_games','league_points']:
+                data['daily'][k]=0
+            data['daily']['milestones']=[];data['daily']['progression']=[];data['activity']['daily']={}
+            for mo in data['months'].values():mo['daily_points']=0
+            if mode=='ongoing':data['daily'].update(matches_played=1,ongoing_at_cutoff=1)
+        if mode=='friendly-only':
+            data['daily'].update(league_matches=0,league_started=0,league_finished=0,league_games=0,league_points=0,league_starts={})
+        if mode=='zero-score':
+            data['daily'].update(points=0,wins=0,draws=0,losses=data['daily']['games'])
+            data['arena'].update(points=0,wins=0,draws=0,losses=data['arena']['games'])
+        if mode=='random-limits':
+            data['daily']['formats']['rating_limit']={'Open':50,'Unknown':29,'U1800':23,'U1600':5,'U1400':4,'U1200':3,'U1000':2,**{'U'+str(1801+i):1 for i in range(29)}}
+            data['daily']['formats']['time_control']={str(i)+' days/move':i for i in range(1,11)}
         def serve(route):
             u=urlparse(route.request.url);p=u.path
             if p=='/server/team-points/public/personal-recap.php':
@@ -40,33 +59,55 @@ with sync_playwright() as pw:
             if mode=='login':assert 'Sign in with Chess.com' in page.locator('.signin').inner_text() and parse_qs(urlparse(page.locator('.signin').get_attribute('href')).query)['return']==[path]
             else:assert page.locator('.signin').inner_text()=='Return to Promote to King'
         else:
-            assert page.locator('.slide').count()==8
+            expected_cards={'empty':7,'daily-only':7,'arena-only':5,'friendly-only':6,'inactive':1,'ongoing':5}.get(mode,8)
+            assert page.locator('.slide').count()==expected_cards, (mode,page.locator('.slide').count())
             sizes=page.locator('.slide').evaluate_all('(a)=>a.map(e=>[e.className,e.clientHeight,e.scrollHeight,e.clientWidth,e.scrollWidth])')
             assert all(a[4]<=a[3]+2 and a[2]<=a[1]+2 for a in sizes),sizes
-            assert page.locator('.slide .endnote,.signature details,.signature .motto').count()==0
-            assert page.locator('.across .mini-chart').nth(1).locator('.legendrow').filter(has_text='Unknown').count()==0
-            assert '32' in page.locator('.across .mini-chart').nth(1).locator('.legendrow').filter(has_text='Open').inner_text()
+            assert page.locator('.slide .endnote,.signature details,.signature .motto,.sidebar p').count()==0
+            daily=mode not in ('arena-only','inactive');arena=mode not in ('empty','daily-only','friendly-only','inactive','ongoing')
+            assert page.locator('.slide.daily').count()==int(daily)
+            assert page.locator('.slide.arena').count()==int(arena)
+            assert page.locator('.slide.league').count()==int(daily and mode not in ('friendly-only','ongoing'))
+            assert page.locator('.slide.across').count()==int(daily and mode!='ongoing')
+            if page.locator('.across').count():
+                chart=page.locator('.across .mini-chart').nth(1)
+                assert chart.locator('.legendrow').filter(has_text='Unknown').count()==0
+                assert ('79' if mode=='random-limits' else '32') in chart.locator('.legendrow').filter(has_text='Open').inner_text()
+                assert chart.locator('.legendrow').count()<=5
+                assert page.locator('.across .mini-chart').nth(0).locator('.legendrow').count()<=5
+                if mode=='random-limits':
+                    counts=chart.locator('.legendrow b').all_inner_texts()
+                    assert sum(map(int,counts))==145,counts
+                    assert chart.locator('.legendrow').filter(has_text='Other').count()==1
             nested=page.locator('.league .bars,.rank .milestones,.mini-chart .legend').evaluate_all('(a)=>a.map(e=>[e.className,e.clientHeight,e.scrollHeight,getComputedStyle(e).overflowY])')
             assert all(h+2>=s and o=='visible' for _,h,s,o in nested),nested
             if mode=='dense':
                 assert page.locator('.league .barrow').count()==8
                 assert page.locator('.rank-marker').count()==12
-            if mode!='empty':
+            if daily or arena:
+                assert page.locator('.calendar rect').count()==344
+                assert page.locator('.percent').count()==int(daily)+int(arena)
+                assert page.locator('.rank-graph').count()==int(daily)+int(arena)
+                assert 'active club members' in page.locator('.signature').inner_text()
+                assert page.locator('img[data-rank-src]').count()>=2*(int(daily)+int(arena))
+                if mode=='arena-only':assert page.locator('.signature-bars').count()==1 and 'Daily Points' not in page.locator('.signature').inner_text()
+                if not arena:assert 'Arena Points' not in page.locator('.signature').inner_text() and 'Arena points' not in page.locator('.activity .key').inner_text()
+                if not daily:assert 'Daily points' not in page.locator('.activity .key').inner_text()
+            if mode not in ('empty','daily-only','arena-only','friendly-only','inactive','ongoing'):
                 assert page.locator('.rank-marker path').count()>=2
                 page.locator('#index button').nth(4).evaluate('(b)=>b.click()')
                 page.locator('.rank-marker').first.evaluate("(m)=>m.dispatchEvent(new MouseEvent('click',{bubbles:true}))")
                 assert not page.locator('.rank-selection').first.get_attribute('hidden')
                 assert 'pts' in page.locator('.rank-selection').first.inner_text()
                 page.locator('#index button').first.evaluate('(b)=>b.click()')
-            assert page.locator('.calendar rect').count()==344 and page.locator('.percent').count()==2
-            assert page.locator('.rank-graph').count()==2 and page.locator('.mini-chart').count()==2 and page.locator('.rate').count()==4
             assert page.locator('.seniority').count()==1 and 'p2k-watermark.webp' in page.locator('.cover').evaluate('(el)=>getComputedStyle(el,"::before").backgroundImage')
-            assert page.locator('img[data-rank-src]').count()>=4
             assert 'NaN' not in page.locator('#deck').inner_html()
-            page.keyboard.press('ArrowRight');page.wait_for_timeout(450);assert page.locator('#position').inner_text()=='2 / 8';assert page.locator('#deck').evaluate('(e)=>Math.abs(e.scrollLeft-e.clientWidth)<3')
-            page.keyboard.press('End');page.wait_for_timeout(450);assert page.locator('#position').inner_text()=='8 / 8';assert page.locator('#deck').evaluate('(e)=>Math.abs(e.scrollLeft-e.clientWidth*7)<3')
-            page.keyboard.press('ArrowLeft');page.wait_for_timeout(450);assert page.locator('#position').inner_text()=='7 / 8'
+            if expected_cards>1:
+                page.keyboard.press('ArrowRight');page.wait_for_timeout(450);assert page.locator('#position').inner_text()==f'2 / {expected_cards}';assert page.locator('#deck').evaluate('(e)=>Math.abs(e.scrollLeft-e.clientWidth)<3')
+                page.keyboard.press('End');page.wait_for_timeout(450);assert page.locator('#position').inner_text()==f'{expected_cards} / {expected_cards}';assert page.locator('#deck').evaluate(f'(e)=>Math.abs(e.scrollLeft-e.clientWidth*{expected_cards-1})<3')
+                page.keyboard.press('ArrowLeft');page.wait_for_timeout(450);assert page.locator('#position').inner_text()==f'{expected_cards-1} / {expected_cards}'
+            else:assert page.locator('#nav').is_hidden() and page.locator('#position').is_hidden()
         assert not errors,errors
         print(f'PASS {w}x{h} {theme} {path} {mode}',flush=True);page.close()
     browser.close()
-print('PASS PYR5: responsive fit, dense league and rank fixtures, rating presentation, plot markers, all routes, auth states and native keyboard navigation')
+print('PASS PYR6: adaptive chapters, bounded chart categories, dense layouts, rank markers, active labels, routing and keyboard navigation')

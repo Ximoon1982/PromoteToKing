@@ -61,13 +61,20 @@ check($d['arena']['best_streak']===4&&$d['arena']['streak_covered']===2&&$d['are
 check($d['daily']['progression'][0]['points']===2.0&&end($d['daily']['progression'])['points']===2.5,'dated career history');
 check(count($d['arena']['milestones'])===1&&$d['arena']['milestones'][0]['achievement']&&$d['arena']['milestones'][0]['date']==='2026-11-30'&&$d['arena']['milestones'][0]['precision']==='mca-upload-fallback','rank achievement date and precision');
 $c->exec("INSERT INTO p2k_tp_members VALUES('p2k','tied','tied',NULL,1,'2024-01-15 11:00:00'),('p2k','older','older',NULL,1,'2024-01-02 00:00:00'),('p2k','missing','missing',NULL,1,NULL)");
-$sen=$m->compute('ximoon')['seniority'];check($sen['rank']===null&&$sen['known_rank']===2&&$sen['known_members']===3,'unknown dates must not imply exact rank, tied calendar day');
+$sen=$m->compute('ximoon')['seniority'];check($sen['rank']===null&&$sen['known_rank']===2&&$sen['known_members']===3,'unknown dates must not imply exact rank');
+check($m->seniorityFor('tied')['known_rank']===3,'same day later timestamp must rank later');
+$c->exec("UPDATE p2k_tp_members SET joined_at='2024-01-15 09:59:59' WHERE username_key='tied'");
+check($m->seniorityFor('ximoon')['known_rank']===3,'same day earlier timestamp must rank earlier');
+$c->exec("UPDATE p2k_tp_members SET joined_at='2024-01-15 10:00:00' WHERE username_key='tied'");
+check($m->seniorityFor('tied')['known_rank']===2,'genuine same-second tie');
 $c->exec("DELETE FROM p2k_tp_members WHERE username_key IN ('tied','older','missing')");
 
 $c->exec("INSERT INTO p2k_tp_members VALUES('p2k','second','second',NULL,1,'2025-01-01 00:00:00')");
+$c->exec("INSERT INTO p2k_tp_members VALUES('p2k','inactive','inactive',NULL,1,'2025-01-02 00:00:00')");
+$c->exec("INSERT INTO p2k_tp_point_events VALUES('p2k','second','second-game','2026-01-01 10:00:00',0.5,1,'https://api.chess.com/pub/match/1/1')");
 $reference=(new Reference($c,$a,'p2k'))->build();$actual=Comparison::apply($d,$reference)['comparison'];
 check($reference['members']===2&&$reference['source']==='independent-club-reference'&&$actual['ready']&&$actual['axes']['daily_points']['percentile']===75.0&&$actual['axes']['diversity']['percentile']===75.0&&$actual['axes']['arena']['percentile']===null,'independent radar with no generated campaign');
-$c->exec("DELETE FROM p2k_tp_members WHERE username_key='second'");
+$c->exec("DELETE FROM p2k_tp_members WHERE username_key IN ('second','inactive')");
 
 try{Metrics::key('../outside');throw new RuntimeException('accepted path traversal');}catch(InvalidArgumentException){}
 $root=sys_get_temp_dir().'/pyr-'.bin2hex(random_bytes(6));$store=new Store($root);
@@ -82,4 +89,25 @@ try{
     $store->publication(false);
   }else{try{$store->start($m->members());throw new RuntimeException('early campaign accepted');}catch(RuntimeException $e){check(str_contains($e->getMessage(),'cutoff'),'cutoff gate');}}
 }finally{foreach(glob($root.'/*')?:[] as $f)unlink($f);if(is_file($root.'/.htaccess'))unlink($root.'/.htaccess');rmdir($root);}
+// Explicitly verify an inactive, a daily-only and an arena-only comparison member.
+$dailyOnly=$d;$dailyOnly['arena']['points']=0.0;$dailyOnly['arena']['undated_arenas']=0;
+$arenaOnly=$d;$arenaOnly['daily']['points']=0.0;$arenaOnly['daily']['games']=0;$arenaOnly['arena']['points']=20.0;$arenaOnly['arena']['undated_arenas']=0;
+$inactive=$arenaOnly;$inactive['arena']['points']=0.0;
+$activeRef=Comparison::reference([$dailyOnly,$arenaOnly,$inactive]);
+check($activeRef['members']===2&&$activeRef['axes']['daily_points']===[0.0,1.5]&&$activeRef['axes']['arena']===[0.0,20.0],'annual active population; zero cross-discipline scores retained');
+check(Comparison::apply($d,['schema'=>4,'members'=>9,'axes'=>[]])['comparison']['members']===0,'stale full-population reference rejected');
+// Migrate a completed published campaign in bounded steps without rewriting any recap.
+$repairRoot=sys_get_temp_dir().'/pyr-repair-'.bin2hex(random_bytes(6));$repair=new Store($repairRoot);
+try{
+  $keys=[];$done=[];for($i=0;$i<101;$i++){$k='player'.$i;$keys[]=$k;$done[$k]='saved';$recap=$i===100?$inactive:$dailyOnly;$recap['member']=$k;file_put_contents($repairRoot.'/member-'.$k.'.json',json_encode($recap));}
+  file_put_contents($repairRoot.'/campaign.json',json_encode(['schema'=>4,'members'=>$keys,'done'=>$done,'errors'=>[],'published'=>true]));
+  file_put_contents($repairRoot.'/comparison.json',json_encode(['schema'=>4,'members'=>101,'axes'=>[]]));
+  $repair->record('player0');$memberHash=hash_file('sha256',$repairRoot.'/member-player0.json');$campaignHash=hash_file('sha256',$repairRoot.'/campaign.json');
+  check($repair->status()['comparison_pending'],'old comparison detected');
+  $state=$repair->repairComparison();check($state['comparison_pending']&&$state['comparison_cursor']===100&&$state['published'],'bounded repair checkpoint');
+  $repair=new Store($repairRoot);$state=$repair->repairComparison();$new=json_decode(file_get_contents($repairRoot.'/comparison.json'),true);
+  check(!$state['comparison_pending']&&$state['published']&&$new['members']===100&&Comparison::qualified($new),'resumed repair publishes new comparison atomically');
+  check(hash_file('sha256',$repairRoot.'/member-player0.json')===$memberHash&&hash_file('sha256',$repairRoot.'/campaign.json')===$campaignHash&&$repair->views()['player0']['views']===1,'preserved member, campaign, access history');
+}finally{foreach(glob($repairRoot.'/*')?:[] as $f)unlink($f);if(is_file($repairRoot.'/.htaccess'))unlink($repairRoot.'/.htaccess');rmdir($repairRoot);}
+echo "PASS PYR6 active population, second-precision seniority and resumable comparison upgrade\n";
 echo "PASS PYR: UTC boundaries, canonical aliases, void exclusion, rank reconstruction, member eligibility, arena precision, named access and checkpoint/publication guards\n";

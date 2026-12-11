@@ -1,4 +1,4 @@
-name: PYR revision 5 and RFRI revision 2 qualification
+name: PYR revision 6 and RFRI revision 2 qualification
 on:
   push:
     branches: ['release/v2.16.5']
@@ -13,6 +13,7 @@ on:
       - 'tests/personal_recap_browser_v2165.py'
       - 'tests/pyr4_short_url.php'
       - 'tests/pyr4_auth.cjs'
+      - 'tests/pyr6_release_zip.php'
       - 'tools/install-pyr4-short-url.php'
       - 'tests/*rfri_modal*'
       - 'tools/build-p2k-v2165-pyr.py'
@@ -31,7 +32,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: pdo_sqlite
+          extensions: pdo_sqlite, zip
           coverage: none
       - name: Browser fixture dependency
         run: python3 -m pip install playwright
@@ -54,12 +55,14 @@ jobs:
       - name: Guarded release candidate
         run: |
           python3 tools/build-p2k-v2165-pyr.py
-          php -r 'require "server/release-control/src/ReleaseSlotPolicy.php"; require "server/release-control/src/ReleaseCandidatePackage.php"; $m=(new \P2K\ReleaseControl\ReleaseCandidatePackage($argv[1]))->validate(); echo "PASS ".$m["release_id"].PHP_EOL;' dist/P2K_2.16.5_PYR5_AUTH1_RFRI2_RC
+          php tests/pyr6_release_zip.php dist/P2K_2.16.5_PYR6_AUTH1_RFRI2_RC_*.zip
+          cat dist/SHA256SUMS
+          php -r 'require "server/release-control/src/ReleaseSlotPolicy.php"; require "server/release-control/src/ReleaseCandidatePackage.php"; $m=(new \P2K\ReleaseControl\ReleaseCandidatePackage($argv[1]))->validate(); echo "PASS ".$m["release_id"].PHP_EOL;' dist/P2K_2.16.5_PYR6_AUTH1_RFRI2_RC
       - uses: actions/upload-artifact@v6
         with:
-          name: P2K-2.16.5-PYR5-AUTH1-RFRI2-installer
+          name: P2K-2.16.5-PYR6-AUTH1-RFRI2-installer
           path: |
-            dist/P2K_2.16.5_PYR5_AUTH1_RFRI2_RC_*.zip
+            dist/P2K_2.16.5_PYR6_AUTH1_RFRI2_RC_*.zip
             dist/SHA256SUMS
             dist/install-pyr4-short-url.php
           if-no-files-found: error
