@@ -94,7 +94,26 @@ $dailyOnly=$d;$dailyOnly['arena']['points']=0.0;$dailyOnly['arena']['undated_are
 $arenaOnly=$d;$arenaOnly['daily']['points']=0.0;$arenaOnly['daily']['games']=0;$arenaOnly['arena']['points']=20.0;$arenaOnly['arena']['undated_arenas']=0;
 $inactive=$arenaOnly;$inactive['arena']['points']=0.0;
 $activeRef=Comparison::reference([$dailyOnly,$arenaOnly,$inactive]);
-check($activeRef['members']===2&&$activeRef['axes']['daily_points']===[0.0,1.5]&&$activeRef['axes']['arena']===[0.0,20.0],'annual active population; zero cross-discipline scores retained');
+check($activeRef['members']===2&&$activeRef['axes']['daily_points']===[1.5]&&$activeRef['axes']['arena']===[20.0]&&count($activeRef['axes']['activity'])===2,'common annual activity, discipline-specific point cohorts');
+$both=$dailyOnly;$both['daily']['points']=0.5;$both['arena']['points']=10.0;
+$both2=$both;$both2['daily']['points']=2.0;$both2['arena']['points']=0.0;
+$uncertain=$both;$uncertain['daily']['points']=3.0;$uncertain['arena']['points']=25.0;$uncertain['arena']['undated_arenas']=1;
+$cohort=Comparison::reference([$dailyOnly,$arenaOnly,$inactive,$both,$both2,$uncertain]);
+$signature=Comparison::apply($both,$cohort)['comparison'];
+check($signature['members']===5&&$signature['axes']['activity']['members']===5&&$signature['axes']['daily_points']['members']===4&&$signature['axes']['arena']['members']===2,'unequal eligible cohorts, undated arena exclusion');
+check($signature['axes']['daily_points']['percentile']===12.5&&$signature['axes']['arena']['percentile']===25.0,'discipline percentile uses exact eligible values');
+$oldRef=$cohort;$oldRef['revision']=2;$oldRef['axes']['daily_points']=[0.0,0.5,1.5,2.0,3.0];$oldRef['axes']['arena']=[0.0,0.0,10.0,20.0];
+check(Comparison::apply($both,$oldRef)['comparison']===$signature,'revision 2 reference upgraded without member reads');
+foreach([[' daily ',null,'Standard'],['','chess960','Chess960'],['unknown','chess','Standard'],['960','daily','Chess960'],[null,null,'Unknown']] as [$green,$projected,$expected])check(Metrics::matchVariant($green,$projected)===$expected,'variant aliases and fallback');
+$oldRecap=$d;$oldRecap['daily']['formats']['rules']=['Unknown'=>2];
+$c->exec("UPDATE p2k_g_matches SET rules='' WHERE match_id=1");$c->exec("UPDATE p2k_tp_match_metadata SET rules='daily' WHERE match_id=1");
+$c->exec("UPDATE p2k_g_matches SET rules=' 960 ' WHERE match_id=3");
+$fixed=$m->refreshVariantBreakdown($oldRecap);
+check($fixed['daily']['formats']['rules']===['Standard'=>1,'Chess960'=>1]&&$fixed['daily']['variant_refresh']==='read-only-metadata','saved variant correction on read');
+check($m->compute('ximoon')['daily']['formats']['rules']===['Standard'=>1,'Chess960'=>1],'fresh computation normalized variants');
+$c->exec("UPDATE p2k_g_matches SET rules=NULL WHERE match_id=3");$c->exec("UPDATE p2k_tp_match_metadata SET rules=NULL WHERE match_id=3");
+$partial=$m->refreshVariantBreakdown($oldRecap);check($partial['daily']['formats']['rules']===['Standard'=>1,'Unknown'=>1],'missing metadata not fabricated');
+$oldRecap['daily']['matches_started']=99;check($m->refreshVariantBreakdown($oldRecap)['daily']['variant_refresh']==='cohort-mismatch','changed count does not replace frozen totals');
 check(Comparison::apply($d,['schema'=>4,'members'=>9,'axes'=>[]])['comparison']['members']===0,'stale full-population reference rejected');
 // Migrate a completed published campaign in bounded steps without rewriting any recap.
 $repairRoot=sys_get_temp_dir().'/pyr-repair-'.bin2hex(random_bytes(6));$repair=new Store($repairRoot);
@@ -108,6 +127,13 @@ try{
   $repair=new Store($repairRoot);$state=$repair->repairComparison();$new=json_decode(file_get_contents($repairRoot.'/comparison.json'),true);
   check(!$state['comparison_pending']&&$state['published']&&$new['members']===100&&Comparison::qualified($new),'resumed repair publishes new comparison atomically');
   check(hash_file('sha256',$repairRoot.'/member-player0.json')===$memberHash&&hash_file('sha256',$repairRoot.'/campaign.json')===$campaignHash&&$repair->views()['player0']['views']===1,'preserved member, campaign, access history');
+  $legacy=$new;$legacy['revision']=2;$legacy['axes']['arena']=array_fill(0,100,0.0);file_put_contents($repairRoot.'/comparison.json',json_encode($legacy));
+  check($repair->status()['comparison_pending'],'revision 2 detected');
+  // No member read is required to upgrade a valid revision 2 reference.
+  rename($repairRoot.'/member-player0.json',$repairRoot.'/member-player0.saved');
+  check(!$repair->repairComparison()['comparison_pending'],'fast revision 2 conversion');
+  rename($repairRoot.'/member-player0.saved',$repairRoot.'/member-player0.json');
+  check(hash_file('sha256',$repairRoot.'/member-player0.json')===$memberHash&&hash_file('sha256',$repairRoot.'/campaign.json')===$campaignHash&&$repair->views()['player0']['views']===1,'fast conversion preserves campaign and member data');
 }finally{foreach(glob($repairRoot.'/*')?:[] as $f)unlink($f);if(is_file($repairRoot.'/.htaccess'))unlink($repairRoot.'/.htaccess');rmdir($repairRoot);}
-echo "PASS PYR6 active population, second-precision seniority and resumable comparison upgrade\n";
+echo "PASS PYR7 discipline cohorts, exact reference conversion, variant normalization and read-only correction; PYR6 regression guards\n";
 echo "PASS PYR: UTC boundaries, canonical aliases, void exclusion, rank reconstruction, member eligibility, arena precision, named access and checkpoint/publication guards\n";

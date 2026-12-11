@@ -10,11 +10,12 @@ final class Store {
     private function write(string $name,array $v):void{$p=$this->path($name);$tmp=tempnam($this->root,'.pyr-');if($tmp===false)throw new \RuntimeException('Temporary file failed.');try{if(file_put_contents($tmp,json_encode($v,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),LOCK_EX)===false||!rename($tmp,$p))throw new \RuntimeException('Checkpoint write failed.');}finally{if(is_file($tmp))unlink($tmp);}}
     private function locked(callable $fn,string $lock='edition',bool $wait=false):mixed{$f=fopen($this->root.'/'.$lock.'.lock','c');if(!$f||!flock($f,LOCK_EX|($wait?0:LOCK_NB))){if($f)fclose($f);throw new \RuntimeException('Another recap operation is in progress.');}try{return $fn();}finally{flock($f,LOCK_UN);fclose($f);}}
     public function get(string $name):?array{$r=$this->read('member-'.Metrics::key($name));return ($r['schema']??null)===Metrics::SCHEMA?$r:null;}
-    public function decorate(array $r,bool $preview=false,?Metrics $metrics=null):array{$s=$this->status();$ref=$s['completed']===$s['total']&&$s['total']>0?$this->read('comparison'):null;if(!Comparison::qualified($ref))$ref=Reference::cached();if($metrics!==null)$r['seniority']=$metrics->seniorityFor((string)$r['member']);return Comparison::apply($r,$ref);}
+    public function decorate(array $r,bool $preview=false,?Metrics $metrics=null):array{$s=$this->status();$ref=$s['completed']===$s['total']&&$s['total']>0?$this->read('comparison'):null;$ref=Comparison::upgrade($ref)??Reference::cached();if($metrics!==null){$r['seniority']=$metrics->seniorityFor((string)$r['member']);$r=$metrics->refreshVariantBreakdown($r);}return Comparison::apply($r,$ref);}
     private function rebuildComparison(array $s):void{$this->write('comparison',Comparison::reference((function()use($s){foreach($s['members'] as $key){$r=$this->get($key);if(!$r)throw new \RuntimeException('Recap reference incomplete.');yield $r;}})()));}
-    private function comparisonIdentity(array $s):string{return hash('sha256',json_encode([$s['members'],$s['done']],JSON_THROW_ON_ERROR));}
+    private function comparisonIdentity(array $s):string{return hash('sha256',json_encode([Comparison::REVISION,$s['members'],$s['done']],JSON_THROW_ON_ERROR));}
     public function repairComparison():array{return $this->locked(function(){
         $s=$this->status();if(!$s['total']||$s['completed']!==$s['total']||Comparison::qualified($this->read('comparison')))return $s;
+        $upgrade=Comparison::upgrade($this->read('comparison'));if($upgrade!==null){$this->write('comparison',$upgrade);@unlink($this->path('comparison-upgrade'));return $this->status();}
         $identity=$this->comparisonIdentity($s);$checkpoint=$this->read('comparison-upgrade');
         if(($checkpoint['identity']??null)!==$identity)$checkpoint=['identity'=>$identity,'cursor'=>0,'reference'=>Comparison::reference([])];
         $cursor=(int)$checkpoint['cursor'];$ref=$checkpoint['reference'];

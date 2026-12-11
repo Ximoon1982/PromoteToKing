@@ -1,4 +1,4 @@
-"""Chromium qualification of the real revision 6 shell with deterministic API fixtures."""
+"""Chromium qualification of the real revision 7 shell with deterministic API fixtures."""
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from urllib.parse import urlparse, parse_qs
@@ -12,7 +12,7 @@ with sync_playwright() as pw:
     browser=pw.chromium.launch(executable_path=chrome,headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
     cases=[(390,844,'light','/recap2026/',None,'ok'),(360,740,'light','/recap2026/ximoon','ximoon','ok'),(360,740,'dark','/recap2026/ximoon?preview=1','ximoon','ok'),(620,720,'light','/assets/recap/?y=2026&member=ximoon&preview=1','ximoon','ok'),(1280,900,'dark','/recap2026/',None,'ok'),(390,844,'light','/recap2026/',None,'empty'),(390,844,'light','/recap2026/',None,'login'),(390,844,'light','/recap2026/other','other','mismatch'),(390,844,'light','/recap2026/',None,'unpublished')]
     cases += [(w,h,t,'/recap2026/',None,'dense' if dense else 'ok') for w,h in [(1920,1080),(1366,768),(1280,720),(430,932),(390,844),(360,740)] for t in ['light','dark'] for dense in [False,True]]
-    cases += [(w,h,t,'/recap2026/',None,mode) for w,h in [(1366,768),(360,740)] for t in ['light','dark'] for mode in ['daily-only','arena-only','friendly-only','inactive','ongoing','zero-score','random-limits']]
+    cases += [(w,h,t,'/recap2026/',None,mode) for w,h in [(1366,768),(360,740)] for t in ['light','dark'] for mode in ['daily-only','arena-only','friendly-only','inactive','ongoing','zero-score','random-limits','unresolved-variant']]
     for w,h,theme,path,expected,mode in cases:
         page=browser.new_page(viewport={'width':w,'height':h},color_scheme=theme,reduced_motion='reduce')
         data=json.loads(json.dumps(fixture));requests=[];errors=[];page.on('pageerror',lambda e: errors.append(str(e)))
@@ -41,6 +41,7 @@ with sync_playwright() as pw:
         if mode=='random-limits':
             data['daily']['formats']['rating_limit']={'Open':50,'Unknown':29,'U1800':23,'U1600':5,'U1400':4,'U1200':3,'U1000':2,**{'U'+str(1801+i):1 for i in range(29)}}
             data['daily']['formats']['time_control']={str(i)+' days/move':i for i in range(1,11)}
+        if mode=='unresolved-variant':data['daily']['formats']['rules']={'Standard':67,'Chess960':6,'Unknown':1}
         def serve(route):
             u=urlparse(route.request.url);p=u.path
             if p=='/server/team-points/public/personal-recap.php':
@@ -70,6 +71,10 @@ with sync_playwright() as pw:
             assert page.locator('.slide.league').count()==int(daily and mode not in ('friendly-only','ongoing'))
             assert page.locator('.slide.across').count()==int(daily and mode!='ongoing')
             if page.locator('.across').count():
+                variant=page.locator('.across .statline').last.inner_text()
+                assert 'Standard / Chess960' in variant and 'Unknown' not in variant
+                if mode=='unresolved-variant':assert '73 of 74 classified' in variant
+                else:assert '68 / 6' in variant
                 chart=page.locator('.across .mini-chart').nth(1)
                 assert chart.locator('.legendrow').filter(has_text='Unknown').count()==0
                 assert ('79' if mode=='random-limits' else '32') in chart.locator('.legendrow').filter(has_text='Open').inner_text()
@@ -89,6 +94,18 @@ with sync_playwright() as pw:
                 assert page.locator('.percent').count()==int(daily)+int(arena)
                 assert page.locator('.rank-graph').count()==int(daily)+int(arena)
                 assert 'active club members' in page.locator('.signature').inner_text()
+                if daily:
+                    daily_panel=page.locator('.signature .percent').filter(has_text='Daily Points')
+                    assert '523 eligible daily scorers' in daily_panel.inner_text()
+                    assert daily_panel.locator('svg').get_attribute('aria-label')=='79.2 percentile'
+                if arena:
+                    arena_panel=page.locator('.signature .percent').filter(has_text='Arena Points')
+                    assert '132 eligible arena scorers' in arena_panel.inner_text()
+                    assert arena_panel.locator('svg').get_attribute('aria-label')=='71.5 percentile'
+                    assert 'Arena axis: 132 scorers' in page.locator('.signature .caption').inner_text()
+                    if daily:
+                        radar_value=page.locator('.signature .radar text').filter(has_text='Arena points').evaluate('(e)=>e.nextElementSibling.textContent')
+                        assert radar_value=='71.5',radar_value
                 assert page.locator('img[data-rank-src]').count()>=2*(int(daily)+int(arena))
                 if mode=='arena-only':assert page.locator('.signature-bars').count()==1 and 'Daily Points' not in page.locator('.signature').inner_text()
                 if not arena:assert 'Arena Points' not in page.locator('.signature').inner_text() and 'Arena points' not in ' '.join(page.locator('.activity .key').all_inner_texts())
@@ -110,4 +127,4 @@ with sync_playwright() as pw:
         assert not errors,errors
         print(f'PASS {w}x{h} {theme} {path} {mode}',flush=True);page.close()
     browser.close()
-print('PASS PYR6: adaptive chapters, bounded chart categories, dense layouts, rank markers, active labels, routing and keyboard navigation')
+print('PASS PYR7: distinct point cohorts, matching arena radar percentile, two-variant presentation, all PYR6 browser guards')

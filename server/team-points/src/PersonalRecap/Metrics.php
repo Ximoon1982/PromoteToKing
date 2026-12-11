@@ -72,6 +72,25 @@ final class Metrics {
         if($state==='capped'&&$max>0)return $min>0?$min.'–'.$max:'U'.$max;
         if($state==='open')return $min>0?$min.'+':'Open';return 'Unknown';
     }
+    public static function matchVariant(?string $green,?string $projected):string{
+        // Green is preferred only when it contains a recognized variant.
+        foreach([$green,$projected] as $raw){$value=strtolower(trim((string)$raw));$label=match($value){'chess','standard','daily'=>'Standard','chess960','960','chess 960','chess-960','chess_960'=>'Chess960',default=>null};if($label!==null)return $label;}
+        return 'Unknown';
+    }
+    /** Repair old saved variant counts only; no acquisition or full recap replay. */
+    public function refreshVariantBreakdown(array $recap):array{
+        $daily=$recap['daily'];$old=$daily['formats']['rules']??[];$total=(int)$daily['matches_started'];
+        if($total===0||((int)($old['Unknown']??0)===0&&array_sum($old)===$total))return $recap;
+        $key=self::key((string)$recap['member']);$canonical=$this->query($this->core,'SELECT canonical_username_key FROM p2k_miac_canonical_map WHERE club_slug=? AND username_key=? AND conflict=0',[$this->club,$key])[0]['canonical_username_key']??$key;
+        $aliases=array_values(array_unique(array_merge([$key,$canonical],array_column($this->query($this->core,'SELECT username_key FROM p2k_miac_canonical_map WHERE club_slug=? AND canonical_username_key=? AND conflict=0',[$this->club,$canonical]),'username_key'))));
+        $marks=implode(',',array_fill(0,count($aliases),'?'));$start=self::START.' 00:00:00';$end=self::EXCLUSIVE.' 00:00:00';$args=array_merge([$this->club],$aliases);
+        $sql="SELECT DISTINCT m.match_id,m.rules,g.rules green_rules FROM p2k_tp_match_metadata m LEFT JOIN p2k_g_matches g ON g.match_id=m.match_id AND g.club_verified=1 AND g.verified_club_slug=m.club_slug WHERE m.club_slug=? AND m.is_void=0 AND m.start_time>=? AND m.start_time<? AND (m.match_id IN (SELECT p.match_id FROM p2k_tp_participations p WHERE p.club_slug=? AND p.username_key IN ($marks) AND m.status IN ('in_progress','finished')) OR m.match_id IN (SELECT e.match_id FROM p2k_tp_point_events e WHERE e.club_slug=? AND e.username_key IN ($marks) AND e.game_end_utc>=? AND e.game_end_utc<?))";
+        $rows=$this->query($this->core,$sql,array_merge([$this->club,$start,$end],$args,$args,[$start,$end]));
+        // Do not mix a changed participation cohort with frozen annual totals.
+        if(count($rows)!==$total){$recap['daily']['variant_refresh']='cohort-mismatch';return $recap;}
+        $rules=[];foreach($rows as $row){$label=self::matchVariant($row['green_rules'],$row['rules']);$rules[$label]=($rules[$label]??0)+1;}
+        arsort($rules);$recap['daily']['formats']['rules']=$rules;$recap['daily']['variant_refresh']='read-only-metadata';return $recap;
+    }
     private function startedDetails(array $matches,array $aliases):array{
         $starts=[];$clubs=[];$leagues=[];$split=['time_control'=>[],'rating_limit'=>[],'rules'=>[]];$largest=null;$league=0;$friendly=0;$unknown=0;$opponents=[];$covered=[];$games=[];
         foreach($matches as $id=>$r){$at=$r['start_time']??null;if(!$at||$at<self::START.' 00:00:00'||$at>=self::EXCLUSIVE.' 00:00:00')continue;$starts[(int)$id]=$r;if($r['opponent_slug'])$clubs[strtolower($r['opponent_slug'])]=true;if($r['is_league']===null)$unknown++;elseif((int)$r['is_league']===1){$league++;$label=self::leagueName((string)$r['match_name']);$leagues[$label]=($leagues[$label]??0)+1;}else $friendly++;
@@ -85,7 +104,7 @@ final class Metrics {
         foreach(array_chunk(array_keys($matches),100) as $ids){$q=implode(',',array_fill(0,count($ids),'?'));
             foreach($this->query($this->core,"SELECT DISTINCT g.game_url FROM p2k_g_games g JOIN p2k_g_match_players p ON p.match_id=g.match_id AND p.board_no=g.board_no AND p.is_p2k=1 WHERE p.username_key IN ($marks) AND g.match_id IN ($q) AND g.start_epoch>=? AND g.start_epoch<?",array_merge($aliases,$ids,[$start,$end])) as $r)$games[$r['game_url']]=true;
         }
-        foreach($starts as $id=>$r){$f=$facts[$id]??[];$rule=strtolower((string)($f['rules']??$r['rules']??''));$labels=['time_control'=>self::timeControl($f['time_control']??null),'rating_limit'=>self::cap($f),'rules'=>str_contains($rule,'960')?'Chess960':(in_array($rule,['chess','standard'],true)?'Standard':'Unknown')];foreach($labels as $k=>$label)$split[$k][$label]=($split[$k][$label]??0)+1;}
+        foreach($starts as $id=>$r){$f=$facts[$id]??[];$labels=['time_control'=>self::timeControl($f['time_control']??null),'rating_limit'=>self::cap($f),'rules'=>self::matchVariant($f['rules']??null,$r['rules']??null)];foreach($labels as $k=>$label)$split[$k][$label]=($split[$k][$label]??0)+1;}
         foreach($split as &$v)arsort($v);unset($v);arsort($leagues);
         return ['league_started'=>$league,'friendly_started'=>$friendly,'unclassified_started'=>$unknown,'league_starts'=>$leagues,'formats'=>$split,'started_clubs'=>count($clubs),'started_opponents'=>count($opponents),'started_opponent_coverage'=>count($covered),'largest_started_match'=>$largest,'games_started_recorded'=>count($games)];
     }
