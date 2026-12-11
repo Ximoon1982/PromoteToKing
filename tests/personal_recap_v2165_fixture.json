@@ -207,10 +207,6 @@
         "percentile": 86,
         "members": 680
       },
-      "performance": {
-        "percentile": 63,
-        "members": 680
-      },
       "league": {
         "percentile": 82,
         "members": 680
@@ -223,16 +219,16 @@
         "percentile": 78,
         "members": 680
       },
-      "diversity": {
-        "percentile": 88,
-        "members": 680
-      },
       "daily_points": {
         "percentile": 79.2,
         "members": 523
+      },
+      "arenas": {
+        "percentile": 62.4,
+        "members": 680
       }
     },
-    "revision": 3
+    "revision": 4
   },
   "warnings": [
     "Test only"

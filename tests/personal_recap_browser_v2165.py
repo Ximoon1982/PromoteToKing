@@ -1,4 +1,4 @@
-"""Chromium qualification of the real revision 7 shell with deterministic API fixtures."""
+"""Chromium qualification of the real revision 8 shell with deterministic API fixtures."""
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from urllib.parse import urlparse, parse_qs
@@ -17,7 +17,7 @@ with sync_playwright() as pw:
         page=browser.new_page(viewport={'width':w,'height':h},color_scheme=theme,reduced_motion='reduce')
         data=json.loads(json.dumps(fixture));requests=[];errors=[];page.on('pageerror',lambda e: errors.append(str(e)))
         if mode=='empty':
-            data['seniority']={};data['arena'].update(arenas=0,points=0,wins=0,draws=0,losses=0,games=0,results_covered=0,best_streak=None,best_score=None,best_finish=None,milestones=[],progression=[]);data['comparison']['axes']['arena']['percentile']=None;data['comparison']['axes']['performance']['percentile']=None
+            data['seniority']={};data['arena'].update(arenas=0,points=0,wins=0,draws=0,losses=0,games=0,results_covered=0,best_streak=None,best_score=None,best_finish=None,milestones=[],progression=[]);data['comparison']['axes']['arena']['percentile']=None
         if mode=='dense':
             data['daily']['league_starts']={k:i+1 for i,k in enumerate(['1WL','TCMAC','KOTML','TMCL','WKCL','PCL','CW','Other league'])}
             for domain in ['daily','arena']:
@@ -94,20 +94,27 @@ with sync_playwright() as pw:
                 assert page.locator('.percent').count()==int(daily)+int(arena)
                 assert page.locator('.rank-graph').count()==int(daily)+int(arena)
                 assert 'active club members' in page.locator('.signature').inner_text()
+                assert page.locator('.signature .caption').count()==0
+                assert 'percentile axes' not in page.locator('.signature').inner_text() and 'provisional' not in page.locator('.signature').inner_text()
+                assert page.locator('.signature .radar').count()==1
+                keys=(['Daily games','Daily points'] if daily else [])+(['League games'] if daily and mode not in ('friendly-only','ongoing') else [])+['Active days']+(['Arenas','Arena points'] if arena else [])
+                assert page.locator('.signature .radar text.svg-ink').all_inner_texts()==keys
+                assert 'Scoring %' not in page.locator('.signature').inner_text() and 'Opposing clubs' not in page.locator('.signature').inner_text()
+                assert page.locator('.signature .radar text.svg-ink').filter(has_text='Active days').evaluate('(e)=>e.nextElementSibling.textContent')=='78'
                 if daily:
                     daily_panel=page.locator('.signature .percent').filter(has_text='Daily Points')
                     assert '523 eligible daily scorers' in daily_panel.inner_text()
                     assert daily_panel.locator('svg').get_attribute('aria-label')=='79.2 percentile'
+                    assert page.locator('.signature .radar text.svg-ink').filter(has_text='Daily points').evaluate('(e)=>e.nextElementSibling.textContent')=='79.2'
                 if arena:
                     arena_panel=page.locator('.signature .percent').filter(has_text='Arena Points')
                     assert '132 eligible arena scorers' in arena_panel.inner_text()
                     assert arena_panel.locator('svg').get_attribute('aria-label')=='71.5 percentile'
-                    assert 'Arena axis: 132 scorers' in page.locator('.signature .caption').inner_text()
-                    if daily:
-                        radar_value=page.locator('.signature .radar text').filter(has_text='Arena points').evaluate('(e)=>e.nextElementSibling.textContent')
-                        assert radar_value=='71.5',radar_value
+                    radar_value=page.locator('.signature .radar text.svg-ink').filter(has_text='Arena points').evaluate('(e)=>e.nextElementSibling.textContent')
+                    assert radar_value=='71.5',radar_value
+                    assert page.locator('.signature .radar text.svg-ink').filter(has_text='Arenas').evaluate('(e)=>e.nextElementSibling.textContent')=='62.4'
                 assert page.locator('img[data-rank-src]').count()>=2*(int(daily)+int(arena))
-                if mode=='arena-only':assert page.locator('.signature-bars').count()==1 and 'Daily Points' not in page.locator('.signature').inner_text()
+                if mode=='arena-only':assert page.locator('.signature-bars').count()==0 and 'Daily Points' not in page.locator('.signature').inner_text()
                 if not arena:assert 'Arena Points' not in page.locator('.signature').inner_text() and 'Arena points' not in ' '.join(page.locator('.activity .key').all_inner_texts())
                 if not daily:assert 'Daily points' not in ' '.join(page.locator('.activity .key').all_inner_texts())
             if mode not in ('empty','daily-only','arena-only','friendly-only','inactive','ongoing'):
@@ -127,4 +134,4 @@ with sync_playwright() as pw:
         assert not errors,errors
         print(f'PASS {w}x{h} {theme} {path} {mode}',flush=True);page.close()
     browser.close()
-print('PASS PYR7: distinct point cohorts, matching arena radar percentile, two-variant presentation, all PYR6 browser guards')
+print('PASS PYR8: grouped six-axis radar, matching point panels, single-discipline radars, no caption, all PYR7 browser guards')
