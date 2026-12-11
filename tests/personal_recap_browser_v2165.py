@@ -98,7 +98,7 @@ with sync_playwright() as pw:
                 assert 'percentile axes' not in page.locator('.signature').inner_text() and 'provisional' not in page.locator('.signature').inner_text()
                 assert page.locator('.signature .radar').count()==1
                 keys=(['Daily games','Daily points'] if daily else [])+(['League games'] if daily and mode not in ('friendly-only','ongoing') else [])+['Active days']+(['Arenas','Arena points'] if arena else [])
-                assert page.locator('.signature .radar text.svg-ink').all_inner_texts()==keys
+                assert page.locator('.signature .radar text.svg-ink').all_text_contents()==keys, (mode,keys,page.locator('.signature .radar text.svg-ink').all_text_contents())
                 assert 'Scoring %' not in page.locator('.signature').inner_text() and 'Opposing clubs' not in page.locator('.signature').inner_text()
                 assert page.locator('.signature .radar text.svg-ink').filter(has_text='Active days').evaluate('(e)=>e.nextElementSibling.textContent')=='78'
                 if daily:
