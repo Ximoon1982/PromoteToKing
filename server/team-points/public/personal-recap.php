@@ -11,9 +11,10 @@ try{
     if((string)($_GET['y']??'2026')!=='2026')api_error(404,'EDITION_NOT_FOUND','Edition not available.');
     if($action==='view'){
         if($method!=='GET')api_error(405,'METHOD','GET required.');
-        $name=Metrics::key((string)($_GET['member']??''));
-        if(PreviewIsolation::active()){Auth::requireAdmin();if(session_status()===PHP_SESSION_ACTIVE)session_write_close();json_response(200,['ok'=>true,'preview'=>true,'recap'=>Comparison::apply(Metrics::open()->compute($name),Reference::cached())]);}
+        $requested=trim((string)($_GET['member']??''));
+        if(PreviewIsolation::active()){Auth::requireAdmin();$name=Metrics::key($requested!==''?$requested:OAuthSession::authenticatedUsername());if(session_status()===PHP_SESSION_ACTIVE)session_write_close();json_response(200,['ok'=>true,'preview'=>true,'recap'=>Comparison::apply(Metrics::open()->compute($name),Reference::cached())]);}
         $viewer=OAuthSession::authenticatedUsername();if($viewer==='')api_error(401,'LOGIN_REQUIRED','Sign in with Chess.com to see your recap.');
+        $name=Metrics::key($requested!==''?$requested:$viewer);
         if(!hash_equals($name,$viewer))api_error(403,'MEMBER_MISMATCH','This recap is available only to its member.');
         $m=Metrics::open();if(!$m->member($viewer))api_error(403,'MEMBER_REQUIRED','Current P2K membership required.');
         $store=new Store(FilesystemCache::runtimeRoot(p2k_tp_config()['storage']??[]).'/personal-recap/2026');

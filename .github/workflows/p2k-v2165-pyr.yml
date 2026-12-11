@@ -1,4 +1,4 @@
-name: Personal Year in Review and RFRI revision 2 qualification
+name: PYR revision 4 and RFRI revision 2 qualification
 on:
   push:
     branches: ['release/v2.16.5']
@@ -10,7 +10,9 @@ on:
       - 'assets/js/pages/match-creation-*.js'
       - 'assets/css/match-creation-analyzer.css'
       - 'tests/*recap_v2165*'
-      - 'tests/personal_recap_browser_v2165.cjs'
+      - 'tests/personal_recap_browser_v2165.py'
+      - 'tests/pyr4_short_url.php'
+      - 'tools/install-pyr4-short-url.php'
       - 'tests/*rfri_modal*'
       - 'tools/build-p2k-v2165-pyr.py'
       - '.github/workflows/p2k-v2165-pyr.yml'
@@ -30,6 +32,8 @@ jobs:
           php-version: '8.3'
           extensions: pdo_sqlite
           coverage: none
+      - name: Browser fixture dependency
+        run: python3 -m pip install playwright
       - name: PHP and JavaScript qualification
         run: |
           php -l server/team-points/src/PersonalRecap/Metrics.php
@@ -42,16 +46,19 @@ jobs:
           node tests/registration_forecast_v2165.cjs
           node tests/registration_forecast_browser_v2165.cjs
           node tests/rfri_modal_v2165.cjs
-          node tests/personal_recap_browser_v2165.cjs
+          php tests/pyr4_short_url.php
+          php tools/install-pyr4-short-url.php --check "$PWD"
+          python3 tests/personal_recap_browser_v2165.py
       - name: Guarded release candidate
         run: |
           python3 tools/build-p2k-v2165-pyr.py
-          php -r 'require "server/release-control/src/ReleaseSlotPolicy.php"; require "server/release-control/src/ReleaseCandidatePackage.php"; $m=(new \P2K\ReleaseControl\ReleaseCandidatePackage($argv[1]))->validate(); echo "PASS ".$m["release_id"].PHP_EOL;' dist/P2K_2.16.5_PYR3_RFRI2_RC
+          php -r 'require "server/release-control/src/ReleaseSlotPolicy.php"; require "server/release-control/src/ReleaseCandidatePackage.php"; $m=(new \P2K\ReleaseControl\ReleaseCandidatePackage($argv[1]))->validate(); echo "PASS ".$m["release_id"].PHP_EOL;' dist/P2K_2.16.5_PYR4_RFRI2_RC
       - uses: actions/upload-artifact@v6
         with:
-          name: P2K-2.16.5-PYR3-RFRI2-installer
+          name: P2K-2.16.5-PYR4-RFRI2-installer
           path: |
-            dist/P2K_2.16.5_PYR3_RFRI2_RC_*.zip
+            dist/P2K_2.16.5_PYR4_RFRI2_RC_*.zip
             dist/SHA256SUMS
+            dist/install-pyr4-short-url.php
           if-no-files-found: error
           retention-days: 14

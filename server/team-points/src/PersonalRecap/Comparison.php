@@ -4,7 +4,7 @@ namespace P2K\TeamPoints\PersonalRecap;
 final class Comparison {
     public static function values(array $r):array{
         $d=$r['daily'];$a=$r['arena'];
-        return ['activity'=>(float)$d['games'],'performance'=>$d['games']>=10?100*$d['points']/$d['games']:null,'league'=>(float)$d['league_games'],'arena'=>$a['undated_arenas']?null:(float)$a['points'],'consistency'=>(float)$d['active_days'],'diversity'=>(float)$d['opposing_clubs'],'daily_points'=>(float)$d['points']];
+        return ['activity'=>(float)$d['games'],'performance'=>$d['games']>=10?100*$d['points']/$d['games']:null,'league'=>(float)$d['league_games'],'arena'=>$a['undated_arenas']?null:(float)$a['points'],'consistency'=>(float)$d['active_days'],'diversity'=>(float)($d['started_clubs']??$d['opposing_clubs']),'daily_points'=>(float)$d['points']];
     }
     public static function reference(iterable $recaps):array{
         $axes=[];$count=0;foreach($recaps as $r){$count++;foreach(self::values($r) as $k=>$v)if($v!==null)$axes[$k][]=$v;}

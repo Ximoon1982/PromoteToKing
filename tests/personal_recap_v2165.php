@@ -5,8 +5,8 @@ require_once __DIR__.'/../server/shared/FilesystemCache.php';
 use P2K\TeamPoints\PersonalRecap\{Metrics,Store,Comparison,Reference};
 function check(bool $ok,string $m):void{if(!$ok)throw new RuntimeException($m);}
 $c=new PDO('sqlite::memory:');$a=new PDO('sqlite::memory:');foreach([$c,$a] as $db)$db->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);
-$c->exec("CREATE TABLE p2k_tp_members(club_slug TEXT,username_key TEXT,username TEXT,avatar_url TEXT,current_member INT);
-INSERT INTO p2k_tp_members VALUES('p2k','ximoon','ximoon',NULL,1),('p2k','former','former',NULL,0);
+$c->exec("CREATE TABLE p2k_tp_members(club_slug TEXT,username_key TEXT,username TEXT,avatar_url TEXT,current_member INT,joined_at TEXT);
+INSERT INTO p2k_tp_members VALUES('p2k','ximoon','ximoon',NULL,1,'2024-01-15 10:00:00'),('p2k','former','former',NULL,0,'2024-01-01 00:00:00');
 CREATE TABLE p2k_miac_canonical_map(club_slug TEXT,username_key TEXT,canonical_username_key TEXT,conflict INT);
 INSERT INTO p2k_miac_canonical_map VALUES('p2k','ximoon','ximoon',0),('p2k','old','ximoon',0);
 CREATE TABLE p2k_tp_match_metadata(club_slug TEXT,match_id INT,match_name TEXT,opponent_slug TEXT,opponent_name TEXT,is_league INT,rules TEXT,board_count INT,end_time TEXT,result TEXT,is_void INT,status TEXT,start_time TEXT);
@@ -21,9 +21,13 @@ INSERT INTO p2k_tp_point_events VALUES
 CREATE TABLE p2k_tp_participations(club_slug TEXT,username_key TEXT,match_id INT,board_url TEXT);
 INSERT INTO p2k_tp_participations VALUES('p2k','ximoon',1,'https://api.chess.com/pub/match/1/1'),('p2k','old',1,'https://api.chess.com/pub/match/1/1'),('p2k','ximoon',2,'https://api.chess.com/pub/match/2/1'),('p2k','ximoon',3,'https://api.chess.com/pub/match/3/1'),('p2k','ximoon',4,'https://api.chess.com/pub/match/4/1'),('p2k','ximoon',5,'https://api.chess.com/pub/match/5/1');
 CREATE TABLE p2k_g_match_players(match_id INT,board_no INT,username_key TEXT,is_p2k INT);
-INSERT INTO p2k_g_match_players VALUES(1,1,'opponentplayer',0),(3,1,'opponent2',0),(4,1,'opponent3',0),(5,1,'oldopponent',0);");
+INSERT INTO p2k_g_match_players VALUES(1,1,'opponentplayer',0),(3,1,'opponent2',0),(4,1,'opponent3',0),(5,1,'oldopponent',0),(1,1,'old',1),(3,1,'ximoon',1),(4,1,'ximoon',1);
+CREATE TABLE p2k_g_matches(match_id INT,time_control TEXT,max_rating INT,max_rating_state TEXT,min_rating INT,rules TEXT,club_verified INT,verified_club_slug TEXT);
+INSERT INTO p2k_g_matches VALUES(1,'1/86400',1800,'capped',0,'chess',1,'p2k'),(3,'3 days/move',NULL,'open',0,'chess960',1,'p2k');
+CREATE TABLE p2k_g_games(match_id INT,board_no INT,game_url TEXT,start_epoch INT);
+INSERT INTO p2k_g_games VALUES(1,1,'game-a',1767225600),(3,1,'game-b',1796083200),(4,1,'carry-game',1767312000),(3,1,'unknown-start',NULL);");
 $a->exec("CREATE TABLE p2k_lr_attributions(club_slug TEXT,file_id INT,source_row_no INT,canonical_username_key TEXT,conflict INT);
-CREATE TABLE p2k_lr_source_rows(club_slug TEXT,file_id INT,source_row_no INT,score REAL,games INT,wins INT,draws INT,losses INT,rank_value INT,raw_username_key TEXT);
+CREATE TABLE p2k_lr_source_rows(club_slug TEXT,file_id INT,source_row_no INT,score REAL,games INT,wins INT,draws INT,losses INT,rank_value INT,raw_username_key TEXT,streak INT);
 CREATE TABLE p2k_lr_files(club_slug TEXT,id INT,status TEXT,effective_event_date TEXT,event_date_precision TEXT,arena_id INT,actual_event_date TEXT,uploaded_at TEXT);
 INSERT INTO p2k_lr_files VALUES('p2k',1,'processed','2025-12-31','known',1,NULL,'2025-12-31'),('p2k',2,'processed','2026-12-10','known',2,NULL,'2026-12-10'),('p2k',3,'processed','2026-12-11','known',3,NULL,'2026-12-11'),('p2k',4,'processed','2026-11-30','upload-fallback',4,NULL,'2026-11-30'),('p2k',5,'processed','2026-12-12','upload-fallback',5,NULL,'2026-12-12'),('p2k',6,'processed',NULL,'upload-fallback',6,NULL,NULL);
 CREATE TABLE p2k_lr_arena_acquisition(club_slug TEXT,arena_id INT,event_date TEXT,date_precision TEXT,pairings_next_page INT,pairings_total_pages INT,game_count INT);
@@ -33,20 +37,34 @@ INSERT INTO p2k_lr_arena_games VALUES('p2k',5,'old','opponent1','1 - 0'),('p2k',
 CREATE TABLE p2k_lr_arena_players(club_slug TEXT,result_club_slug TEXT,arena_id INT,username_key TEXT,score REAL,wins INT,draws INT,losses INT,rank_value INT);
 INSERT INTO p2k_lr_arena_players VALUES('p2k','p2k',4,'ximoon',20,7,2,1,3),('p2k','p2k',2,'ximoon',15,99,0,0,1),('p2k','other',5,'ximoon',10,1,0,0,2);
 INSERT INTO p2k_lr_attributions VALUES('p2k',1,1,'ximoon',0),('p2k',2,1,'ximoon',0),('p2k',3,1,'ximoon',0),('p2k',4,1,'ximoon',0);
-INSERT INTO p2k_lr_source_rows VALUES('p2k',1,1,45,5,3,1,1,4,'old'),('p2k',2,1,15,7,5,1,1,2,'ximoon'),('p2k',3,1,70,7,5,1,1,1,'ximoon'),('p2k',4,1,20,NULL,NULL,NULL,NULL,NULL,'ximoon'),('p2k',5,1,10,NULL,NULL,NULL,NULL,NULL,'old'),('p2k',6,1,5,NULL,NULL,NULL,NULL,NULL,'ximoon');");
+INSERT INTO p2k_lr_source_rows VALUES('p2k',1,1,45,5,3,1,1,4,'old',2),('p2k',2,1,15,7,5,1,1,2,'ximoon',4),('p2k',3,1,70,7,5,1,1,1,'ximoon',5),('p2k',4,1,20,NULL,NULL,NULL,NULL,NULL,'ximoon',3),('p2k',5,1,10,NULL,NULL,NULL,NULL,NULL,'old',NULL),('p2k',6,1,5,NULL,NULL,NULL,NULL,NULL,'ximoon',NULL);
+CREATE TABLE p2k_an_achievement_unlocks(club_slug TEXT,username_key TEXT,achievement_key TEXT,earned_at TEXT,earned_at_precision TEXT);
+INSERT INTO p2k_an_achievement_unlocks VALUES('p2k','ximoon','live-rank-pawn','2026-11-30 00:00:00','mca-upload-fallback');");
 $m=new Metrics($c,$a,'p2k');$d=$m->compute('XIMOON');
 check($d['daily']['points']===1.5&&$d['daily']['games']===2,'UTC boundary/alias/void');
 check($d['daily']['rank_start']['points']===1.0&&$d['daily']['rank_end']['points']===2.5,'rank balance');
 check($d['daily']['matches']===1&&$d['daily']['matches_started']===2&&$d['daily']['matches_played']===3&&$d['daily']['matches_finished']===2&&$d['daily']['team_losses']===1&&$d['daily']['team_unknown']===1,'distinct participation and loss');
 check($d['daily']['unique_opponents']===3&&$d['daily']['opposing_clubs']===3&&$d['daily']['league_matches']===2&&$d['daily']['unclassified_matches']===1&&$d['daily']['largest_match']['boards']===180,'opponents and league');
-check($d['schema']===3&&$d['arena']['points']===45.0&&$d['arena']['rank_start']['points']===45.0&&$d['arena']['rank_end']['name']==='Live Pawn','arena cutoff, discovered date override, missing attribution alias and rank');
+check($d['schema']===4&&$d['arena']['points']===45.0&&$d['arena']['rank_start']['points']===45.0&&$d['arena']['rank_end']['name']==='Live Pawn','arena cutoff, discovered date override, missing attribution alias and rank');
 check($d['arena']['approximate_arenas']===1&&$d['arena']['approximate_points']===20.0&&$d['arena']['results_covered']===3&&$d['arena']['scraped_results_used']===1&&$d['arena']['pairing_results_used']===1&&$d['arena']['games']===19&&$d['arena']['wins']===13,'coverage, no duplicate WDL, scraped fallback');
 check($d['arena']['undated_arenas']===1&&$d['arena']['undated_points']===5.0&&$d['arena']['rank_end']['estimated']&&$d['arena']['rank_end']['verified_points']===70.0,'date precision and verified balance');
 check($d['activity']['daily']['2026-01-01']===1&&$d['activity']['arena']['2026-12-09']===1&&!isset($d['activity']['arena']['2026-11-30']),'daily calendar and precise arena days');
 $other=$d;$other['daily']['points']=0.5;$other['daily']['games']=1;$ref=Comparison::reference([$d,$other]);$comp=Comparison::apply($d,$ref)['comparison'];check($comp['axes']['daily_points']['percentile']===75.0&&$comp['axes']['performance']['percentile']===null&&$comp['axes']['arena']['percentile']===null,'cohort percentiles and missing axes');
 check($m->member('former')===null&&count($m->members())===1,'membership');
-check(!in_array(false,$d['checks'],true)&&count($d['checks'])>=12,'all recap invariants');
-$c->exec("INSERT INTO p2k_tp_members VALUES('p2k','second','second',NULL,1)");
+check(!in_array(false,$d['checks'],true)&&count($d['checks'])>=15,'all recap invariants');
+check($d['seniority']['joined']==='2024-01-15'&&$d['seniority']['years']===2&&$d['seniority']['months']===10&&$d['seniority']['days']===25&&$d['seniority']['rank']===1,'calendar seniority from real club joining date');
+check($d['daily']['league_started']===2&&$d['daily']['friendly_started']===0&&$d['daily']['league_finished']===1&&$d['daily']['league_team_losses']===1,'separate started league and finished team populations');
+check($d['daily']['formats']['rating_limit']===['U1800'=>1,'Open'=>1]&&$d['daily']['formats']['time_control']===['1 day/move'=>1,'3 days/move'=>1]&&$d['daily']['formats']['rules']===['Standard'=>1,'Chess960'=>1],'canonical match formats');
+check($d['daily']['games_started_recorded']===3&&$d['daily']['started_opponents']===2&&$d['daily']['started_clubs']===2&&$d['daily']['largest_started_match']['boards']===180,'actual game starts, started opposition only');
+check($d['daily']['ongoing_at_cutoff']===1&&$d['daily']['carried_in']===1,'cutoff status and carried-in match');
+check($d['arena']['best_streak']===4&&$d['arena']['streak_covered']===2&&$d['arena']['best_score']===20.0,'period-only reported arena streak');
+check($d['daily']['progression'][0]['points']===2.0&&end($d['daily']['progression'])['points']===2.5,'dated career history');
+check(count($d['arena']['milestones'])===1&&$d['arena']['milestones'][0]['achievement']&&$d['arena']['milestones'][0]['date']==='2026-11-30'&&$d['arena']['milestones'][0]['precision']==='mca-upload-fallback','rank achievement date and precision');
+$c->exec("INSERT INTO p2k_tp_members VALUES('p2k','tied','tied',NULL,1,'2024-01-15 11:00:00'),('p2k','older','older',NULL,1,'2024-01-02 00:00:00'),('p2k','missing','missing',NULL,1,NULL)");
+$sen=$m->compute('ximoon')['seniority'];check($sen['rank']===null&&$sen['known_rank']===2&&$sen['known_members']===3,'unknown dates must not imply exact rank, tied calendar day');
+$c->exec("DELETE FROM p2k_tp_members WHERE username_key IN ('tied','older','missing')");
+
+$c->exec("INSERT INTO p2k_tp_members VALUES('p2k','second','second',NULL,1,'2025-01-01 00:00:00')");
 $reference=(new Reference($c,$a,'p2k'))->build();$actual=Comparison::apply($d,$reference)['comparison'];
 check($reference['members']===2&&$reference['source']==='independent-club-reference'&&$actual['ready']&&$actual['axes']['daily_points']['percentile']===75.0&&$actual['axes']['diversity']['percentile']===75.0&&$actual['axes']['arena']['percentile']===null,'independent radar with no generated campaign');
 $c->exec("DELETE FROM p2k_tp_members WHERE username_key='second'");
@@ -54,7 +72,7 @@ $c->exec("DELETE FROM p2k_tp_members WHERE username_key='second'");
 try{Metrics::key('../outside');throw new RuntimeException('accepted path traversal');}catch(InvalidArgumentException){}
 $root=sys_get_temp_dir().'/pyr-'.bin2hex(random_bytes(6));$store=new Store($root);
 try{
-  file_put_contents($root.'/campaign.json',json_encode(['members'=>['ximoon'],'done'=>['ximoon'=>'yesterday'],'errors'=>[],'published'=>true]));file_put_contents($root.'/member-ximoon.json',json_encode(['schema'=>2]));check($store->get('ximoon')===null&&$store->status()['completed']===0&&!$store->status()['published'],'invalidate revision 2 without deleting cohort');
+  file_put_contents($root.'/campaign.json',json_encode(['members'=>['ximoon'],'done'=>['ximoon'=>'yesterday'],'errors'=>[],'published'=>true]));file_put_contents($root.'/member-ximoon.json',json_encode(['schema'=>3]));check($store->get('ximoon')===null&&$store->status()['completed']===0&&!$store->status()['published'],'invalidate revision 3 without deleting cohort');
   $store->record('ximoon');$store->record('XIMOON');check($store->views()['ximoon']['views']===2,'named access');
   if(gmdate('Y-m-d')>=Metrics::EXCLUSIVE){
     $s=$store->start($m->members());check($s['remaining']===1&&!$s['published'],'campaign');

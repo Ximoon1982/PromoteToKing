@@ -16,7 +16,7 @@ final class Reference {
         $start=Metrics::START.' 00:00:00';$end=Metrics::EXCLUSIVE.' 00:00:00';$club=$this->club;
         $alias=[];$members=[];
         foreach($this->query($this->core,'SELECT username_key,canonical_username_key FROM p2k_miac_canonical_map WHERE club_slug=? AND conflict=0',[$club]) as $r)$alias[$r['username_key']]=$r['canonical_username_key'];
-        foreach($this->query($this->core,'SELECT username_key FROM p2k_tp_members WHERE club_slug=? AND current_member=1',[$club]) as $r){$key=$alias[$r['username_key']]??$r['username_key'];$members[$key]=['daily'=>['games'=>0,'points'=>0.0,'league_games'=>0,'active_days'=>0,'opposing_clubs'=>0],'arena'=>['points'=>0.0,'undated_arenas'=>0]];}
+        foreach($this->query($this->core,'SELECT username_key FROM p2k_tp_members WHERE club_slug=? AND current_member=1',[$club]) as $r){$key=$alias[$r['username_key']]??$r['username_key'];$members[$key]=['daily'=>['games'=>0,'points'=>0.0,'league_games'=>0,'active_days'=>0,'opposing_clubs'=>0,'started_clubs'=>0],'arena'=>['points'=>0.0,'undated_arenas'=>0]];}
         if(!$members)throw new \RuntimeException('No current members for comparison.');
         $games="SELECT COALESCE(im.canonical_username_key,e.username_key) username_key,e.game_url,MIN(e.game_end_utc) at,MAX(e.points) points,MAX(COALESCE(m.is_league,0)) league,MIN(e.points) min_points
             FROM p2k_tp_point_events e LEFT JOIN p2k_miac_canonical_map im ON im.club_slug=e.club_slug AND im.username_key=e.username_key AND im.conflict=0
@@ -27,19 +27,18 @@ final class Reference {
             $k=$r['username_key'];if(!isset($members[$k]))continue;if((int)$r['conflicts']>0){unset($members[$k]);continue;}
             $members[$k]['daily']=array_replace($members[$k]['daily'],['games'=>(int)$r['games'],'points'=>(float)$r['points'],'league_games'=>(int)$r['league_games'],'active_days'=>(int)$r['active_days']]);
         }
-        $overlap=Metrics::overlapSql();
         $sql="SELECT username_key,COUNT(DISTINCT opponent_slug) clubs FROM (
           SELECT COALESCE(im.canonical_username_key,p.username_key) username_key,LOWER(m.opponent_slug) opponent_slug
           FROM p2k_tp_participations p JOIN p2k_tp_match_metadata m ON m.club_slug=p.club_slug AND m.match_id=p.match_id
           LEFT JOIN p2k_miac_canonical_map im ON im.club_slug=p.club_slug AND im.username_key=p.username_key AND im.conflict=0
-          WHERE p.club_slug=? AND $overlap AND m.opponent_slug IS NOT NULL AND m.opponent_slug<>''
+          WHERE p.club_slug=? AND m.is_void=0 AND m.status IN ('in_progress','finished') AND m.start_time>=? AND m.start_time<? AND m.opponent_slug IS NOT NULL AND m.opponent_slug<>''
           UNION
           SELECT COALESCE(im.canonical_username_key,e.username_key),LOWER(m.opponent_slug)
           FROM p2k_tp_point_events e JOIN p2k_tp_match_metadata m ON m.club_slug=e.club_slug AND m.match_id=e.match_id
           LEFT JOIN p2k_miac_canonical_map im ON im.club_slug=e.club_slug AND im.username_key=e.username_key AND im.conflict=0
-          WHERE e.club_slug=? AND e.game_end_utc>=? AND e.game_end_utc<? AND m.is_void=0 AND m.opponent_slug IS NOT NULL AND m.opponent_slug<>''
+          WHERE e.club_slug=? AND e.game_end_utc>=? AND e.game_end_utc<? AND m.is_void=0 AND m.start_time>=? AND m.start_time<? AND m.opponent_slug IS NOT NULL AND m.opponent_slug<>''
         ) y GROUP BY username_key";
-        foreach($this->query($this->core,$sql,[$club,$end,$start,$start,$club,$start,$end]) as $r)if(isset($members[$r['username_key']]))$members[$r['username_key']]['daily']['opposing_clubs']=(int)$r['clubs'];
+        foreach($this->query($this->core,$sql,[$club,$start,$end,$club,$start,$end,$start,$end]) as $r)if(isset($members[$r['username_key']]))$members[$r['username_key']]['daily']['started_clubs']=(int)$r['clubs'];
         $sql="SELECT COALESCE(a.canonical_username_key,r.raw_username_key) username_key,f.id,f.actual_event_date,f.effective_event_date,f.event_date_precision,f.uploaded_at,ac.event_date discovered_date,ac.date_precision discovered_precision,SUM(r.score) points
             FROM p2k_lr_source_rows r JOIN p2k_lr_files f ON f.club_slug=r.club_slug AND f.id=r.file_id
             LEFT JOIN p2k_lr_attributions a ON a.club_slug=r.club_slug AND a.file_id=r.file_id AND a.source_row_no=r.source_row_no

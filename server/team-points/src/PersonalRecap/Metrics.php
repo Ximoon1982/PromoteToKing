@@ -4,13 +4,13 @@ namespace P2K\TeamPoints\PersonalRecap;
 use PDO;
 use P2K\TeamPoints\{PublicReadDatabase,Repository,LiveRanksService};
 final class Metrics {
-    public const SCHEMA=3, YEAR=2026, START='2026-01-01', END='2026-12-10', EXCLUSIVE='2026-12-11';
+    public const SCHEMA=4, YEAR=2026, START='2026-01-01', END='2026-12-10', EXCLUSIVE='2026-12-11';
     public function __construct(private PDO $core,private PDO $analytics,private string $club){}
     public static function open():self{return new self(PublicReadDatabase::core(),PublicReadDatabase::analytics(),(string)\p2k_tp_config()['app']['club_slug']);}
     public static function key(string $name):string{$k=strtolower(trim($name));if(!preg_match('/^[a-z0-9_-]{1,80}$/D',$k))throw new \InvalidArgumentException('Invalid username.');return $k;}
     private function query(PDO $pdo,string $sql,array $args):array{$q=$pdo->prepare($sql);$q->execute($args);return $q->fetchAll(PDO::FETCH_ASSOC);}
     public function members():array{return $this->query($this->core,'SELECT username_key,username FROM p2k_tp_members WHERE club_slug=? AND current_member=1 ORDER BY username_key',[$this->club]);}
-    public function member(string $name):?array{return $this->query($this->core,'SELECT username_key,username,avatar_url FROM p2k_tp_members WHERE club_slug=? AND username_key=? AND current_member=1',[$this->club,self::key($name)])[0]??null;}
+    public function member(string $name):?array{return $this->query($this->core,'SELECT username_key,username,avatar_url,joined_at FROM p2k_tp_members WHERE club_slug=? AND username_key=? AND current_member=1',[$this->club,self::key($name)])[0]??null;}
     public static function rank(float $points,array $definitions,string $folder):array{
         $best=null;foreach($definitions as $r)if($points>=(float)$r['minimum']&&($best===null||$r['minimum']>$best['minimum']))$best=$r;
         return ['name'=>$best['name']??'Unranked','minimum'=>$best['minimum']??0,'maximum'=>$best['maximum']??null,'points'=>$points,'image'=>$best?'/assets/images/'.$folder.'/'.rawurlencode($best['framed_image']):null];
@@ -40,8 +40,55 @@ final class Metrics {
             'arena_games'=>$a['games']===$a['wins']+$a['draws']+$a['losses'],'arena_coverage'=>$a['results_covered']<=$a['arenas'],
             'monthly_arena_points'=>$near(array_sum(array_column($m,'arena_points')),$a['points']),
             'monthly_arenas'=>array_sum(array_column($m,'arenas'))===$a['arenas'],
-            'arena_rank_balance'=>$near($a['rank_start']['points']+$a['points'],$a['rank_end']['points'])];
+            'started_classes'=>$d['matches_started']===$d['league_started']+$d['friendly_started']+$d['unclassified_started'],'started_formats'=>count(array_filter($d['formats'],fn($v)=>array_sum($v)!==$d['matches_started']))===0,'league_team_outcomes'=>$d['league_finished']===$d['league_team_wins']+$d['league_team_draws']+$d['league_team_losses']+$d['league_team_unknown'],'arena_rank_balance'=>$near($a['rank_start']['points']+$a['points'],$a['rank_end']['points'])];
     }
+    private function seniority(array $member):array{
+        $date=substr((string)($member['joined_at']??''),0,10);
+        $end=new \DateTimeImmutable(self::END,new \DateTimeZone('UTC'));
+        $joined=\DateTimeImmutable::createFromFormat('!Y-m-d',$date,new \DateTimeZone('UTC'));
+        $valid=$joined&&$joined->format('Y-m-d')===$date&&$joined<=$end;
+        $rank=null;$known=0;$total=0;$older=0;
+        foreach($this->query($this->core,'SELECT joined_at FROM p2k_tp_members WHERE club_slug=? AND current_member=1',[$this->club]) as $r){$total++;$d=substr((string)$r['joined_at'],0,10);$dt=\DateTimeImmutable::createFromFormat('!Y-m-d',$d,new \DateTimeZone('UTC'));if(!$dt||$dt->format('Y-m-d')!==$d)continue;$known++;if($valid&&$d<$date)$older++;}
+        if(!$valid)return ['joined'=>($joined&&$joined->format('Y-m-d')===$date)?$date:null,'years'=>null,'months'=>null,'days'=>null,'rank'=>null,'known_members'=>$known,'members'=>$total];
+        $diff=$joined->diff($end);return ['joined'=>$date,'years'=>$diff->y,'months'=>$diff->m,'days'=>$diff->d,'rank'=>$known===$total?$older+1:null,'known_rank'=>$older+1,'known_members'=>$known,'members'=>$total];
+    }
+    private static function leagueName(string $name):string{return preg_match('/\b(1WL|TCMAC|KOTML|TMCL|WKCL|PCL|CW)\b/i',$name,$m)?strtoupper($m[1]):'Other league';}
+    private static function timeControl(?string $value):string{
+        $s=strtolower(trim((string)$value));if(preg_match('/^(\d+)\s*(?:d|days?)(?:\s*\/\s*move)?$/',$s,$m))return (int)$m[1].' day'.((int)$m[1]===1?'':'s').'/move';
+        // Chess.com published time_control daily notation is 1/<seconds>.
+        if(preg_match('~^1/(\d+)$~',$s,$m)&&(int)$m[1]>=86400&&(int)$m[1]%86400===0){$d=(int)$m[1]/86400;return $d.' day'.($d==1?'':'s').'/move';}
+        return $s===''?'Unknown':'Other';
+    }
+    private static function cap(array $r):string{
+        $state=$r['max_rating_state']??'unknown';$max=(int)($r['max_rating']??0);$min=(int)($r['min_rating']??0);
+        if($state==='capped'&&$max>0)return $min>0?$min.'–'.$max:'U'.$max;
+        if($state==='open')return $min>0?$min.'+':'Open';return 'Unknown';
+    }
+    private function startedDetails(array $matches,array $aliases):array{
+        $starts=[];$clubs=[];$leagues=[];$split=['time_control'=>[],'rating_limit'=>[],'rules'=>[]];$largest=null;$league=0;$friendly=0;$unknown=0;$opponents=[];$covered=[];$games=[];
+        foreach($matches as $id=>$r){$at=$r['start_time']??null;if(!$at||$at<self::START.' 00:00:00'||$at>=self::EXCLUSIVE.' 00:00:00')continue;$starts[(int)$id]=$r;if($r['opponent_slug'])$clubs[strtolower($r['opponent_slug'])]=true;if($r['is_league']===null)$unknown++;elseif((int)$r['is_league']===1){$league++;$label=self::leagueName((string)$r['match_name']);$leagues[$label]=($leagues[$label]??0)+1;}else $friendly++;
+            if((int)$r['board_count']>0&&($largest===null||(int)$r['board_count']>$largest['boards']))$largest=['name'=>$r['match_name'],'boards'=>(int)$r['board_count'],'url'=>'https://www.chess.com/club/matches/'.(int)$id];}
+        $facts=[];$marks=implode(',',array_fill(0,count($aliases),'?'));$start=strtotime(self::START.' UTC');$end=strtotime(self::EXCLUSIVE.' UTC');
+        foreach(array_chunk(array_keys($starts),100) as $ids){$q=implode(',',array_fill(0,count($ids),'?'));
+            foreach($this->query($this->core,"SELECT match_id,time_control,max_rating,max_rating_state,min_rating,rules FROM p2k_g_matches WHERE match_id IN ($q) AND club_verified=1 AND verified_club_slug=?",array_merge($ids,[$this->club])) as $r)$facts[(int)$r['match_id']]=$r;
+            foreach($this->query($this->core,"SELECT DISTINCT p.match_id,p.board_no,COALESCE(im.canonical_username_key,o.username_key) opponent FROM p2k_g_match_players p JOIN p2k_g_match_players o ON o.match_id=p.match_id AND o.board_no=p.board_no AND o.is_p2k=0 LEFT JOIN p2k_miac_canonical_map im ON im.club_slug=? AND im.username_key=o.username_key AND im.conflict=0 WHERE p.is_p2k=1 AND p.username_key IN ($marks) AND p.match_id IN ($q)",array_merge([$this->club],$aliases,$ids)) as $r){$opponents[strtolower($r['opponent'])]=true;$covered[(int)$r['match_id']]=true;}
+        }
+        // Actual game starts may occur in carried-in matches too; never assume two games per match.
+        foreach(array_chunk(array_keys($matches),100) as $ids){$q=implode(',',array_fill(0,count($ids),'?'));
+            foreach($this->query($this->core,"SELECT DISTINCT g.game_url FROM p2k_g_games g JOIN p2k_g_match_players p ON p.match_id=g.match_id AND p.board_no=g.board_no AND p.is_p2k=1 WHERE p.username_key IN ($marks) AND g.match_id IN ($q) AND g.start_epoch>=? AND g.start_epoch<?",array_merge($aliases,$ids,[$start,$end])) as $r)$games[$r['game_url']]=true;
+        }
+        foreach($starts as $id=>$r){$f=$facts[$id]??[];$rule=strtolower((string)($f['rules']??$r['rules']??''));$labels=['time_control'=>self::timeControl($f['time_control']??null),'rating_limit'=>self::cap($f),'rules'=>str_contains($rule,'960')?'Chess960':(in_array($rule,['chess','standard'],true)?'Standard':'Unknown')];foreach($labels as $k=>$label)$split[$k][$label]=($split[$k][$label]??0)+1;}
+        foreach($split as &$v)arsort($v);unset($v);arsort($leagues);
+        return ['league_started'=>$league,'friendly_started'=>$friendly,'unclassified_started'=>$unknown,'league_starts'=>$leagues,'formats'=>$split,'started_clubs'=>count($clubs),'started_opponents'=>count($opponents),'started_opponent_coverage'=>count($covered),'largest_started_match'=>$largest,'games_started_recorded'=>count($games)];
+    }
+    private function milestones(array $aliases,array $definitions,string $domain,array $progress,float $opening,float $closing,bool $estimated):array{
+        $marks=implode(',',array_fill(0,count($aliases),'?'));$prefix=$domain==='daily'?'daily-':'live-rank-';$by=[];
+        foreach($this->query($this->analytics,"SELECT achievement_key,earned_at,earned_at_precision FROM p2k_an_achievement_unlocks WHERE club_slug=? AND username_key IN ($marks) AND achievement_key LIKE ?",array_merge([$this->club],$aliases,[$prefix.'%'])) as $r){$d=substr((string)$r['earned_at'],0,10);if($d>=self::START&&$d<self::EXCLUSIVE&&!in_array($r['earned_at_precision'],['first-recorded','threshold-reconciled','tournament-pending'],true)){$k=$r['achievement_key'];if(!isset($by[$k])||$d<$by[$k]['date'])$by[$k]=['date'=>$d,'precision'=>$r['earned_at_precision']];}}
+        $out=[];foreach($definitions as $def){$threshold=(float)$def['minimum'];if($threshold<=$opening||$threshold>$closing)continue;$k=$prefix.($domain==='daily'?$def['key']:preg_replace('/^live_/','',$def['key']));$hit=$by[$k]??null;$date=null;foreach($progress as $point)if($point['points']>=$threshold){$date=$point['date'];break;}
+            $out[]=['name'=>$def['name'],'minimum'=>$threshold,'image'=>'/assets/images/'.($domain==='daily'?'ranks':'live-ranks').'/'.rawurlencode($def['framed_image']),'date'=>$hit['date']??$date,'precision'=>$hit['precision']??($estimated?'estimated':'point-history'),'achievement'=>!!$hit];}
+        usort($out,fn($a,$b)=>$a['minimum']<=>$b['minimum']);return $out;
+    }
+    private static function progression(array $increments,float $opening):array{ksort($increments);$p=$opening;$out=[];foreach($increments as $date=>$v){$p+=$v;$out[]=['date'=>$date,'points'=>$p];}return $out;}
     private static function monthGrid():array{$out=[];for($i=1;$i<=12;$i++)$out[sprintf('2026-%02d',$i)]=['daily_points'=>0.0,'daily_games'=>0,'arena_points'=>0.0,'arenas'=>0];return $out;}
     public function compute(string $name):array{
         $member=$this->member($name);if(!$member)throw new \InvalidArgumentException('Current member required.');
@@ -54,11 +101,11 @@ final class Metrics {
         if((int)$before[0]['conflicts']>0)throw new \RuntimeException('Conflicting opening-balance game events.');
         $events=$this->query($this->core,"SELECT e.game_url,e.game_end_utc,e.points,e.match_id,e.board_url,m.match_name,m.opponent_slug,m.opponent_name,m.is_league,m.rules,m.board_count,m.start_time,m.end_time,m.status,m.result FROM p2k_tp_point_events e LEFT JOIN p2k_tp_match_metadata m ON m.club_slug=e.club_slug AND m.match_id=e.match_id WHERE $where AND e.game_end_utc>=? AND e.game_end_utc<? ORDER BY e.game_end_utc,e.game_url",array_merge($args,[self::START.' 00:00:00',self::EXCLUSIVE.' 00:00:00']));
         $months=self::monthGrid();$daily=['points'=>0.0,'games'=>0,'wins'=>0,'draws'=>0,'losses'=>0,'matches'=>0,'matches_started'=>0,'matches_played'=>0,'matches_finished'=>0,'unclassified_matches'=>0,'team_unknown'=>0,'league_matches'=>0,'league_games'=>0,'league_points'=>0.0,'friendly_matches'=>0,'unique_opponents'=>null,'opposing_clubs'=>0,'active_days'=>0,'best_month'=>null,'largest_match'=>null,'team_wins'=>0,'team_draws'=>0,'team_losses'=>0,'chess960_games'=>0,'leagues'=>[]];
-        $seen=[];$matches=[];$clubs=[];$days=[];$boardPairs=[];$covered=[];$opponents=[];$league=[];
+        $seen=[];$matches=[];$clubs=[];$days=[];$dailyIncrements=[];$arenaIncrements=[];$boardPairs=[];$covered=[];$opponents=[];$league=[];
         foreach($events as $e){
             $url=(string)$e['game_url'];$p=(float)$e['points'];if(isset($seen[$url])){if($seen[$url]!==$p)throw new \RuntimeException('Conflicting period game events.');continue;}$seen[$url]=$p;
             if(!in_array($p,[0.0,0.5,1.0],true))throw new \RuntimeException('Invalid daily game score.');$daily['points']+=$p;$daily['games']++;$daily[$p===1.0?'wins':($p===0.5?'draws':'losses')]++;
-            $date=substr($e['game_end_utc'],0,10);$days[$date]=($days[$date]??0)+1;$month=substr($date,0,7);$months[$month]['daily_points']+=$p;$months[$month]['daily_games']++;
+            $date=substr($e['game_end_utc'],0,10);$days[$date]=($days[$date]??0)+1;$dailyIncrements[$date]=($dailyIncrements[$date]??0)+$p;$month=substr($date,0,7);$months[$month]['daily_points']+=$p;$months[$month]['daily_games']++;
             $id=(int)$e['match_id'];$matches[$id]=$e;
             if($e['opponent_slug'])$clubs[strtolower($e['opponent_slug'])]=true;
             if((int)$e['is_league']===1){$daily['league_games']++;$daily['league_points']+=$p;$label=preg_match('/\b(1WL|TCMAC|KOTML|TMCL|WKCL|PCL|CW)\b/i',(string)$e['match_name'],$m)?strtoupper($m[1]):'Other league';$league[$label]['games']=($league[$label]['games']??0)+1;$league[$label]['points']=($league[$label]['points']??0)+$p;$league[$label]['matches'][$id]=true;}
@@ -75,6 +122,7 @@ final class Metrics {
             $tuple=implode(',',array_fill(0,count($chunk),'(?,?)'));$flat=[];foreach($chunk as $x)array_push($flat,...$x);
             foreach($this->query($this->core,"SELECT mp.match_id,mp.board_no,COALESCE(im.canonical_username_key,mp.username_key) username_key FROM p2k_g_match_players mp LEFT JOIN p2k_miac_canonical_map im ON im.club_slug=? AND im.username_key=mp.username_key AND im.conflict=0 WHERE mp.is_p2k=0 AND (mp.match_id,mp.board_no) IN ($tuple)",array_merge([$this->club],$flat)) as $r){$opponents[strtolower($r['username_key'])]=true;$covered[$r['match_id'].':'.$r['board_no']]=true;}}
         $daily['unique_opponents']=count($opponents);$daily['opponent_boards_covered']=count($covered);$daily['opponent_boards_total']=count($boardPairs);
+        $daily['league_finished']=0;$daily['league_team_wins']=0;$daily['league_team_draws']=0;$daily['league_team_losses']=0;$daily['league_team_unknown']=0;$daily['ongoing_at_cutoff']=0;$daily['carried_in']=0;$daily['unknown_cutoff_status']=0;
         foreach($matches as $id=>$e){
             if($e['opponent_slug'])$clubs[strtolower($e['opponent_slug'])]=true;
             if($e['is_league']===null)$daily['unclassified_matches']++;
@@ -82,20 +130,23 @@ final class Metrics {
             else $daily['friendly_matches']++;
             $startTime=$e['start_time']??null;$endTime=$e['end_time']??null;
             if($startTime!==null&&$startTime>=self::START.' 00:00:00'&&$startTime<self::EXCLUSIVE.' 00:00:00')$daily['matches_started']++;
+            if($startTime&&$startTime<self::START.' 00:00:00')$daily['carried_in']++;
+            if($startTime&&$startTime<self::EXCLUSIVE.' 00:00:00'){if(($endTime&&$endTime>=self::EXCLUSIVE.' 00:00:00')||(($e['status']??null)==='in_progress'&&!$endTime))$daily['ongoing_at_cutoff']++;elseif(!$endTime)$daily['unknown_cutoff_status']++;}
             if(($e['status']??null)==='finished'&&$endTime!==null&&$endTime>=self::START.' 00:00:00'&&$endTime<self::EXCLUSIVE.' 00:00:00'){
-                $daily['matches_finished']++;$daily[match($e['result']){'win'=>'team_wins','draw'=>'team_draws','loss'=>'team_losses',default=>'team_unknown'}]++;
+                $daily['matches_finished']++;if((int)$e['is_league']===1){$daily['league_finished']++;$daily[match($e['result']){'win'=>'league_team_wins','draw'=>'league_team_draws','loss'=>'league_team_losses',default=>'league_team_unknown'}]++;}$daily[match($e['result']){'win'=>'team_wins','draw'=>'team_draws','loss'=>'team_losses',default=>'team_unknown'}]++;
             }
             if((int)$e['board_count']>0&&($daily['largest_match']===null||(int)$e['board_count']>$daily['largest_match']['boards']))$daily['largest_match']=['name'=>$e['match_name'],'boards'=>(int)$e['board_count'],'url'=>'https://www.chess.com/club/matches/'.(int)$id];
         }
+        $daily=array_replace($daily,$this->startedDetails($matches,$aliases));
         $daily['matches_played']=count($matches);$daily['opposing_clubs']=count($clubs);$daily['active_days']=count($days);
         foreach($league as $k=>$l)$daily['leagues'][]=['name'=>$k,'games'=>$l['games'],'points'=>$l['points'],'matches'=>count($l['matches'])];
         usort($daily['leagues'],fn($a,$b)=>$b['points']<=>$a['points']);
         $start=(float)$before[0]['points'];$daily['rank_start']=self::rank($start,Repository::dailyRankDefinitions(),'ranks');$daily['rank_end']=self::rank($start+$daily['points'],Repository::dailyRankDefinitions(),'ranks');
-        $arena=['points'=>0.0,'arenas'=>0,'games'=>0,'wins'=>0,'draws'=>0,'losses'=>0,'results_covered'=>0,'best_finish'=>null,'podiums'=>0,'best_score'=>null,'approximate_arenas'=>0,'approximate_points'=>0.0,'undated_arenas'=>0,'undated_points'=>0.0,'best_month'=>null,'scraped_results_used'=>0,'pairing_results_used'=>0];
+        $arena=['points'=>0.0,'arenas'=>0,'games'=>0,'wins'=>0,'draws'=>0,'losses'=>0,'results_covered'=>0,'best_finish'=>null,'podiums'=>0,'best_score'=>null,'approximate_arenas'=>0,'approximate_points'=>0.0,'undated_arenas'=>0,'undated_points'=>0.0,'best_month'=>null,'scraped_results_used'=>0,'pairing_results_used'=>0,'best_streak'=>null,'streak_covered'=>0];
         $marks=implode(',',array_fill(0,count($aliases),'?'));
         // Source scores remain authoritative. Match raw names only when attribution is absent;
         // never adopt a conflicting or differently attributed row.
-        $rows=$this->query($this->analytics,"SELECT f.id,f.arena_id,f.actual_event_date,f.effective_event_date,f.event_date_precision,f.uploaded_at,ac.event_date AS discovered_date,ac.date_precision AS discovered_precision,r.raw_username_key,r.score,r.games,r.wins,r.draws,r.losses,r.rank_value FROM p2k_lr_source_rows r JOIN p2k_lr_files f ON f.club_slug=r.club_slug AND f.id=r.file_id LEFT JOIN p2k_lr_attributions a ON a.club_slug=r.club_slug AND a.file_id=r.file_id AND a.source_row_no=r.source_row_no LEFT JOIN p2k_lr_arena_acquisition ac ON ac.club_slug=f.club_slug AND ac.arena_id=f.arena_id WHERE r.club_slug=? AND f.status='processed' AND ((a.conflict=0 AND a.canonical_username_key IN ($marks)) OR (a.source_row_no IS NULL AND r.raw_username_key IN ($marks))) ORDER BY f.id,r.source_row_no",array_merge([$this->club],$aliases,$aliases));
+        $rows=$this->query($this->analytics,"SELECT f.id,f.arena_id,f.actual_event_date,f.effective_event_date,f.event_date_precision,f.uploaded_at,ac.event_date AS discovered_date,ac.date_precision AS discovered_precision,r.raw_username_key,r.score,r.games,r.wins,r.draws,r.losses,r.rank_value,r.streak FROM p2k_lr_source_rows r JOIN p2k_lr_files f ON f.club_slug=r.club_slug AND f.id=r.file_id LEFT JOIN p2k_lr_attributions a ON a.club_slug=r.club_slug AND a.file_id=r.file_id AND a.source_row_no=r.source_row_no LEFT JOIN p2k_lr_arena_acquisition ac ON ac.club_slug=f.club_slug AND ac.arena_id=f.arena_id WHERE r.club_slug=? AND f.status='processed' AND ((a.conflict=0 AND a.canonical_username_key IN ($marks)) OR (a.source_row_no IS NULL AND r.raw_username_key IN ($marks))) ORDER BY f.id,r.source_row_no",array_merge([$this->club],$aliases,$aliases));
         $scraped=[];
         foreach($this->query($this->analytics,"SELECT arena_id,username_key,score,wins,draws,losses,rank_value FROM p2k_lr_arena_players WHERE club_slug=? AND result_club_slug=? AND username_key IN ($marks)",array_merge([$this->club,$this->club],$aliases)) as $r)$scraped[(int)$r['arena_id']][strtolower($r['username_key'])]=$r;
         // Use individual pairing records only for fully acquired pairings, and only
@@ -120,8 +171,8 @@ final class Metrics {
         $arenaBy=[];$arenaStart=0.0;$verifiedStart=0.0;$verifiedEnd=0.0;$uncertainCareer=0.0;$arenaDays=[];$used=[];
         foreach($rows as $r){
             [$date,$precise]=self::arenaDate($r);
-            $id=(int)$r['id'];$a=$arenaBy[$id]??['date'=>$date,'precise'=>$precise,'points'=>0.0,'games'=>0,'wins'=>0,'draws'=>0,'losses'=>0,'complete'=>true,'rank'=>null,'scraped'=>false,'pairings'=>false];
-            $a['points']+=(float)$r['score'];
+            $id=(int)$r['id'];$a=$arenaBy[$id]??['date'=>$date,'precise'=>$precise,'points'=>0.0,'games'=>0,'wins'=>0,'draws'=>0,'losses'=>0,'complete'=>true,'rank'=>null,'scraped'=>false,'pairings'=>false,'streak'=>null];
+            $a['points']+=(float)$r['score'];if($r['streak']!==null&&is_numeric($r['streak'])&&(int)$r['streak']>=0)$a['streak']=max($a['streak']??0,(int)$r['streak']);
             $raw=strtolower((string)$r['raw_username_key']);$arenaId=(int)$r['arena_id'];$alt=$scraped[$arenaId][$raw]??null;
             // Do not guess across renamed rows or use an unrelated club's results.
             // One complete result source per raw row; never add two WDL totals.
@@ -142,7 +193,7 @@ final class Metrics {
             if($date===''){$arena['undated_arenas']++;$arena['undated_points']+=$a['points'];continue;}
             if($date<self::START){$arenaStart+=$a['points'];if($a['precise']){$verifiedStart+=$a['points'];$verifiedEnd+=$a['points'];}continue;}
             if($date>=self::EXCLUSIVE)continue;
-            $arena['arenas']++;$arena['points']+=$a['points'];$month=substr($date,0,7);$months[$month]['arena_points']+=$a['points'];$months[$month]['arenas']++;
+            $arena['arenas']++;$arena['points']+=$a['points'];$arenaIncrements[$date]=($arenaIncrements[$date]??0)+$a['points'];if($a['streak']!==null){$arena['streak_covered']++;$arena['best_streak']=max($arena['best_streak']??0,$a['streak']);}$month=substr($date,0,7);$months[$month]['arena_points']+=$a['points'];$months[$month]['arenas']++;
             if($a['precise']){$verifiedEnd+=$a['points'];$arenaDays[$date]=($arenaDays[$date]??0)+1;}else{$arena['approximate_arenas']++;$arena['approximate_points']+=$a['points'];}
             if($a['complete']){$arena['results_covered']++;foreach(['games','wins','draws','losses'] as $k)$arena[$k]+=$a[$k];if($a['scraped'])$arena['scraped_results_used']++;if($a['pairings'])$arena['pairing_results_used']++;}
             if($a['rank']!==null){$arena['best_finish']=$arena['best_finish']===null?$a['rank']:min($arena['best_finish'],$a['rank']);if($a['rank']<=3)$arena['podiums']++;}
@@ -150,8 +201,11 @@ final class Metrics {
         }
         $arena['rank_start']=self::rank($arenaStart,LiveRanksService::thresholds(),'live-ranks');$arena['rank_end']=self::rank($arenaStart+$arena['points'],LiveRanksService::thresholds(),'live-ranks');
         foreach(['rank_start'=>$verifiedStart,'rank_end'=>$verifiedEnd] as $k=>$verified){$arena[$k]['verified_points']=$verified;$arena[$k]['estimated']=$uncertainCareer>0;$arena[$k]['uncertain_points']=$uncertainCareer;}
+        $daily['progression']=self::progression($dailyIncrements,$start);$arena['progression']=self::progression($arenaIncrements,$arenaStart);
+        $daily['milestones']=$this->milestones($aliases,Repository::dailyRankDefinitions(),'daily',$daily['progression'],$start,$start+$daily['points'],false);
+        $arena['milestones']=$this->milestones($aliases,LiveRanksService::thresholds(),'arena',$arena['progression'],$arenaStart,$arenaStart+$arena['points'],$uncertainCareer>0);
         foreach($months as $m=>$v){if($v['daily_points']>0&&($daily['best_month']===null||$v['daily_points']>$months[$daily['best_month']]['daily_points']))$daily['best_month']=$m;if($v['arena_points']>0&&($arena['best_month']===null||$v['arena_points']>$months[$arena['best_month']]['arena_points']))$arena['best_month']=$m;}
-        $recap=['schema'=>self::SCHEMA,'year'=>self::YEAR,'start'=>self::START,'end'=>self::END,'member'=>$member['username'],'avatar'=>$member['avatar_url']??null,'activity'=>['daily'=>$days,'arena'=>$arenaDays],'generated_at'=>gmdate(DATE_ATOM),'provisional'=>gmdate('Y-m-d')<self::EXCLUSIVE,'daily'=>$daily,'arena'=>$arena,'months'=>$months,'warnings'=>['Daily points and W/D/L use completed games. Matches played are verified board participations overlapping the period, plus completed-game evidence. Started and finished matches are separate subsets. League, friendly and unclassified matches sum to matches played. Team outcomes count matches finished in the period; unknown results remain unknown. Known opponents and club counts are lower bounds where metadata is incomplete. Arena totals use canonical processed scores and effective event dates (approximate dates are explicitly labelled); completely undated events are not assigned to a year. Game results use complete CSV, matched scraped results or fully acquired pairing records, without double counting. Heatmap arena days use verified dates only. Historical ranks are estimates when arena dates are uncertain. Late data can require regeneration.']];
+        $recap=['schema'=>self::SCHEMA,'year'=>self::YEAR,'start'=>self::START,'end'=>self::END,'member'=>$member['username'],'avatar'=>$member['avatar_url']??null,'seniority'=>$this->seniority($member),'activity'=>['daily'=>$days,'arena'=>$arenaDays],'generated_at'=>gmdate(DATE_ATOM),'provisional'=>gmdate('Y-m-d')<self::EXCLUSIVE,'daily'=>$daily,'arena'=>$arena,'months'=>$months,'warnings'=>['Daily points and W/D/L use completed games. Matches played are verified board participations overlapping the period, plus completed-game evidence. Started and finished matches are separate subsets. League, friendly and unclassified matches sum to matches played. Team outcomes count matches finished in the period; unknown results remain unknown. Known opponents and club counts are lower bounds where metadata is incomplete. Arena totals use canonical processed scores and effective event dates (approximate dates are explicitly labelled); completely undated events are not assigned to a year. Game results use complete CSV, matched scraped results or fully acquired pairing records, without double counting. Heatmap arena days use verified dates only. Historical ranks are estimates when arena dates are uncertain. Started-match charts use match start dates, recorded game starts use Green game start epochs, and unknown metadata is not inferred. Arena winning streak is the highest explicitly reported source CSV streak; coverage is shown. Seniority duration is at cutoff and rank is among current members with complete dates. Late data can require regeneration.']];
         $recap['checks']=self::check($recap);if(in_array(false,$recap['checks'],true))throw new \RuntimeException('Recap invariant failure: '.implode(', ',array_keys(array_filter($recap['checks'],static fn($v)=>!$v))));return $recap;
     }
 }
