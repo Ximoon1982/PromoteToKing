@@ -149,5 +149,43 @@ try{
   check($new['axes']['arenas']===array_fill(0,100,0)&&$new['axes']['consistency']===array_fill(0,100,2),'new axes built from saved data, inactive member excluded');
   check(!$repair->repairComparison()['comparison_pending'],'completed repair is idempotent');
 }finally{foreach(glob($repairRoot.'/*')?:[] as $f)unlink($f);if(is_file($repairRoot.'/.htaccess'))unlink($repairRoot.'/.htaccess');rmdir($repairRoot);}
+// PYR9: explicit departures, never infer departure from a generation error.
+$c->exec("INSERT INTO p2k_tp_members VALUES('p2k','former2','former2',NULL,0,'2024-01-01'),('p2k','old','old',NULL,0,'2024-01-01'),('p2k','conflicted','conflicted',NULL,0,'2024-01-01'),('p2k','active-error','active-error',NULL,1,'2024-01-01'),('p2k','former-done','former-done',NULL,0,'2024-01-01'),('other-club','missing','missing',NULL,0,'2024-01-01')");
+$c->exec("INSERT INTO p2k_miac_canonical_map VALUES('p2k','conflicted','conflicted',1)");
+check($m->confirmedDepartures(['former','former2','old','conflicted','active-error','missing'])===['former','former2'],'only explicit inactive roster rows; active alias, conflicts, missing and cross-club rows retained');
+$pubRoot=sys_get_temp_dir().'/pyr-publication-'.bin2hex(random_bytes(6));$pub=new Store($pubRoot);
+try{
+  $keys=[];$done=[];$hashes=[];
+  for($i=0;$i<101;$i++){$key=$i===100?'former-done':'success'.$i;$keys[]=$key;$done[$key]='saved';$recap=$dailyOnly;$recap['member']=$key;$path=$pubRoot.'/member-'.$key.'.json';file_put_contents($path,json_encode($recap));$hashes[$path]=hash_file('sha256',$path);}
+  $errors=array_fill_keys(['former','former2','active-error','missing','old','conflicted'],'Generation failed; retry after checking source availability.');
+  $all=array_merge($keys,array_keys($errors));$campaign=['schema'=>4,'members'=>$all,'done'=>$done,'errors'=>$errors,'published'=>false];
+  file_put_contents($pubRoot.'/campaign.json',json_encode($campaign));
+  // An old but revision-compatible reference must not satisfy the new gate.
+  file_put_contents($pubRoot.'/comparison.json',json_encode(Comparison::reference([$dailyOnly])));
+  file_put_contents($pubRoot.'/comparison-upgrade.json',json_encode(['identity'=>hash('sha256',json_encode([4,$all,$done],JSON_THROW_ON_ERROR)),'cursor'=>100,'reference'=>['schema'=>4,'revision'=>4,'members'=>999,'axes'=>[]]]));
+  $pub->record('success0');$viewsHash=hash_file('sha256',$pubRoot.'/views.json');
+  $initialHash=hash_file('sha256',$pubRoot.'/campaign.json');
+  $c->exec("UPDATE p2k_tp_members SET current_member=0 WHERE current_member=1");
+  $unavailable=false;try{$pub->excludeDeparted($m);}catch(RuntimeException $e){$unavailable=str_contains($e->getMessage(),'roster unavailable');}
+  check($unavailable&&hash_file('sha256',$pubRoot.'/campaign.json')===$initialHash,'unavailable roster is not a departure; campaign untouched');
+  $c->exec("UPDATE p2k_tp_members SET current_member=1 WHERE username_key IN ('ximoon','active-error')");
+  $state=$pub->excludeDeparted($m);
+  check($state['excluded_count']===2&&$state['completed']===101&&$state['failed']===4&&$state['remaining']===0&&$state['total']===105&&!$state['published'],'only two failed departures excluded');
+  check(array_keys($state['excluded'])===['former','former2']&&$state['excluded']['former']['reason']==='confirmed-departure'&&isset($state['excluded']['former']['previous_error'])&&in_array('former-done',$state['members'],true),'audit evidence retained, completed departed member untouched');
+  $blocked=false;try{$pub->publication(true);}catch(RuntimeException $e){$blocked=true;}check($blocked&&!$pub->status()['published'],'genuine errors still block publication');
+  $hash=hash_file('sha256',$pubRoot.'/campaign.json');check($pub->excludeDeparted($m)['excluded_count']===2&&hash_file('sha256',$pubRoot.'/campaign.json')===$hash,'repeat exclusion idempotent');
+  // Simulate resolving the four genuine errors, retaining their successful data.
+  $state=$pub->status();foreach(array_keys($state['errors']) as $key){$recap=$dailyOnly;$recap['member']=$key;file_put_contents($pubRoot.'/member-'.$key.'.json',json_encode($recap));$state['done'][$key]='resolved';unset($state['errors'][$key]);}
+  file_put_contents($pubRoot.'/campaign.json',json_encode($state));
+  check($pub->status()['comparison_pending']&&$pub->status()['comparison_cursor']===0,'stale same-revision reference and old partial checkpoint rejected after exclusion');
+  $blocked=false;try{$pub->publication(true);}catch(InvalidArgumentException $e){$blocked=str_contains($e->getMessage(),'comparison update');}check($blocked,'comparison qualification required before publish');
+  $state=$pub->repairComparison();check($state['comparison_pending']&&$state['comparison_cursor']===100,'bounded comparison rebuild');
+  $pub=new Store($pubRoot);$state=$pub->repairComparison();check(!$state['comparison_pending']&&$state['completed']===105&&$state['excluded_count']===2,'comparison resumes to adjusted population');
+  $ref=json_decode(file_get_contents($pubRoot.'/comparison.json'),true);check($ref['members']===105&&isset($ref['campaign_identity']),'qualified adjusted reference');
+  if(gmdate('Y-m-d')>=Metrics::EXCLUSIVE){check($pub->publication(true)['published'],'publication succeeds after true errors resolved and reference qualified');$blocked=false;try{$pub->excludeDeparted($m);}catch(InvalidArgumentException $e){$blocked=true;}check($blocked,'published campaign cannot be altered');}
+  foreach($hashes as $path=>$digest)check(hash_file('sha256',$path)===$digest,'successful recap unchanged');
+  check(hash_file('sha256',$pubRoot.'/views.json')===$viewsHash,'access history unchanged');
+}finally{foreach(glob($pubRoot.'/*')?:[] as $f)unlink($f);if(is_file($pubRoot.'/.htaccess'))unlink($pubRoot.'/.htaccess');rmdir($pubRoot);}
+echo "PASS PYR9 explicit departure evidence, audit, genuine error gate, stale reference rejection, bounded rebuild, publication and unchanged saved data\n";
 echo "PASS PYR8 grouped radar cohorts, day union, arena counts, independent-reference parity and resumable revision-4 upgrade; PYR7 regression guards\n";
 echo "PASS PYR: UTC boundaries, canonical aliases, void exclusion, rank reconstruction, member eligibility, arena precision, named access and checkpoint/publication guards\n";

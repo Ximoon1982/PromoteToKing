@@ -10,6 +10,28 @@ final class Metrics {
     public static function key(string $name):string{$k=strtolower(trim($name));if(!preg_match('/^[a-z0-9_-]{1,80}$/D',$k))throw new \InvalidArgumentException('Invalid username.');return $k;}
     private function query(PDO $pdo,string $sql,array $args):array{$q=$pdo->prepare($sql);$q->execute($args);return $q->fetchAll(PDO::FETCH_ASSOC);}
     public function members():array{return $this->query($this->core,'SELECT username_key,username FROM p2k_tp_members WHERE club_slug=? AND current_member=1 ORDER BY username_key',[$this->club]);}
+    /** Positive evidence of departure only. Missing rows, conflicting
+     * identities and active aliases must never be treated as departures. */
+    public function confirmedDepartures(array $keys):array{
+        if(!$keys)return [];
+        $roster=[];$active=0;
+        foreach($this->query($this->core,'SELECT username_key,current_member FROM p2k_tp_members WHERE club_slug=?',[$this->club]) as $r){
+            $roster[$r['username_key']]=$r['current_member'];if((string)$r['current_member']==='1')$active++;
+        }
+        if(!$active)throw new \RuntimeException('Current membership roster unavailable.');
+        $aliases=[];$conflicts=[];
+        foreach($this->query($this->core,'SELECT username_key,canonical_username_key,conflict FROM p2k_miac_canonical_map WHERE club_slug=?',[$this->club]) as $r){
+            if((int)$r['conflict']!==0){$conflicts[$r['username_key']]=true;$conflicts[$r['canonical_username_key']]=true;continue;}
+            $aliases[$r['username_key']]=$r['canonical_username_key'];
+        }
+        $activeIdentities=[];
+        foreach($roster as $key=>$current)if((string)$current==='1')$activeIdentities[$aliases[$key]??$key]=true;
+        $out=[];
+        foreach($keys as $key){$key=self::key((string)$key);$canonical=$aliases[$key]??$key;
+            if(isset($roster[$key])&&(string)$roster[$key]==='0'&&!isset($activeIdentities[$canonical])&&!isset($conflicts[$key])&&!isset($conflicts[$canonical]))$out[]=$key;
+        }
+        return $out;
+    }
     public function member(string $name):?array{return $this->query($this->core,'SELECT username_key,username,avatar_url,joined_at FROM p2k_tp_members WHERE club_slug=? AND username_key=? AND current_member=1',[$this->club,self::key($name)])[0]??null;}
     public static function rank(float $points,array $definitions,string $folder):array{
         $best=null;foreach($definitions as $r)if($points>=(float)$r['minimum']&&($best===null||$r['minimum']>$best['minimum']))$best=$r;
