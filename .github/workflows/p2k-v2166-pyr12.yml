@@ -29,8 +29,12 @@ jobs:
       - name: Browser mobile and desktop layout qualification
         run: |
           python3 -m pip install playwright
-          python3 -m playwright install --with-deps chromium
-          python3 tests/pyr12_mobile.py
+          if command -v google-chrome >/dev/null; then
+            VWE_CHROMIUM_EXECUTABLE="$(command -v google-chrome)" python3 tests/pyr12_mobile.py
+          else
+            python3 -m playwright install --with-deps chromium
+            python3 tests/pyr12_mobile.py
+          fi
       - uses: actions/download-artifact@v4
         with:
           name: P2K-2.16.6-PYR11-installer

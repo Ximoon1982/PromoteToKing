@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Actual admin page, mock status response; no live data or mutations."""
-import os
+import os,re
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
@@ -13,17 +13,14 @@ with sync_playwright() as pw:
     with pw.chromium.launch(args=["--no-sandbox"],**({"executable_path":os.environ["VWE_CHROMIUM_EXECUTABLE"]} if os.environ.get("VWE_CHROMIUM_EXECUTABLE") else {})) as browser:
         for width,theme in [(320,"light"),(360,"dark"),(390,"light"),(600,"dark"),(1024,"light")]:
             page=browser.new_page(viewport={"width":width,"height":800},color_scheme=theme)
-            page.add_init_script("window.P2K_TEAM_POINTS_CLIENT={endpointRequest:async()=>"+json.dumps(fixture)+"};")
-            def route(r):
-                path=r.request.url.split("?",1)[0].removeprefix("https://pyr.test")
-                if path in (HTML,CSS,SCRIPT):
-                    mime={HTML:"text/html",CSS:"text/css",SCRIPT:"application/javascript"}[path]
-                    r.fulfill(body=(ROOT/path[1:]).read_text(),content_type=mime)
-                elif path.endswith(".js"):r.fulfill(body="",content_type="application/javascript")
-                elif path.endswith(".css"):r.fulfill(body="",content_type="text/css")
-                else:r.fulfill(body="",content_type="text/html")
-            page.route("**/*",route)
-            page.goto("https://pyr.test"+HTML)
+            html=(ROOT/HTML[1:]).read_text()
+            html=re.sub(r'<script\b[^>]*>.*?</script>','',html,flags=re.S|re.I)
+            html=re.sub(r'<link\b[^>]*>','',html,flags=re.I)
+            html=html.replace('</head>','<style>'+(ROOT/CSS[1:]).read_text()+'</style></head>')
+            page.route("**/*",lambda r:r.abort())
+            page.set_content(html)
+            page.evaluate("data=>{window.P2K_TEAM_POINTS_CLIENT={endpointRequest:async()=>data}}",fixture)
+            page.add_script_tag(content=(ROOT/SCRIPT[1:]).read_text())
             page.locator("#visits tr").first.wait_for()
             assert page.locator("#visits tr").count()==2
             row=page.locator("#visits tr").first
@@ -40,7 +37,7 @@ with sync_playwright() as pw:
                     pageOverflow:document.documentElement.scrollWidth-document.documentElement.clientWidth};
             }""")
             if width<=820:
-                assert result["overflow"]<=1 and not result["clipped"],(width,result)
+                assert result["overflow"]<=1 and result["pageOverflow"]<=1 and not result["clipped"],(width,result)
                 assert result["display"]=="grid" and result["font"]>=16 and result["sameRow"] and result["datesFull"],(width,result)
                 assert result["label"]=='"Owner (signed in)"',(width,result)
             else:assert result["display"]=="table-row",(width,result)
