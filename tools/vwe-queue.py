@@ -190,9 +190,11 @@ def validate_widget(raw,job,w):
     require(meta.get("bytes")==len(b) and bool(meta.get("generated_at_utc")),"Invalid renderer metadata")
     if w=="competition": require(meta.get("complete_match_details") is True,"Incomplete competition data")
     if w in STANDALONE:
-        expected="public standings API" if w=="team-france-leaderboards" else "public cards API"
+        expected="public standings API" if w=="team-france-leaderboards" else "public video snapshot API"
         require(meta.get("source")==expected and all(video.get(k)==v and meta.get(k)==v for k,v in COLOR.items()),"Standalone source or color profile mismatch")
         require(1.96<=float(video["duration_seconds"])<=15.1 and all(meta.get(k)==video[k] for k in ("width","height","duration_seconds")),"Standalone video metadata mismatch")
+        require(bool(re.fullmatch(r"[a-f0-9]{64}",str(meta.get("source_projection_sha256","")))),"Missing standalone source projection identity")
+        if w!="team-france-leaderboards":require(meta.get("video_source_version")==1 and type(meta.get("selection_revision")) is int and meta["selection_revision"]>=0,"Unqualified standalone event snapshot")
         require(meta.get("layout",{}).get("overflow") is False and meta.get("layout",{}).get("clipped")==[],"Standalone layout not qualified")
     return files
 

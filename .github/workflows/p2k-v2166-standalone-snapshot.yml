@@ -1,0 +1,30 @@
+name: Standalone VWE cache-only renderer cutover qualification
+on:
+  push:
+    branches: ['release/v2.16.5']
+    paths:
+      - 'tools/generate-standalone-club-videos.py'
+      - 'tools/test-vwe-standalone-snapshot-render.py'
+      - '.github/workflows/p2k-v2166-standalone-snapshot.yml'
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: pdo_sqlite,curl
+          coverage: none
+      - name: Verify actual PHP cache-only endpoints and projections
+        run: |
+          php tests/vwe_standalone_source_v2165.php
+          python3 tools/test-vwe-standalone-sources.py
+          python3 -m py_compile tools/vwe-*.py tools/generate-standalone-club-videos.py
+      - name: Prepare renderer
+        run: bash tools/vwe-prepare-renderer.sh
+      - name: Check renderer against deterministic snapshots and render all three widgets
+        run: python3 tools/test-vwe-standalone-snapshot-render.py

@@ -153,9 +153,13 @@ def main():
                 if widget == "competition" and details.get("complete_match_details") is not True:
                     raise ValueError("Incomplete competition data")
                 if widget in STANDALONE:
-                    expected = "public standings API" if widget == "team-france-leaderboards" else "public cards API"
+                    expected = "public standings API" if widget == "team-france-leaderboards" else "public video snapshot API"
                     if details.get("source") != expected or any(details.get(k) != validated[k] for k in ("width","height","duration_seconds",*COLOR)):
                         raise ValueError("Standalone source/format metadata mismatch")
+                    if not re.fullmatch(r"[a-f0-9]{64}",str(details.get("source_projection_sha256",""))):
+                        raise ValueError("Missing standalone source projection identity")
+                    if widget != "team-france-leaderboards" and (details.get("video_source_version") != 1 or type(details.get("selection_revision")) is not int or details["selection_revision"]<0):
+                        raise ValueError("Unqualified standalone event snapshot")
                     if details.get("layout",{}).get("overflow") is not False or details.get("layout",{}).get("clipped") != []:
                         raise ValueError("Unqualified standalone layout")
                 if not details.get("generated_at_utc"):

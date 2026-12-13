@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Isolated v2.16.5 video prototypes; no publication or scheduler mutation."""
+"""Standalone video renderer using the cache-only public snapshot contract."""
 import argparse, html, importlib.util, io, json, os, re, subprocess, tempfile, time
 from pathlib import Path
 from datetime import datetime, timezone
@@ -13,6 +13,8 @@ CLUBS={"team-france-events":("TeamFrance","team-france",True),"tgp-events":("TGP
 IDS=[*CLUBS,"team-france-leaderboards"]
 spec=importlib.util.spec_from_file_location("anim",ROOT/"tools/generate-club-progress-video.py")
 anim=importlib.util.module_from_spec(spec);spec.loader.exec_module(anim)
+spec=importlib.util.spec_from_file_location("sources",ROOT/"tools/vwe-sources.py")
+sources=importlib.util.module_from_spec(spec);spec.loader.exec_module(sources)
 
 def require(condition,message):
     if not condition:raise ValueError(message)
@@ -72,16 +74,22 @@ def fixture_events(slug):
     now=int(time.time())
     def match(i,live=False):
         return {"matchId":str(i),"startTime":now+7200+i*60,"status":"registered","name":"Fixture","category":"league" if i%2 else "friendly","leagueAcronyms":["1WL"] if i%2 else [],"opponentName":"Fixture opponent "+str(i),"opponentLogo":"","urgent":i%2==1,"time_control":"5+3" if live else "1/259200","settings":{"min_rating":0,"max_rating":1800,"min_team_players":2},"ourTeam":{"players":[{"rating":1500}]},"opponentTeam":{"players":[{"rating":1500},{"rating":1400}]}}
-    return {"ok":True,"teamSlug":slug,"layout":{"arenaRows":2,"liveRows":2,"dailyRows":3},"cards":[match(i) for i in range(1,7)],"liveCards":[match(i,True) for i in range(11,15)],"arenas":[{"active":True,"name":"Fixture arena","link":"https://www.chess.com/tournament/live/arena/fixture"+str(i),"startAt":datetime.fromtimestamp(now+1800+i*3600,timezone.utc).isoformat(),"durationMinutes":60,"duration":"60 min","timeControl":"5+0"} for i in range(4)]}
+    return {"ok":True,"videoSourceVersion":1,"selectionRevision":1,"teamSlug":slug,"layout":{"arenaRows":2,"liveRows":2,"dailyRows":3},"cards":[match(i) for i in range(1,7)],"liveCards":[match(i,True) for i in range(11,15)],"arenas":[{"active":True,"name":"Fixture arena","link":"https://www.chess.com/tournament/live/arena/fixture"+str(i),"startAt":datetime.fromtimestamp(now+1800+i*3600,timezone.utc).isoformat(),"durationMinutes":60,"duration":"60 min","timeControl":"5+0"} for i in range(4)]}
+
+def event_snapshot(context,widget,fixture,now):
+    folder,slug,fr=CLUBS[widget]
+    data=fixture_events(slug) if fixture else source(context,"/"+folder+"/Widget/api.php?action=video-source")
+    project,phase,boundary=sources.standalone_event_projection(data,slug,now)
+    require(type(data.get("selectionRevision")) is int and data["selectionRevision"]>=0,"Missing snapshot revision")
+    return data,sources.digest(project)
 
 def event_page(page,context,widget,fixture):
     folder,slug,fr=CLUBS[widget]
-    data=fixture_events(slug) if fixture else source(context,"/"+folder+"/Widget/api.php?action=cards")
-    require(data.get("teamSlug")==slug,"Wrong club source")
+    now=time.time()
+    data,projection_sha=event_snapshot(context,widget,fixture,now)
     for key in ("cards","liveCards","arenas"):
         require(isinstance(data.get(key),list),"Missing "+key)
     require(isinstance(data.get("layout"),dict),"Missing layout")
-    now=time.time()
     ended={"in_progress","finished","completed","started","in progress","cancelled","canceled"}
     for kind in ("cards","liveCards"):
         selected=[]
@@ -146,13 +154,14 @@ def event_page(page,context,widget,fixture):
       document.querySelectorAll('.tgp-card').forEach(a=>a.removeAttribute('href'));
       return sections;
     }""",{"data":data,"fr":fr})
-    return {"source":"fixture" if fixture else "public cards API","sections":result,"timezone":"Europe/Paris" if fr else "UTC","snapshot_utc":datetime.fromtimestamp(now,timezone.utc).isoformat()}
+    return {"source":"fixture" if fixture else "public video snapshot API","source_projection_sha256":projection_sha,"video_source_version":1,"selection_revision":data["selectionRevision"],"sections":result,"timezone":"Europe/Paris" if fr else "UTC","snapshot_utc":datetime.fromtimestamp(now,timezone.utc).isoformat()}
 
 def fixture_board():
     return {"ok":True,"sections":{k:{"season":{"name":"Saison de test","id":i+1},"page":1,"total":10,"rows":[{"rank":n,"username":"FixtureLongUsername"+str(n),"events":20-n,"points":100-n/2,"avatar":""} for n in range(1,11)]} for i,k in enumerate(("daily","arena"))}}
 
 def board_page(page,context,fixture):
     data=fixture_board() if fixture else source(context,"/TeamFrance/Leaderboard/api.php?action=public&daily_expanded=1&arena_expanded=1")
+    projection_sha=sources.digest(sources.standalone_board_projection(data))
     inner='<main id="widget">'
     counts={}
     for k,title,unit in (("daily","Matchs en différé","match"),("arena","Arènes multiclubs","arène")):
@@ -174,7 +183,7 @@ def board_page(page,context,fixture):
     inner+='</main>'
     style=(ROOT/"TeamFrance/Leaderboard/assets/style.css").read_text()
     page.set_content(shell(True,'<div class="widget">'+inner+'</div>',style+CSS+BOARD_CSS))
-    return {"source":"fixture" if fixture else "public standings API","rows":counts,"source_updated":data.get("updated")}
+    return {"source":"fixture" if fixture else "public standings API","source_projection_sha256":projection_sha,"rows":counts,"source_updated":data.get("updated")}
 
 def encode(page,context,out,meta,started):
     # All media is decoded once from approved public hosts. No scripts,
