@@ -1,0 +1,40 @@
+name: P2K 2.16.6 cumulative corrective release candidate
+on:
+  push:
+    branches: ['release/v2.16.5']
+    paths:
+      - 'tools/build-p2k-v2166.py'
+      - '.github/workflows/p2k-v2166-release.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.16.5-PYR9-VWE-CC-installer
+          run-id: 49112279763
+          github-token: ${{ github.token }}
+          path: base
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite
+          coverage: none
+      - name: Build cumulative package and check exact Release Control upload
+        run: |
+          python3 tools/build-p2k-v2166.py base/P2K_2.16.5_PYR9_VWE_CC_RC_8630932ecdcb.zip
+          php tests/pyr6_release_zip.php dist/P2K_2.16.6_CORRECTIVE_RC_*.zip
+          (cd dist && sha256sum -c SHA256SUMS)
+        working-directory: .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.16.6-CORRECTIVE-installer
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
