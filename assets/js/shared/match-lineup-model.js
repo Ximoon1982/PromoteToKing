@@ -8,8 +8,8 @@
 
   function ratingBounds(match) {
     return {
-      minimum: numericSetting(match?.settings?.min_rating, 0),
-      maximum: numericSetting(match?.settings?.max_rating, Number.POSITIVE_INFINITY)
+      minimum: Math.max(0, numericSetting(match?.settings?.min_rating, 0)),
+      maximum: (() => { const n = numericSetting(match?.settings?.max_rating, Infinity); return n > 0 ? n : Infinity; })()
     };
   }
 

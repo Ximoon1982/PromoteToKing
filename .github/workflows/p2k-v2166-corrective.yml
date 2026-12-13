@@ -1,0 +1,25 @@
+name: P2K 2.16.6 corrective increment qualification
+on:
+  push:
+    branches: ['release/v2.16.5']
+    paths:
+      - 'assets/js/pages/find-match.js'
+      - 'assets/js/dashboard/match-assistant.js'
+      - 'assets/js/pages/analyze-match.js'
+      - 'assets/js/shared/recruitment-lineup-core.js'
+      - 'assets/js/shared/upcoming-analysis-core.js'
+      - 'tests/v2166_dac_rbc.cjs'
+      - '.github/workflows/p2k-v2166-corrective.yml'
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: DAC and RBC checks
+        run: |
+          for f in assets/js/pages/find-match.js assets/js/dashboard/match-assistant.js assets/js/pages/analyze-match.js assets/js/shared/recruitment-lineup-core.js assets/js/shared/upcoming-analysis-core.js assets/js/shared/match-lineup-model.js TeamFrance/MatchAnalyzer/assets/analyze-match.js TGP/MatchAnalyzer/assets/analyze-match.js; do node --check "$f"; done
+          node tests/v2166_dac_rbc.cjs
+          python3 tests/test_admin_priority_card.py
+          node tests/test_v2152_recruitment_portfolio_optimizer.js

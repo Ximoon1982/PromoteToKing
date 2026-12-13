@@ -74,9 +74,9 @@ const { state, byId, viewed, preservedURL, config, escapeHTML, number, setText, 
     } catch (_) { /* same-origin frame may still be loading */ }
     frame.style.height = `${Math.max(520, height)}px`;
   }
-  function recommendationError(message, { preserveExisting = false } = {}) {
+  function recommendationError(message, { preserveExisting = false, adminError = true } = {}) {
     const text = String(message || "Recommendation analysis unavailable.");
-    state.adminPriorityError = preserveExisting ? "" : text;
+    if (adminError) state.adminPriorityError = preserveExisting ? "" : text;
     renderAdminPriorityCard();
     const loading = byId("recommendationsLoading");
     if (loading) loading.hidden = true;
@@ -348,7 +348,7 @@ const { state, byId, viewed, preservedURL, config, escapeHTML, number, setText, 
     if (String(event.data.username || "").trim().toLowerCase() !== expectedUsername) return;
     const cached=!!event.data.cached,terminal=!!event.data.terminal,warning=String(event.data.warning||"").trim();
     const recommendations = Array.isArray(event.data.recommendations) ? event.data.recommendations.slice(0, 5) : [];
-    if (cached && recommendations.length) {
+    if (cached && (recommendations.length || event.data.adminQueue)) {
       state.recommendationFallbackVisible = true;
       state.adminPriorityData = event.data.adminQueue || state.adminPriorityData || null;
       state.adminPriorityError = "";
@@ -360,7 +360,7 @@ const { state, byId, viewed, preservedURL, config, escapeHTML, number, setText, 
       const list = byId("recommendationsList");
       list?.replaceChildren(...recommendations.map(recommendationCard));
       const empty = byId("recommendationsEmpty");
-      if (empty) empty.hidden = true;
+      if (empty) { empty.hidden = recommendations.length > 0; if (!recommendations.length) empty.textContent = "No personally eligible recommendation in the cached scan."; }
       setText("recommendationsSubtitle", warning || "Showing cached recommendations; refreshing live data.");
       if (!terminal) return;
       stopRecommendationTimer();
@@ -413,7 +413,7 @@ const { state, byId, viewed, preservedURL, config, escapeHTML, number, setText, 
     renderAdminPriorityCard();
     renderTeamIndicators(event.data.teamIndicators || null);
     if (!recommendations.length) {
-      recommendationError("The Match Assistant found no match matching its default recommended, unregistered and rating-eligible filters.");
+      recommendationError("The Match Assistant found no match matching its default recommended, unregistered and rating-eligible filters.", { adminError: false });
       return;
     }
     const list = byId("recommendationsList");

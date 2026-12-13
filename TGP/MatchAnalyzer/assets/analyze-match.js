@@ -1275,12 +1275,17 @@
     );
     const observedTopRating = Math.max(1800, selectedRatings[0] || 0, otherRatings[0] || 0);
     const maximumCandidateRating = Number.isFinite(bounds.maximum)
-      ? Math.min(3000, Math.floor(bounds.maximum / 25) * 25)
+      ? Math.min(3000, bounds.maximum)
       : Math.min(3000, Math.ceil((observedTopRating + 400) / 25) * 25);
-    const minimumCandidateRating = Math.min(
-      maximumCandidateRating,
-      Math.max(100, Math.ceil(bounds.minimum / 25) * 25)
-    );
+    const minimumCandidateRating = Math.max(100, bounds.minimum);
+    if (minimumCandidateRating > maximumCandidateRating) return {
+      needsRecruitment: false, feasible: false, isLeagueMatch, targetLabel,
+      summary: "No valid recruitment rating range can be modeled.",
+      detail: "Check the match rating restrictions."
+    };
+    const candidates = new Set([minimumCandidateRating, maximumCandidateRating]);
+    for (let r=Math.ceil(minimumCandidateRating/25)*25; r<=maximumCandidateRating; r+=25) candidates.add(r);
+    const candidateRatings = [...candidates].sort((a,b)=>a-b);
     const maximumRecruitCount = Math.max(
       missingForFullComparison,
       Math.min(
@@ -1294,7 +1299,7 @@
 
     let solution = null;
     for (let recruitCount = Math.max(1, missingForFullComparison); recruitCount <= maximumRecruitCount && !solution; recruitCount += 1) {
-      for (let candidateRating = minimumCandidateRating; candidateRating <= maximumCandidateRating; candidateRating += 25) {
+      for (const candidateRating of candidateRatings) {
         const projectedRatings = [
           ...selectedRatings,
           ...Array.from({ length: recruitCount }, () => candidateRating)
@@ -1324,7 +1329,7 @@
         isLeagueMatch,
         targetLabel,
         summary: `Recruit at least ${fallbackCount} of the strongest eligible player${fallbackCount === 1 ? "" : "s"} available for ${selectedName}.`,
-        detail: `Aim for ${targetLabel}. Players rated around ${maximumCandidateRating}+ would provide the strongest available improvement, although the target is not guaranteed by the current model.`
+        detail: `Aim for ${targetLabel}. Players rated around ${maximumCandidateRating}${Number.isFinite(bounds.maximum) ? ` (maximum modeled within the ${bounds.maximum} rating cap)` : "+"} would provide the strongest available improvement, although the target is not guaranteed by the current model.`
       };
     }
 
@@ -1334,7 +1339,7 @@
     const countText = `${solution.recruitCount} eligible player${solution.recruitCount === 1 ? "" : "s"}`;
     const ratingText = rangeMaximum > solution.candidateRating
       ? `${solution.candidateRating}–${Math.floor(rangeMaximum)}`
-      : `${solution.candidateRating}+`;
+      : String(solution.candidateRating);
 
     return {
       needsRecruitment: true,

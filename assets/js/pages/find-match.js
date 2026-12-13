@@ -80,7 +80,7 @@
       function persistDashboardCache(username) {
         if (!dashboardRecommendationMode || !processedCache || processedCache.cancelled || processedCache.pendingItems?.length || processedCache.failedCount) return;
         const snapshot = {
-          version: 1,
+          version: 2,
           savedAt: Date.now(),
           username: processedCache.username || username,
           usernameKey: processedCache.usernameKey || normalizeUsername(username),
@@ -105,7 +105,7 @@
           const raw = sessionStorage.getItem(dashboardCacheKey(username));
           if (!raw) return null;
           const snapshot = JSON.parse(raw);
-          if (!snapshot || snapshot.version !== 1 || Date.now() - Number(snapshot.savedAt || 0) > 30 * 60 * 1000) return null;
+          if (!snapshot || snapshot.version !== 2 || Date.now() - Number(snapshot.savedAt || 0) > 30 * 60 * 1000) return null;
           if (normalizeUsername(snapshot.usernameKey || snapshot.username) !== normalizeUsername(username)) return null;
           return snapshot;
         } catch (error) {
@@ -1102,7 +1102,7 @@
             const timestamp = matchStartTimestamp(item.entry?.match);
             return timestamp !== null && timestamp >= now && timestamp <= sevenDays;
           }).length,
-          priorityCalls: league.filter(item => item.entry?.recommendation?.recommended && item.entry?.unlocked).length
+          priorityCalls: league.filter(item => item.entry?.unlocked && (item.eligibleTarget > (item.entry?.recommendation?.eligiblePromotePlayers || 0) || item.registrationTarget > item.promoteCount)).length
         };
       }
 
@@ -1178,7 +1178,7 @@
           if (bounds) details.push(formatRatingRange(bounds));
           details.push(winProbability === null ? "win probability unavailable" : `P2K win probability ${Math.round(winProbability * 100)}%`);
           if (!details.length && lockable) details.push("Registration can be reviewed for locking");
-          const action = needsRecruitment ? "Recruit" : league && entry?.recommendation?.recommended ? "Analyze" : "Review";
+          const action = needsRecruitment ? "Recruit" : league ? "Analyze" : "Review";
           const urgency = hoursUntilStart === null ? 0 : Math.max(0, 72 - hoursUntilStart);
           const score = (tone === "bad" ? 300 : tone === "warn" ? 180 : 60)
             + (league ? 80 : 0)
@@ -1286,6 +1286,7 @@
           const nowTimestamp = Date.now() / 1000;
           const presetCutoff = nowTimestamp + 7 * 86400;
           const filteredMatches = processedCache.entries
+            .filter(entry => !entry.opponentExcluded)
             .filter(entry => matchesTypeSelection(entry.match, selectedType))
             .filter(entry => {
               if (dashboardPresetFilter === "next7") { const ts = matchStartTimestamp(entry.match); return ts !== null && ts >= nowTimestamp && ts <= presetCutoff; }
@@ -1323,7 +1324,13 @@
           return filteredMatches.length;
         } catch (error) {
           resultsBox.innerHTML = "";
-          setStatus(error?.message || "Unable to apply the selected filters.", "error");
+          const message = error?.message || "Unable to apply the selected filters.";
+          setStatus(message, "error");
+          // A personal rating/filter failure must not discard the club-wide scan.
+          if (dashboardRecommendationMode) {
+            dashboardRecommendationWarning = message;
+            postDashboardRecommendations([], processedCache.username, processedCache.failedCount);
+          }
           return null;
         }
       }
@@ -1462,7 +1469,7 @@
             const team = findPromoteToKingTeam(match);
             if (!team) return { skipped: true };
             const opponentTeam = findOpponentTeam(match, team);
-            if (userBelongsToTeamClub(opponentTeam, playerClubMemberships)) return { opponentExcluded: true };
+            const opponentExcluded = userBelongsToTeamClub(opponentTeam, playerClubMemberships);
             const registered = isUserRegistered(team, username);
             const rating = ratingForMatch(match, ratings);
             const bounds = getRatingBounds(match);
@@ -1472,8 +1479,8 @@
             const recommendation = evaluateRecommendation(
               match, team, username, recommendationRating, registered, bounds
             );
-            return { entry: {
-              match, team, rating, bounds, registered,
+            return { opponentExcluded, entry: {
+              match, team, rating, bounds, registered, opponentExcluded,
               unlocked: isTeamUnlocked(team),
               ratingEligible: isRatingEligible(rating, bounds),
               lineupSelected: recommendation.lineupSelected,
@@ -1618,7 +1625,7 @@
           const team = findPromoteToKingTeam(match);
           if (!team) return null;
           const opponentTeam = findOpponentTeam(match, team);
-          if (userBelongsToTeamClub(opponentTeam, processedCache.playerClubMemberships)) return null;
+          const opponentExcluded = userBelongsToTeamClub(opponentTeam, processedCache.playerClubMemberships);
           const registered = isUserRegistered(team, processedCache.username);
           const rating = ratingForMatch(match, processedCache.ratings);
           const bounds = getRatingBounds(match);
@@ -1629,7 +1636,7 @@
             match, team, processedCache.username, recommendationRating, registered, bounds
           );
           return {
-            match, team, rating, bounds, registered,
+            match, team, rating, bounds, registered, opponentExcluded,
             unlocked: isTeamUnlocked(team),
             ratingEligible: isRatingEligible(rating, bounds),
             lineupSelected: recommendation.lineupSelected,
@@ -1670,6 +1677,7 @@
               processedCache.entries.push(entry);
             }
           });
+          processedCache.opponentClubExcludedCount = processedCache.entries.filter(entry => entry.opponentExcluded).length;
           processedCache.failedItems = batch.failures.map(failure => failure.item);
           processedCache.pendingItems = batch.pending.map(entry => entry.item);
           processedCache.failedCount = processedCache.failedItems.length;

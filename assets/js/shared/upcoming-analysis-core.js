@@ -217,8 +217,8 @@
 
   function ratingBounds(match) {
     return {
-      minimum: numericSetting(match?.settings?.min_rating, 0),
-      maximum: numericSetting(match?.settings?.max_rating, Number.POSITIVE_INFINITY)
+      minimum: Math.max(0, numericSetting(match?.settings?.min_rating, 0)),
+      maximum: (() => { const n = numericSetting(match?.settings?.max_rating, Infinity); return n > 0 ? n : Infinity; })()
     };
   }
 
@@ -774,8 +774,10 @@
       })
       .map(bucket => ({
         ...bucket,
+        lower: bucket.lower === null && minimum === 0 ? null : Math.max(minimum, bucket.lower ?? 0),
+        upper: bucket.upper === null && !Number.isFinite(maximum) ? null : Math.min(maximum, bucket.upper ?? Infinity),
         rep: Math.max(minimum, Math.min(maximum, bucket.rep))
-      }));
+      })).filter(bucket => bucket.lower === null || bucket.upper === null || bucket.lower <= bucket.upper);
   }
 
   function portfolioCandidates(count, buckets) {
@@ -948,6 +950,7 @@
     }
 
     const buckets = recruitmentBuckets(bounds);
+    if (!buckets.length) return { actionable: false, needsRecruitment: false, feasible: false, isLeagueMatch, targetBoardCount, current, summary: "Invalid match rating limits.", detail: "No eligible recruitment portfolio can be modeled." };
     const maximumRecruitCount = Math.max(
       missingForFullComparison,
       Math.min(Math.max(1, targetBoardCount), 24)
@@ -1072,7 +1075,7 @@
       ? `up to ${display.upper}`
       : display.upper === null
         ? `${display.lower}+`
-        : `${display.lower}–${display.upper}`;
+        : display.lower === display.upper ? String(display.lower) : `${display.lower}–${display.upper}`;
     const targetLabel = targetLabelForTier(isLeagueMatch, targetTier, targetBoardCount);
     const relaxationDetail = targetTier >= 4
       ? ""
@@ -1248,10 +1251,10 @@
   function roundedRecruitmentRatingBounds(recommendation) {
     if (!recommendation) return { lower: null, upper: null };
     const lower = Number.isFinite(recommendation.minimumRating)
-      ? Math.floor(recommendation.minimumRating / 100) * 100
+      ? recommendation.minimumRating
       : null;
     const upper = Number.isFinite(recommendation.maximumRating)
-      ? Math.ceil(recommendation.maximumRating / 100) * 100
+      ? recommendation.maximumRating
       : null;
     return { lower, upper };
   }
@@ -1261,10 +1264,7 @@
 
     if (Number.isFinite(lower) && Number.isFinite(upper)) {
       if (lower < upper) return `rated ${lower}–${upper}`;
-      /* A collapsed range normally means that the match's upper rating cap
-         is also the recommended boundary. "Up to" reads more naturally
-         than a duplicated value such as 1800–1800. */
-      return `rated up to ${upper}`;
+      return `rated ${upper}`;
     }
     if (Number.isFinite(upper)) return `rated up to ${upper}`;
     if (Number.isFinite(lower)) return `rated ${lower} or above`;
@@ -2698,7 +2698,7 @@ ${MODE.includeCopy ? `            <button
   function recruitmentPlainTextRange(recommendation) {
     const { lower, upper } = roundedRecruitmentRatingBounds(recommendation);
     if (Number.isFinite(lower) && Number.isFinite(upper)) {
-      return lower < upper ? `${lower}–${upper}` : `up to ${upper}`;
+      return lower < upper ? `${lower}–${upper}` : String(upper);
     }
     if (Number.isFinite(upper)) return `up to ${upper}`;
     if (Number.isFinite(lower)) return `${lower} or above`;
