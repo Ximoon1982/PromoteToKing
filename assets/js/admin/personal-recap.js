@@ -13,7 +13,7 @@ function views(v){
     const totals=rows.reduce((sum,[,r])=>counts(r).map((n,i)=>n+sum[i]),[0,0,0,0,0]);
     $("reach").textContent=rows.length+" recaps viewed · "+totals[0]+" total views · "+totals[1]+" owner · "+totals[2]+" other signed in · "+totals[3]+" anonymous"+(totals[4]?" · "+totals[4]+" historical signed in*":"");
     $("visits").replaceChildren(...rows.sort((a,b)=>b[1].views-a[1].views).map(([name,r])=>{
-        const tr=document.createElement("tr");for(const value of [name,...counts(r),r.first,r.last]){const td=document.createElement("td");td.textContent=value;tr.append(td);}return tr;
+        const tr=document.createElement("tr");tr.role="row";const labels=["Member","Views","Owner (signed in)","Other signed in","Anonymous","Historical signed in*","First","Last"];for(const [i,value] of [name,...counts(r),r.first,r.last].entries()){const td=document.createElement("td");td.role="cell";td.textContent=value;td.setAttribute("data-label",labels[i]);tr.append(td);}return tr;
     }));
 }
 async function refresh(){const r=await api("status");previewMode=!!r.preview;generationOpen=!!r.generation_open;display(r.status);views(r.views);$("campaign").hidden=previewMode;$("tracking").hidden=previewMode;$("status").textContent=previewMode?"Candidate preview — your recap is computed read-only; publication and tracking disabled.":generationOpen?"Ready":"Preview available; campaign generation opens 11 December UTC.";}
