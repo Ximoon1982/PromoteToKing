@@ -76,7 +76,7 @@ namespace {
         check(request('',['member'=>'other'])[0]===200,'Other member sharing unaffected by spoofed body member');
         check(request('ximoon',$q,'POST',['public'=>true,'csrf'=>'csrf-test'],$h)[0]===200,'Owner re-enabled sharing');
         check(request('',['member'=>'ximoon'])[0]===200,'Public access restored');
-        $s=new Store($dir);$v=$s->views()['ximoon'];check($v['anonymous']===2&&$v['authenticated']===7&&$v['views']===9&&$v['first']==='legacy','Legacy views retained and access classes tracked');
+        $s=new Store($dir);$v=$s->views()['ximoon'];check($v['anonymous']===2&&$v['authenticated']===7&&$v['views']===9&&$v['owner']===6&&$v['other_authenticated']===1&&$v['historical_signed_in']===0&&$v['first']==='legacy','Legacy views retained and access classes tracked');
         check(hash_file('sha256',$dir.'/campaign.json')===$campaign&&hash_file('sha256',$dir.'/member-ximoon.json')===$recap&&hash_file('sha256',$dir.'/comparison.json')===$ref,'No regeneration or campaign/reference change');
         $s->publication(false);check(request('',['member'=>'ximoon'])[0]===404,'Unpublished data protected');
         echo "PASS PYR10 anonymous named view, owner-only opt-out, CSRF, preview guard, current membership, analytics, unchanged saved data and publication gate\n";

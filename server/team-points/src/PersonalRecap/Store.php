@@ -66,17 +66,34 @@ final class Store {
         if(!$s['published']||$s['comparison_pending']||!isset($s['done'][$key])||(!$owner&&!$this->isPublic($key)))return null;
         return $this->get($key);
     }
-    /** Count accesses by recap subject, not a list of anonymous visitor identities.
-     * Existing views were authenticated owner views; preserve them verbatim. */
+    /** Upgrade counters without guessing the identity of historical visitors.
+     * Before PYR10 the endpoint was owner-only; PYR10 combined signed-in visits.
+     * Keep the aggregate counters for readers from older releases and rollback. */
+    private static function classifyViews(array $r):array{
+        $total=(int)($r['views']??0);$anonymous=(int)($r['anonymous']??0);
+        $ownerOnly=!array_key_exists('authenticated',$r)&&!array_key_exists('anonymous',$r)&&!array_key_exists('owner',$r)&&!array_key_exists('other_authenticated',$r);
+        $owner=(int)($r['owner']??($ownerOnly?$total:0));
+        $other=(int)($r['other_authenticated']??0);
+        $historical=$total-$anonymous-$owner-$other;
+        if(min($total,$anonymous,$owner,$other,$historical)<0)throw new \RuntimeException('Inconsistent recap access counters.');
+        $r['views']=$total;$r['anonymous']=$anonymous;$r['owner']=$owner;
+        $r['other_authenticated']=$other;$r['historical_signed_in']=$historical;
+        $r['authenticated']=$total-$anonymous;
+        return $r;
+    }
+    /** Count a successful access against the recap owner, not the visitor. */
     public function record(string $member,?string $viewer=null):void{
-        $key=Metrics::key($member);$authenticated=$viewer===null||$viewer!=='';
-        $this->locked(function()use($key,$authenticated){
-            $s=$this->read('views')??[];$r=$s[$key]??['views'=>0,'first'=>gmdate(DATE_ATOM)];
-            $r['authenticated']=(int)($r['authenticated']??($r['views']??0)-(int)($r['anonymous']??0));
-            $r['anonymous']=(int)($r['anonymous']??0);
-            $r['views']++;$r[$authenticated?'authenticated':'anonymous']++;$r['last']=gmdate(DATE_ATOM);
+        $key=Metrics::key($member);
+        $category=$viewer===''?'anonymous':($viewer===null||hash_equals($key,Metrics::key($viewer))?'owner':'other_authenticated');
+        $this->locked(function()use($key,$category){
+            $s=$this->read('views')??[];$r=self::classifyViews($s[$key]??['views'=>0,'first'=>gmdate(DATE_ATOM)]);
+            $r['views']++;$r[$category]++;
+            if($category!=='anonymous')$r['authenticated']++;
+            $r['last']=gmdate(DATE_ATOM);
             $s[$key]=$r;$this->write('views',$s);
         },'views',true);
     }
-    public function views():array{return $this->read('views')??[];}
+    public function views():array{
+        return array_map([self::class,'classifyViews'],$this->read('views')??[]);
+    }
 }

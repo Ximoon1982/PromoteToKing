@@ -1,0 +1,15 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const src=fs.readFileSync('assets/js/admin/personal-recap.js','utf8');
+const start=src.indexOf('function views(v)'),end=src.indexOf('\nasync function refresh()',start);
+assert(start>=0&&end>start);
+const element=()=>({children:[],textContent:'',append(x){this.children.push(x)},replaceChildren(...xs){this.children=xs}});
+const nodes={reach:element(),visits:element()};
+const ctx={$:id=>nodes[id],document:{createElement:element}};vm.createContext(ctx);
+vm.runInContext(src.slice(start,end),ctx);
+ctx.views({legacy:{views:7,first:'a',last:'b'},mixed:{views:10,authenticated:6,anonymous:4,first:'c',last:'d'},fresh:{views:3,owner:1,other_authenticated:1,anonymous:1,historical_signed_in:0,first:'e',last:'f'}});
+assert.equal(nodes.reach.textContent,'3 recaps viewed · 20 total views · 8 owner · 1 other signed in · 5 anonymous · 6 historical signed in*');
+assert.deepEqual(nodes.visits.children[0].children.map(x=>x.textContent),['mixed',10,0,0,4,6,'c','d']);
+assert.equal(nodes.visits.children.length,3);
+ctx.views({});assert.equal(nodes.visits.children.length,0);
+assert(!nodes.reach.textContent.includes('historical signed in'));
+console.log('PASS PYR11 admin totals, columns, legacy rows, descending views and empty state');
