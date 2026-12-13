@@ -283,10 +283,11 @@ def reconcile_scheduled(q,state,cfg,now,allow_remote=True):
             with q.lock():
                 j=q.get(rid);r=j.get("dispatch_recovery") or {}
                 if (allow_remote and not checked and j["status"]=="blocked"
-                    and any(cfg[w]["mode"]=="enabled" for w in ws)
+                    and any(cfg[w]["mode"]=="enabled" or rows[w].get("recovery_requested") for w in ws)
                     and now>=r.get("next_check",0) and r.get("state")!="manual-review"):
                     if recoverable_dispatch(j):checked=True
                     j=reconcile_dispatch(q,j,now);r=j.get("dispatch_recovery") or {}
+                    for w in ws:rows[w].pop("recovery_requested",None)
         except (qmod.Network,OSError,KeyError,ValueError) as e:
             for w in ws:rows[w]["recovery"]={"state":"deferred","error":str(e)[:400]}
             continue

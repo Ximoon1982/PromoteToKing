@@ -41,7 +41,7 @@ namespace {
         $_GET=json_decode((string)getenv('PYR_QUERY'),true);$_SERVER['REQUEST_METHOD']=getenv('PYR_METHOD')?:'GET';
         $src=file_get_contents(__DIR__.'/../server/team-points/public/personal-recap.php');
         $src=preg_replace('/^require_once .*;\r?$/m','',$src,-1,$n);check($n===2,'Endpoint bootstrap changed');
-        eval('?>'.$src);exit;
+        eval(substr($src,5));exit;
     }
     $root=sys_get_temp_dir().'/pyr10-'.bin2hex(random_bytes(6));$dir=$root.'/personal-recap/2026';mkdir($dir,0700,true);
     $fixture=json_decode(file_get_contents(__DIR__.'/personal_recap_v2165_fixture.json'),true);
@@ -60,7 +60,7 @@ namespace {
     }
     try{
         check(request('')[0]===401,'Generic route still authenticates');
-        [$code,$v]=request('',['member'=>'XIMOON']);check($code===200&&!$v['sharing']['owner']&&$v['sharing']['public']&&!isset($v['recap']['checks'],$v['recap']['warnings']),'Public named link and no diagnostics');
+        [$code,$v]=request('',['member'=>'XIMOON']);check($code===200&&!$v['sharing']['owner']&&$v['sharing']['public']&&!array_key_exists('checks',$v['recap'])&&!array_key_exists('warnings',$v['recap']),'Public named link and no diagnostics');
         check(request('other',['member'=>'ximoon'])[0]===200,'Authenticated other viewer can view public');
         check(request('',['member'=>'former'])[0]===404,'Departed member unavailable');
         check(request('',['member'=>'missing'])[0]===404,'Missing member unavailable');

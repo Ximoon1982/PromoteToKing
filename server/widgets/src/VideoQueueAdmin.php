@@ -147,6 +147,7 @@ final class VideoQueueAdmin {
             if(($s['widgets'][$widget]['blocked_request']??null)!==$id)throw new \InvalidArgumentException('Blocked request changed; refresh status.');
             if(($s['widgets'][$widget]['recovery']['state']??null)==='manual-review')throw new \InvalidArgumentException('Original identity needs private operator review.');
             $s['widgets'][$widget]['next_check']=0;
+            $s['widgets'][$widget]['recovery_requested']=true;
             $tmp=tempnam($this->root,'.recovery-');if($tmp===false)throw new \RuntimeException('Recovery staging unavailable.');
             try{$data=json_encode($s,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";chmod($tmp,0600);
                 if(file_put_contents($tmp,$data,LOCK_EX)!==strlen($data)||!rename($tmp,$this->root.'/schedule-state.json'))throw new \RuntimeException('Unable to request recovery.');
