@@ -102,7 +102,7 @@ def run():
                     f.write(f"file '{shots[n]}'\nduration {(end-t)/1000:.6f}\n")
                 f.write(f"file '{shots[-1]}'\n")
             candidate=d/"candidate.mp4"
-            subprocess.run(["ffmpeg","-v","error","-y","-f","concat","-safe","0","-i",str(concat),"-t",str(duration/1000),"-r","25","-c:v","libx264","-preset","medium","-crf","19","-pix_fmt","yuv420p","-an","-movflags","+faststart",str(candidate)],check=True)
+            subprocess.run(["ffmpeg","-v","error","-y","-f","concat","-safe","0","-i",str(concat),"-t",str(duration/1000),"-r","25","-vf","scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709","-colorspace","bt709","-color_primaries","bt709","-color_trc","bt709","-color_range","tv","-c:v","libx264","-preset","medium","-crf","19","-pix_fmt","yuv420p","-an","-movflags","+faststart",str(candidate)],check=True)
             if candidate.stat().st_size<=LIMIT:break
         else:raise RuntimeError("Cannot encode within 2 MB at target quality")
         info=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_streams","-show_format","-of","json",str(candidate)]))

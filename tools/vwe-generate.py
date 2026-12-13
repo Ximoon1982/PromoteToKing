@@ -82,10 +82,11 @@ def validate_mp4(path, widget):
         raise ValueError("Unexpected Hall of Fame duration")
     result = {"bytes": size, "sha256": sha(path), "duration_seconds": duration,
             "width": s["width"], "height": s["height"], "codec": "h264", "fps": 25}
-    if widget in STANDALONE:
-        if not 1.96 <= duration <= 15.1 or any(s.get(k) != v for k,v in COLOR.items()):
-            raise ValueError("Invalid standalone video duration or color profile")
-        result.update(COLOR)
+    if any(s.get(k) != v for k,v in COLOR.items()):
+        raise ValueError("Invalid BT.709 limited-range video color profile")
+    if widget in STANDALONE and not 1.96 <= duration <= 15.1:
+        raise ValueError("Invalid standalone video duration")
+    result.update(COLOR)
     return result
 
 def selection(raw):

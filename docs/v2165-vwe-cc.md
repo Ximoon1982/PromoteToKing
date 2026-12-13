@@ -1,0 +1,7 @@
+# VWE-CC — colour qualification for existing P2K widgets
+
+Independent 2.16.5 maintenance increment on the existing PYR9 branch. The four P2K encoders use the same explicit RGB-to-BT.709 limited-range conversion and H.264 signaling as the qualified standalone club renderer. FFprobe must confirm matrix, primaries, transfer and range for every newly qualified video. Existing dimensions, frame timing, CRF, size limit, faststart, silent playback, queue/retention/publication settings and previous stored video files remain unchanged.
+
+The release package is a cumulative PYR9 overlay, accepted only on the exact PYR9 public build. It updates the immutable renderer marker, not the existing sealed worker implementation. Inherited scheduling fingerprints include the renderer SHA, so enabled widgets become due on normal checks and minimum-gap rules even when their data is unchanged. Existing blocked-dispatch review still applies. No standalone club cutover, autonomous dispatch recovery, public recap, DAC or RBC is part of this increment.
+
+After successful qualification, create and verify the immutable renderer ref vwe-render/<full source SHA> without moving any existing ref. Only then upload the installer, preview, and promote explicitly. Existing staged or published videos are not overwritten on promotion; subsequent qualified scheduled generations publish only if automatic publication is enabled. No SSH migration, database update or CRON change is required. Rollback restores the prior pinned renderer, and retained jobs preserve their original source identities.

@@ -1,0 +1,73 @@
+name: VWE-CC colour qualification and cumulative installer
+on:
+  push:
+    branches: ['release/v2.16.5']
+    paths: ['tools/generate-*-video.py','tools/vwe-generate.py','tools/test-vwe-color.py','tools/build-p2k-vwe-cc.py','.github/workflows/p2k-v2165-vwe-cc.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@v5
+        with:
+          path: ~/.cache/p2k-vwe/ffmpeg-8.1.4.tar.xz
+          key: vwe-ffmpeg-linux-x64-e832b4561680cc0980dbeac8f02c6dcdb5a1a5f97ae8f9ea689df280603bc826
+      - name: Prepare the production rendering toolchain
+        run: bash tools/vwe-prepare-renderer.sh
+      - name: Qualify all four actual encoder paths and negative cases
+        run: |
+          python3 -m py_compile tools/generate-*-video.py tools/vwe-generate.py tools/test-vwe-color.py tools/build-p2k-vwe-cc.py
+          python3 -u tools/test-vwe-color.py
+      - name: Render and independently qualify four real P2K widgets
+        run: python3 -u tools/vwe-generate.py --widgets club-progress,trophy-spotlight,hall-of-fame,competition --request-id vwe-cc-qualification --output vwe-cc-preview
+      - name: Verify the exact existing production queue accepts new qualified artifacts
+        run: |
+          git show 9c82d5bf2dad0142e67805adb312bc551d302bf0:tools/vwe-queue.py > /tmp/vwe-queue.py
+          python3 - <<'PY'
+          import importlib.util,io,json,zipfile
+          from pathlib import Path
+          s=importlib.util.spec_from_file_location("q","/tmp/vwe-queue.py");q=importlib.util.module_from_spec(s);s.loader.exec_module(q)
+          root=Path("vwe-cc-preview");report=json.loads((root/"report.json").read_text())
+          job={k:report[k] for k in ("request_id","source_head","run_id","run_attempt")}
+          job.update(widgets=report["requested_widgets"],conclusion="success",report=report)
+          def archive(files):
+              b=io.BytesIO()
+              with zipfile.ZipFile(b,"w",zipfile.ZIP_DEFLATED) as z:
+                  for f in files:z.write(f,f.name)
+              return b.getvalue()
+          assert q.parse_report(archive([root/"report.json"]),job)==report
+          for w in job["widgets"]:
+              assert q.validate_widget(archive(list((root/w).iterdir())),job,w)
+              print("PASS existing production queue",w)
+          PY
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48797510609
+          name: P2K-2.16.5-PYR9-AUTH1-RFRI2-installer
+          path: prior
+      - name: Build cumulative PYR9 and colour correction installer
+        run: |
+          python3 tools/build-p2k-vwe-cc.py prior/P2K_2.16.5_PYR9_AUTH1_RFRI2_RC_1f40852abed5.zip
+          python3 -m zipfile -e dist/P2K_2.16.5_PYR9_VWE_CC_RC_*.zip /tmp/vwe-cc-package
+          php -r 'require "server/release-control/src/ReleaseSlotPolicy.php"; require "server/release-control/src/ReleaseCandidatePackage.php"; $m=(new \P2K\ReleaseControl\ReleaseCandidatePackage($argv[1]))->validate(); echo "PASS ".$m["release_id"].PHP_EOL;' /tmp/vwe-cc-package/P2K_2.16.5_PYR9_VWE_CC_RC
+      - uses: actions/upload-artifact@v6
+        if: always() && hashFiles('vwe-cc-preview/report.json') != ''
+        with:
+          name: vwe-cc-preview
+          path: vwe-cc-preview/
+          retention-days: 7
+      - uses: actions/upload-artifact@v6
+        with:
+          name: P2K-2.16.5-PYR9-VWE-CC-installer
+          path: |
+            dist/P2K_2.16.5_PYR9_VWE_CC_RC_*.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7

@@ -115,7 +115,7 @@ def run():
         browser.close()
     with tempfile.TemporaryDirectory() as tmp:
         target=Path(tmp)/"video.mp4"
-        subprocess.run(["ffmpeg","-v","error","-y","-loop","1","-framerate","25","-i",str(png),"-t","2","-c:v","libx264","-preset","medium","-crf","18","-pix_fmt","yuv420p","-an","-movflags","+faststart",str(target)],check=True)
+        subprocess.run(["ffmpeg","-v","error","-y","-loop","1","-framerate","25","-i",str(png),"-t","2","-vf","scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709","-colorspace","bt709","-color_primaries","bt709","-color_trc","bt709","-color_range","tv","-c:v","libx264","-preset","medium","-crf","18","-pix_fmt","yuv420p","-an","-movflags","+faststart",str(target)],check=True)
         info=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_streams","-show_format","-of","json",str(target)]))
         streams=info["streams"];assert len(streams)==1 and streams[0]["codec_name"]=="h264" and (streams[0]["width"],streams[0]["height"])==(W*2,H*2)
         assert abs(float(info["format"]["duration"])-2)<.05 and target.stat().st_size<=2_000_000

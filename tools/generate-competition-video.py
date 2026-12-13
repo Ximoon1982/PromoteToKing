@@ -214,7 +214,7 @@ def render():
         def encode(step,crf):
             memo={};current=None
             candidate=d/"video.mp4"
-            proc=subprocess.Popen(["ffmpeg","-v","error","-y","-f","rawvideo","-pix_fmt","rgb24","-s",f"{W*2}x{H*2}","-r",str(FPS),"-i","-","-c:v","libx264","-preset","medium","-crf",str(crf),"-pix_fmt","yuv420p","-an","-movflags","+faststart",str(candidate)],stdin=subprocess.PIPE)
+            proc=subprocess.Popen(["ffmpeg","-v","error","-y","-f","rawvideo","-pix_fmt","rgb24","-s",f"{W*2}x{H*2}","-r",str(FPS),"-i","-","-vf","scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709","-colorspace","bt709","-color_primaries","bt709","-color_trc","bt709","-color_range","tv","-c:v","libx264","-preset","medium","-crf",str(crf),"-pix_fmt","yuv420p","-an","-movflags","+faststart",str(candidate)],stdin=subprocess.PIPE)
             def capture(cat,f):
                 nonlocal current
                 t=(f//step)*step*40
