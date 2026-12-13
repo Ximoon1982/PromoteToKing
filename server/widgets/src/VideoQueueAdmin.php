@@ -125,7 +125,7 @@ final class VideoQueueAdmin {
             foreach(self::WIDGETS as $w){
                 $row=$s['widgets'][$w]??[];
                 if(!is_array($row))throw new \RuntimeException('Invalid widget scheduling state.');
-                $widgets[$w]=array_intersect_key($row,array_flip(['last_check','next_check','decision','change','confidence','note','last_attempt','last_success','last_request','last_error','verification','blocked_request','publication']));
+                $widgets[$w]=array_intersect_key($row,array_flip(['last_check','next_check','decision','change','confidence','note','last_attempt','last_success','last_request','last_error','verification','blocked_request','publication','recovery','recovery_parent']));
             }
             return ['installed'=>true,'policies'=>$config,'publication_policies'=>$this->publicationConfig(),'widgets'=>$widgets,'at'=>$s['at']??null,
                 'activity'=>$s['activity']??null,'last_activity'=>$s['last_activity']??null];
@@ -134,6 +134,49 @@ final class VideoQueueAdmin {
             error_log('VWE schedule: '.$e->getMessage());
             return ['installed'=>true,'policies'=>[],'widgets'=>[],'error'=>'Scheduling state unavailable; inspect the private worker configuration.'];
         }
+    }
+    /** Request a worker recheck without bypassing the reconciliation interval,
+     * cooldown, or identity checks. No GitHub network call in the web process. */
+    public function requestRecovery(string $widget,string $id): array {
+        if(!$this->schedulerInstalled()||!in_array($widget,self::WIDGETS,true)||!self::validId($id))throw new \InvalidArgumentException('Invalid recovery request.');
+        $lock=fopen($this->root.'/schedule.lock','c');
+        if(!$lock)throw new \RuntimeException('Scheduling lock unavailable.');
+        if(!flock($lock,LOCK_EX|LOCK_NB)){fclose($lock);throw new \RuntimeException('Scheduling check running; retry shortly.');}
+        try{
+            $s=$this->read($this->root.'/schedule-state.json');
+            if(($s['widgets'][$widget]['blocked_request']??null)!==$id)throw new \InvalidArgumentException('Blocked request changed; refresh status.');
+            if(($s['widgets'][$widget]['recovery']['state']??null)==='manual-review')throw new \InvalidArgumentException('Original identity needs private operator review.');
+            $s['widgets'][$widget]['next_check']=0;
+            $tmp=tempnam($this->root,'.recovery-');if($tmp===false)throw new \RuntimeException('Recovery staging unavailable.');
+            try{$data=json_encode($s,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";chmod($tmp,0600);
+                if(file_put_contents($tmp,$data,LOCK_EX)!==strlen($data)||!rename($tmp,$this->root.'/schedule-state.json'))throw new \RuntimeException('Unable to request recovery.');
+            }finally{if(is_file($tmp))@unlink($tmp);}
+            return ['request_id'=>$id,'status'=>'recheck-requested'];
+        }finally{flock($lock,LOCK_UN);fclose($lock);}
+    }
+    public static function publicationHealth(array $schedule,array $published,int $now): array {
+        $rows=[];$overall='healthy';
+        if(empty($schedule['installed'])||!empty($schedule['error']))return ['state'=>'warning','detail'=>'Video scheduling status unavailable.','widgets'=>[]];
+        foreach(self::WIDGETS as $w){
+            $p=$schedule['policies'][$w]??[];$r=$schedule['widgets'][$w]??[];
+            $enabled=($p['mode']??'off')==='enabled'&&($schedule['publication_policies'][$w]??false);
+            $stamp=strtotime((string)($published[$w]['published_at']??''));$age=$stamp===false?null:max(0,$now-$stamp);
+            $state='healthy';$detail='No publication intervention required.';
+            if(!$enabled){$state='disabled';$detail='Scheduled automatic publication is off.';}
+            elseif(!empty($r['blocked_request'])){$state='critical';$detail='Uncertain dispatch · '.($r['recovery']['state']??'review pending');}
+            elseif($age===null){$state='warning';$detail='No qualified published video.';}
+            elseif(($p['max_minutes']??0)>0&&$age>60*($p['max_minutes']+($p['check_minutes']??5)+5)){
+                $state=$age>120*$p['max_minutes']?'critical':'warning';$detail='Publication overdue · '.(int)floor($age/60).' min old.';
+            }elseif(($r['decision']??'')==='source-error'||($r['publication']['status']??'')==='rejected'){
+                $state='warning';$detail='Source or qualification needs attention.';
+            }elseif(!empty($r['next_check'])&&$now>(float)$r['next_check']+max(300,60*($p['check_minutes']??5))){
+                $state='warning';$detail='Scheduled source check overdue.';
+            }
+            $rows[$w]=['state'=>$state,'detail'=>$detail,'age_seconds'=>$age];
+            if($state==='critical')$overall='critical';elseif($state==='warning'&&$overall==='healthy')$overall='warning';
+        }
+        $attention=array_keys(array_filter($rows,static fn($r)=>in_array($r['state'],['warning','critical'],true)));
+        return ['state'=>$overall,'detail'=>$attention?implode(', ',$attention).' needs attention.':'Enabled video publications healthy.','widgets'=>$rows];
     }
     public function setSchedule(string $widget,array $p): array {
         if(!$this->schedulerInstalled())throw new \RuntimeException('Scheduling worker not installed.');
@@ -192,7 +235,7 @@ final class VideoQueueAdmin {
             $rows[]=['request_id'=>$j['request_id'],'widgets'=>$j['widgets']??[],'status'=>$j['status']??'unknown',
                 'run_id'=>$j['run_id']??null,'remote_status'=>$j['remote_status']??null,'created_at'=>$j['created_at']??0,
                 'updated_at'=>$j['updated_at']??0,'next_at'=>$j['next_at']??0,'attempt'=>$j['attempt']??1,
-                'retry_of'=>$j['retry_of']??null,'errors'=>$j['errors']??0,'last_error'=>$j['last_error']??null,
+                'retry_of'=>$j['retry_of']??null,'errors'=>$j['errors']??0,'last_error'=>$j['last_error']??null,'dispatch_recovery'=>$j['dispatch_recovery']??null,
                 'widget_errors'=>$j['widget_errors']??[],'report_received'=>isset($j['report']),'staged'=>$staged,
                 'origin'=>isset($j['schedule'])?'scheduled':'manual','schedule_reasons'=>array_map(static fn($v)=>$v['reason']??'',is_array($j['schedule']??null)?$j['schedule']:[])];
         }
@@ -213,7 +256,7 @@ final class VideoQueueAdmin {
                     if($j['request_id']===$retry)$old=$j;
                     if(($j['retry_of']??null)===$retry)throw new \InvalidArgumentException('Retry already created.');
                 }
-                if(!$old||!in_array($old['status'],['failed','partial_failure'],true)||($old['attempt']??1)>=3)
+                if(!$old||!in_array($old['status'],['failed','partial_failure'],true)||($old['attempt']??1)>=3||($old['dispatch_recovery']['state']??null)==='absent-confirmed')
                     throw new \InvalidArgumentException('Request is not eligible for retry.');
                 $ws=array_values(array_diff($old['widgets'],array_keys($old['staged']??[])));
                 $attempt=(int)$old['attempt']+1;

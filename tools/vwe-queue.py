@@ -313,7 +313,7 @@ class Queue:
             if matches:
                 j["run_id"]=run_number(matches[0]["id"]);self.identify_run(j,matches[0]);j["status"]="running"
             elif time.time()-j["dispatch_started"]>600:
-                j["status"]="blocked";j["last_error"]="Dispatch uncertain; no automatic redispatch"
+                j["status"]="blocked";j["last_error"]="Dispatch uncertain; no automatic redispatch";j["dispatch_uncertain"]=True
             else: j["next_at"]=time.time()+30
         elif s=="running":
             r=self.api("/actions/runs/"+j["run_id"]);self.identify_run(j,r)
@@ -358,7 +358,9 @@ class Queue:
             j["errors"]+=1;j["last_error"]=str(e)[:800]
             j["next_at"]=time.time()+min(300,15*2**min(j["errors"],4))
             if j["errors"]>=5:
-                if j["status"]=="dispatching": j["status"]="blocked"
+                if j["status"]=="dispatching":
+                    j["status"]="blocked"
+                    if not j.get("run_id"):j["dispatch_uncertain"]=True
                 elif j["status"]=="collecting" and "report" in j:
                     p=[w for w in j["widgets"] if w not in j["staged"] and w not in j["widget_errors"]]
                     if p: j["widget_errors"][p[0]]=j["last_error"];j["errors"]=0
@@ -394,7 +396,7 @@ def main():
             view(q.create(widgets(d["widgets"]),args.source_head,d["request_id"],d["workflow_run_id"]))
         elif args.cmd=="retry":
             j=q.get(args.request_id)
-            require(j["status"] in ("failed","partial_failure") and j["attempt"]<3,"Only failed requests can be retried (maximum 3 attempts)")
+            require(j["status"] in ("failed","partial_failure") and j["attempt"]<3 and j.get("dispatch_recovery",{}).get("state")!="absent-confirmed","Only failed requests not handled by dispatch recovery can be retried (maximum 3 attempts)")
             require(not any(x.get("retry_of")==j["request_id"] for x in q.all()),"Retry already created")
             ws=[w for w in j["widgets"] if w not in j["staged"]]
             view(q.create(ws,args.source_head,parent=j["request_id"],attempt=j["attempt"]+1))

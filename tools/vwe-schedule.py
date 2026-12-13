@@ -8,6 +8,8 @@ import json
 import os
 from pathlib import Path
 import time
+from datetime import datetime, timezone
+from urllib.parse import urlencode
 
 def imp(name):
     s=importlib.util.spec_from_file_location(name,Path(__file__).with_name(name+".py"))
@@ -197,6 +199,108 @@ def terminal(row,j,w):
         row["verify"]=None
         if j["status"]=="blocked":row["blocked_request"]=token
 
+# Dispatch reconciliation is separate from the active pump. An uncertain
+# request never occupies the queue for the extended recovery period.
+RECOVERY_INTERVAL=300
+RECOVERY_MIN_AGE=1200
+RECOVERY_CHECKS=3
+RECOVERY_LIMIT=3
+RECOVERY_COOLDOWN=3600
+
+def recoverable_dispatch(j):
+    return (j.get("status")=="blocked" and not j.get("run_id") and not j.get("staged")
+            and not j.get("report") and isinstance(j.get("dispatch_started"),(int,float))
+            and j["dispatch_started"]>0
+            and (j.get("dispatch_uncertain") is True
+                 or j.get("last_error")=="Dispatch uncertain; no automatic redispatch"
+                 or str(j.get("last_error","")).startswith(("GitHub API HTTP ","GitHub API transport failure:"))))
+
+def reconcile_dispatch(q,j,now):
+    """One bounded, read-only remote check. Never repeat the original POST."""
+    r=dict(j.get("dispatch_recovery") or {})
+    if r.get("state")=="manual-review" or now<r.get("next_check",0):return j
+    if not recoverable_dispatch(j):
+        r.update(state="manual-review",error="Original request identity or execution needs operator review.")
+        j["dispatch_recovery"]=r;q.save(j);return j
+    if now<j["dispatch_started"]:
+        r.update(state="manual-review",error="Invalid original dispatch time.")
+        j["dispatch_recovery"]=r;q.save(j);return j
+    # Search the original ref and whole dispatch time range. A truncated page,
+    # API error or missing count is never proof of absence.
+    start=datetime.fromtimestamp(max(0,j["dispatch_started"]-120),timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    end=datetime.fromtimestamp(now,timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    query=urlencode({"branch":qmod.dispatch_ref(j),"event":"workflow_dispatch","head_sha":j["source_head"],
+                     "created":start+".."+end,"per_page":100})
+    r.update(last_check=now,next_check=now+RECOVERY_INTERVAL)
+    try:
+        if q.github is None:q.github=pump.connect(q.root)
+        remote=q.api("/actions/workflows/"+qmod.WORKFLOW+"/runs?"+query)
+        runs=remote.get("workflow_runs")
+        if not isinstance(runs,list):raise qmod.Network("Incomplete GitHub run response")
+        matches=[x for x in runs if isinstance(x,dict) and x.get("display_title")=="VWE "+j["request_id"]]
+        if len(matches)>1:raise qmod.Invalid("Duplicate remote dispatch identities")
+        if matches:
+            original=dict(j);original["run_id"]=qmod.run_number(matches[0]["id"])
+            qmod.require(not any(x["request_id"]!=j["request_id"] and str(x.get("run_id"))==original["run_id"] for x in q.all()),"Run already tracked")
+            q.identify_run(original,matches[0],allow_settle=False)
+            original.update(status="running",next_at=0,errors=0)
+            original.pop("last_error",None)
+            r.update(state="run-recovered",run_id=original["run_id"],error=None,recovered_at=now)
+            original["dispatch_recovery"]=r;q.save(original);return original
+        if type(remote.get("total_count")) is not int or remote["total_count"]!=len(runs) or len(runs)>100:
+            raise qmod.Network("Run listing incomplete; absence not established")
+        r["successful_absence_checks"]=int(r.get("successful_absence_checks",0))+1
+        r.update(state="checking",error=None)
+        if r["successful_absence_checks"]>=RECOVERY_CHECKS and now-j["dispatch_started"]>=RECOVERY_MIN_AGE:
+            attempts=max([int(x.get("recovery_attempt",0)) for x in j.get("schedule",{}).values()] or [0])
+            if attempts>=RECOVERY_LIMIT and not r.get("cooldown_completed"):
+                if not r.get("cooldown_until"):
+                    r.update(state="cooldown",cooldown_until=now+RECOVERY_COOLDOWN,next_check=now+RECOVERY_COOLDOWN,successful_absence_checks=0)
+                else:
+                    # Three new successful checks are required after cooldown.
+                    r["cooldown_completed"]=True
+            if r.get("state")!="cooldown" and (attempts<RECOVERY_LIMIT or r.get("cooldown_completed")):
+                r.update(state="absent-confirmed",resolved_at=now,next_check=0,
+                         replacement_attempt=1 if r.get("cooldown_completed") else attempts+1)
+                j["status"]="failed";j["last_error"]="Original dispatch absent after qualified reconciliation; replacement may use a new request ID."
+    except (qmod.Network,OSError) as e:
+        r.update(state="deferred",successful_absence_checks=0,error=str(e)[:400])
+    except (qmod.Invalid,KeyError,ValueError,TypeError) as e:
+        r.update(state="manual-review",error=str(e)[:400])
+    j["dispatch_recovery"]=r;q.save(j);return j
+
+def reconcile_scheduled(q,state,cfg,now,allow_remote=True):
+    """Reconcile at most one remote request per cycle; recover persisted
+    transitions after an interruption, including shared widget requests."""
+    rows=state["widgets"];groups={}
+    for w in DEFAULTS:
+        row=rows.get(w,{})
+        if row.get("blocked_request"):
+            groups.setdefault(row["blocked_request"],[]).append(w)
+    checked=False
+    for rid,ws in groups.items():
+        try:
+            with q.lock():
+                j=q.get(rid);r=j.get("dispatch_recovery") or {}
+                if (allow_remote and not checked and j["status"]=="blocked"
+                    and any(cfg[w]["mode"]=="enabled" for w in ws)
+                    and now>=r.get("next_check",0) and r.get("state")!="manual-review"):
+                    if recoverable_dispatch(j):checked=True
+                    j=reconcile_dispatch(q,j,now);r=j.get("dispatch_recovery") or {}
+        except (qmod.Network,OSError,KeyError,ValueError) as e:
+            for w in ws:rows[w]["recovery"]={"state":"deferred","error":str(e)[:400]}
+            continue
+        for w in ws:
+            row=rows[w]
+            if r:row["recovery"]=dict(r)
+            if r.get("state")=="run-recovered":
+                row.pop("blocked_request",None);row.pop("settled_request",None);row["next_check"]=0
+                if j["status"] in qmod.TERMINAL:terminal(row,j,w)
+            elif r.get("state")=="absent-confirmed":
+                row.pop("blocked_request",None);row["next_check"]=0
+                row["recovery_parent"]=rid;row["recovery_attempt"]=r["replacement_attempt"]
+    return checked
+
 def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
     now=time.time() if now is None else now
     start=time.monotonic()
@@ -224,14 +328,16 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
                 if row.get("last_request")!=j["request_id"] and j["schedule"][w].get("publish") is True:
                     row["publication_bootstrap"]=False
                     if pub[w]:row["auto_publish"]=True
+                if row.get("recovery_parent") and j["schedule"][w].get("recovery_of")==row["recovery_parent"]:
+                    row.pop("recovery_parent",None)
+                    row.pop("recovery_attempt",None)
                 row["last_request"]=j["request_id"]
                 row["last_attempt"]=j["created_at"]
                 row["last_attempt_phase"]=j["schedule"][w].get("phase")
                 if j["schedule"][w].get("selection") is not None:row["last_attempt_selection"]=j["schedule"][w]["selection"]
                 if j["status"] in qmod.TERMINAL:terminal(row,j,w)
-            # A newer, verified manually staged video supersedes an ambiguous
-            # scheduled dispatch only with explicit administrative intervention;
-            # never redispatch an unresolved blocked job automatically.
+            # Extended recovery never repeats an unresolved POST; the
+            # scheduler will use a fresh request only after qualified absence.
             if row.get("mode")!=cfg[w]["mode"] and cfg[w]["mode"]=="observe":
                 for key in ("shadow_baseline","shadow_last_attempt","shadow_phase"):row.pop(key,None)
             row["mode"]=cfg[w]["mode"]
@@ -248,6 +354,10 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
             policy_hash=sources.digest(cfg[w])
             if row.get("policy_hash")!=policy_hash:
                 row["policy_hash"]=policy_hash;row["next_check"]=0
+        reconcile_scheduled(q,state,cfg,now,allow_remote=time.monotonic()-start<max(0,budget-2))
+        # A recovered run may now own the queue.
+        with q.lock():jobs=q.all()
+        active=[j for j in jobs if j["status"] in ACTIVE]
         due=[w for w in DEFAULTS if cfg[w]["mode"]!="off" and
              now>=state["widgets"][w].get("next_check",0)
              and not any(w in j["widgets"] for j in active)]
@@ -320,21 +430,25 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
                     bootstrap=bool(row.get("publication_bootstrap")) and pub[w] and p["mode"]=="enabled"
                     # Administrative selection changes bypass the ordinary
                     # cooldown once; failures still respect the normal gap.
-                    can_generate=age>=p["min_minutes"]*60 or phase_change or priority or bootstrap
+                    recovery_pending=bool(row.get("recovery_parent")) and p["mode"]=="enabled"
+                    can_generate=age>=p["min_minutes"]*60 or phase_change or priority or bootstrap or recovery_pending
                     if row.get("blocked_request"):
-                        row["decision"]="blocked-dispatch-review"
-                    elif not changed and not refresh and not priority and not bootstrap:
+                        recovery_state=row.get("recovery",{}).get("state")
+                        row["decision"]="blocked-dispatch-review" if recovery_state not in ("checking","deferred","cooldown") else "dispatch-recovery-"+recovery_state
+                    elif not changed and not refresh and not priority and not bootstrap and not recovery_pending:
                         row["decision"]="unchanged"
                     elif not can_generate:
                         row["decision"]="cooldown"
                         row["next_check"]=min(row["next_check"],last_attempt+p["min_minutes"]*60)
                     else:
-                        reason="administrative-selection-change" if priority else "publication-initial" if bootstrap else "arena-phase-transition" if phase_change else "initial" if not baseline else "content-changed" if changed else "maximum-refresh"
+                        reason="dispatch-recovery" if recovery_pending else "administrative-selection-change" if priority else "publication-initial" if bootstrap else "arena-phase-transition" if phase_change else "initial" if not baseline else "content-changed" if changed else "maximum-refresh"
                         row["decision"]="would-generate:"+reason if p["mode"]=="observe" else "due:"+reason
                         if p["mode"]=="enabled":ready[w]={"fingerprint":fp,"phase":obs.get("phase"),"reason":reason,
                             "publish":pub[w],"selection":selected if w=="competition" else None,"settings":current_settings,
                             "release":os.environ.get("P2K_VWE_PUBLIC_RELEASE")}
-                        else:
+                        if p["mode"]=="enabled" and recovery_pending:
+                            ready[w].update(recovery_of=row["recovery_parent"],recovery_attempt=row["recovery_attempt"])
+                        if p["mode"]!="enabled":
                             row.update(shadow_baseline=fp,shadow_last_attempt=now,shadow_phase=obs.get("phase"))
                             row.pop("priority_selection",None)
             except (sources.SourceError,KeyError,ValueError,TypeError,OSError) as e:
@@ -362,6 +476,8 @@ def schedule(q,budget=20,now=None,reader=None,observe=sources.observe):
                             row.update(last_request=request["request_id"],last_attempt=request["created_at"],
                                        last_attempt_phase=ready[w]["phase"],decision="queued:"+ready[w]["reason"])
                             row["publication_bootstrap"]=False
+                            if ready[w].get("recovery_of"):
+                                row.pop("recovery_parent",None);row.pop("recovery_attempt",None)
                             row.pop("priority_selection",None)
                             if ready[w].get("selection") is not None:row["last_attempt_selection"]=ready[w]["selection"]
                     else:
@@ -415,11 +531,14 @@ def retention_protections(jobs,schedule_state):
         rid=qmod.request_id(j["request_id"])
         qmod.require(j.get("status") in ACTIVE|qmod.TERMINAL and isinstance(j.get("staged"),dict)
                      and set(j["staged"])<=set(DEFAULTS),"Invalid job in retention inventory")
-        if j["status"] in ACTIVE or j["status"]=="blocked":whole.add(rid)
+        if j["status"] in ACTIVE or j["status"]=="blocked":
+            whole.add(rid)
+            for info in (j.get("schedule") or {}).values():
+                if info.get("recovery_of"):history.add(qmod.request_id(info["recovery_of"]))
     for w in DEFAULTS:
         row=rows.get(w,{})
         qmod.require(isinstance(row,dict),"Invalid scheduler row")
-        for key in ("last_request","settled_request","blocked_request"):
+        for key in ("last_request","settled_request","blocked_request","recovery_parent"):
             if row.get(key):history.add(qmod.request_id(row[key]))
         if row.get("blocked_request"):whole.add(row["blocked_request"])
         verify=row.get("verify")

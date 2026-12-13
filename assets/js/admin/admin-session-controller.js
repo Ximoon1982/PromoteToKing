@@ -388,6 +388,7 @@ const publishHealth = () => {
 state.adminPriorityHealth = [
 ...(supplementalHealth.storage ? [supplementalHealth.storage] : []),
 ...(supplementalHealth.mca ? [supplementalHealth.mca] : []),
+...(supplementalHealth.vwe ? [supplementalHealth.vwe] : []),
 ...baseHealth
 ];
 renderAdminPriorityCard();
@@ -420,7 +421,18 @@ supplementalHealth.mca = { name:"MCA arena synchronization", detail:"Synchroniza
 }
 publishHealth();
 })();
+const vweTask = (async () => {
+try {
+const result=await window.P2K_TEAM_POINTS_CLIENT.endpointRequest("server/widgets/public/video-queue.php",{action:"health",requestKind:"widgets",timeoutMs:10000});
+const h=result?.health||{};
+supplementalHealth.vwe={name:"Video Widget Engine",detail:h.detail||"Publication status unavailable",tone:h.state==="critical"?"bad":h.state==="healthy"?"good":"warn",mark:"●",url:"/assets/admin/video-widget-engine.html"};
+} catch (_) {
+supplementalHealth.vwe={name:"Video Widget Engine",detail:"Publication status unavailable",tone:"warn",mark:"●",url:"/assets/admin/video-widget-engine.html"};
+}
+publishHealth();
+})();
 await Promise.allSettled([storageTask, mcaTask]);
+await vweTask;
 state.adminPriorityHealthLoadedAt = Date.now();
 } catch (error) {
 state.adminPriorityHealth = [{ name: "Scheduled tasks", detail: error?.message || "Unable to read unified task health", tone: "warn", mark: "●", url: integratedAdminHref("tasks") }];

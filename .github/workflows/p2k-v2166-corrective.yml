@@ -14,6 +14,11 @@ on:
       - 'assets/**/personal-recap*'
       - 'assets/recap/**'
       - 'tests/pyr10_access.php'
+      - 'tools/vwe-*.py'
+      - 'tools/test-vwe-adr.py'
+      - 'server/widgets/src/VideoQueueAdmin.php'
+      - 'server/widgets/public/video-queue.php'
+      - 'assets/js/admin/vwe-admin.js'
       - '.github/workflows/p2k-v2166-corrective.yml'
 permissions:
   contents: read
@@ -47,3 +52,17 @@ jobs:
         run: |
           python3 -m pip install playwright
           python3 tests/personal_recap_browser_v2165.py
+      - name: VWE recovery and existing release-owned worker tests
+        run: |
+          python3 -m py_compile tools/vwe-*.py tools/test-vwe-adr.py
+          python3 tools/test-vwe-adr.py
+          python3 tools/test-vwe-retention.py
+          python3 tools/test-vwe-release-launcher.py
+          php -l server/widgets/src/VideoQueueAdmin.php
+          php -l server/widgets/public/video-queue.php
+          php tools/test-vwe-admin.php
+          php tools/test-vwe-schedule-admin.php
+          php tools/test-vwe-retention-admin.php
+          node --check assets/js/admin/vwe-admin.js
+          node --check assets/js/admin/admin-session-controller.js
+          node tools/test-vwe-admin-routing.cjs

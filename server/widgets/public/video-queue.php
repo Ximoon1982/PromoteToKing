@@ -18,13 +18,15 @@ try{
     // Shared private IONOS directory outside the release trees, installed in Increment 3.
     $root=(string)(getenv('P2K_VWE_QUEUE_DIR')?:'/kunden/homepages/43/d141198007/htdocs/.p2k/vwe-github');
     $q=new VideoQueueAdmin($root,dirname(__DIR__,3).'/tools/vwe-release.json');
-    if($method==='GET'&&$action==='status'){
+    if($method==='GET'&&in_array($action,['status','health'],true)){
         $published=[];
         foreach(VideoQueueAdmin::WIDGETS as $w){
             $p=root_dir().'/data/widgets/video-poc'.($w==='club-progress'?'':'/'.$w).'/'.$w.'.mp4';
             if(is_file($p))$published[$w]=['bytes'=>filesize($p),'published_at'=>gmdate('c',(int)filemtime($p))];
         }
-        json_response(200,['ok'=>true,'published'=>$published]+$q->status());
+        $health=VideoQueueAdmin::publicationHealth($q->scheduleStatus(),$published,time());
+        if($action==='health')json_response(200,['ok'=>true,'health'=>$health]);
+        json_response(200,['ok'=>true,'published'=>$published,'health'=>$health]+$q->status());
     }
     if($method==='GET'&&$action==='preview'){
         $b=$q->preview((string)($_GET['id']??''),(string)($_GET['widget']??''));
@@ -35,6 +37,11 @@ try{
         $d=body_json(4096);
         if(!is_string($d['widget']??null)||!is_bool($d['enabled']??null))throw new InvalidArgumentException('Select a widget and publication mode.');
         json_response(200,['ok'=>true]+$q->setPublication($d['widget'],$d['enabled']));
+    }
+    if($method==='POST'&&$action==='recovery-check'){
+        $d=body_json(4096);
+        if(!is_string($d['widget']??null)||!is_string($d['request_id']??null))throw new InvalidArgumentException('Select a blocked request.');
+        json_response(200,['ok'=>true]+$q->requestRecovery($d['widget'],$d['request_id']));
     }
     if($method==='POST'&&$action==='schedule-policy'){
         $d=body_json(4096);

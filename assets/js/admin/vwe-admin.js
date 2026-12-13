@@ -42,7 +42,18 @@ function renderSchedule(){
   toggle.disabled=!canWrite();card.append(toggle);
   if(row.note)card.append(node("p",row.note,"vwe-schedule-note"));
   if(row.last_error)card.append(node("p",row.last_error,"vwe-error"));
-  if(row.blocked_request)card.append(node("p","Blocked dispatch requires private worker review: "+row.blocked_request,"vwe-error"));
+  const health=state.health?.widgets?.[w];
+  if(health)card.append(node("p","Publication health: "+health.state+" · "+health.detail,health.state==="critical"||health.state==="warning"?"vwe-error":null));
+  if(row.blocked_request){
+   const rec=row.recovery||{};
+   card.append(node("p","Dispatch recovery: "+(rec.state||"pending")+" · "+row.blocked_request,"vwe-error"));
+   if(rec.state==="manual-review")card.append(node("p","Private worker identity review required. "+(rec.error||""),"vwe-error"));
+   else {
+    const progress=node("progress");progress.max=3;progress.value=Math.min(3,Number(rec.successful_absence_checks)||0);progress.setAttribute("aria-label","Successful absence checks");
+    card.append(progress,node("p",progress.value+" / 3 successful absence checks · next: "+date(rec.next_check)+(rec.error?" · "+rec.error:"")));
+    const recheck=button("Request recovery check",()=>void recheckDispatch(w,row.blocked_request));recheck.disabled=!canWrite();card.append(recheck);
+   }
+  }
   const form=node("div",null,"vwe-schedule-fields");
   const mode=node("select");mode.setAttribute("aria-label",labels[w]+" scheduling mode");
   for(const [value,text] of [["off","Off"],["observe","Observe only"],["enabled","Enabled"]]){const opt=node("option",text);opt.value=value;mode.append(opt)}
@@ -59,6 +70,12 @@ function renderSchedule(){
   const save=button("Save policy",()=>void saveSchedule(w,draft));
   save.disabled=!canWrite();card.append(save);host.append(card)
  }
+}
+async function recheckDispatch(w,id){
+ if(!canWrite())return;busy=true;controls();
+ try{await request("recovery-check","POST",{widget:w,request_id:id});state=await request("status");message("Recovery check requested; safety intervals remain in effect.")}
+ catch(e){message(e.message,true)}
+ finally{busy=false;document.activeElement?.blur();render()}
 }
 async function savePublication(w,enabled){
  if(!canWrite())return;
@@ -117,7 +134,7 @@ function render(){
  if(j.last_error)e.append(node("p",j.last_error,"vwe-error"));
  for(const [w,err] of Object.entries(j.widget_errors||{}))e.append(node("p",labels[w]+": "+err,"vwe-error"));
  const acts=node("div",null,"vwe-actions");for(const [w,v] of Object.entries(j.staged||{})){if(v.preview_available!==false)acts.append(button("Preview "+labels[w],()=>preview(j.request_id,w)));else acts.append(node("small",labels[w]+" preview expired / unavailable"));}
- if(["failed","partial_failure"].includes(j.status)&&j.attempt<3&&!s.jobs.some(x=>x.retry_of===j.request_id)){const b=button("Retry failed widgets",()=>mutate("retry",{request_id:j.request_id}));b.disabled=!canWrite();acts.append(b)}
+ if(["failed","partial_failure"].includes(j.status)&&j.dispatch_recovery?.state!=="absent-confirmed"&&j.attempt<3&&!s.jobs.some(x=>x.retry_of===j.request_id)){const b=button("Retry failed widgets",()=>mutate("retry",{request_id:j.request_id}));b.disabled=!canWrite();acts.append(b)}
  e.append(acts);list.append(e)}
  if(!s.jobs.length)list.append(node("p","No generation requests."));
  controls();
