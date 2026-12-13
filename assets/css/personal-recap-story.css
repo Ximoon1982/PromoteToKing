@@ -91,3 +91,5 @@
 .percentiles:has(>.percent:only-child),.monthly-summary:has(>.tile:only-child){grid-template-columns:1fr}
 .signature-bars{display:grid;gap:8px;padding:12px}
 .cover .tiles:empty{display:none}
+
+.recap-actions{display:flex;align-items:center;gap:4px;flex-shrink:0}.recap-actions [hidden]{display:none!important}.recap-share{background:transparent;color:inherit;border:1px solid var(--line);border-radius:8px;font:600 10px system-ui;padding:5px 7px;cursor:pointer;white-space:nowrap}.recap-share:disabled{opacity:.5;cursor:default}@media(max-width:380px){.recap-share{font-size:9px;padding:4px}}

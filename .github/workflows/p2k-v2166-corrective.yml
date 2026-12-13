@@ -9,6 +9,11 @@ on:
       - 'assets/js/shared/recruitment-lineup-core.js'
       - 'assets/js/shared/upcoming-analysis-core.js'
       - 'tests/v2166_dac_rbc.cjs'
+      - 'server/team-points/src/PersonalRecap/**'
+      - 'server/team-points/public/personal-recap.php'
+      - 'assets/**/personal-recap*'
+      - 'assets/recap/**'
+      - 'tests/pyr10_access.php'
       - '.github/workflows/p2k-v2166-corrective.yml'
 permissions:
   contents: read
@@ -23,3 +28,22 @@ jobs:
           node tests/v2166_dac_rbc.cjs
           python3 tests/test_admin_priority_card.py
           node tests/test_v2152_recruitment_portfolio_optimizer.js
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, zip
+          coverage: none
+      - name: PYR10 access and existing recap regressions
+        run: |
+          php -l server/team-points/public/personal-recap.php
+          php -l server/team-points/src/PersonalRecap/Store.php
+          php tests/pyr10_access.php
+          php tests/personal_recap_v2165.php
+          node --check assets/js/pages/personal-recap.js
+          node --check assets/js/admin/personal-recap.js
+          node tests/pyr4_auth.cjs
+          php tests/pyr4_short_url.php
+      - name: Existing recap browser tests
+        run: |
+          python3 -m pip install playwright
+          python3 tests/personal_recap_browser_v2165.py

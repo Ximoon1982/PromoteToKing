@@ -138,6 +138,26 @@ async function reconnectPreview(){
     return true;
 }
 function signIn(){welcome(params.get('oauth_result')==='fail'?'Sign-in was not completed. Try again to discover your recap.':'Sign in with Chess.com to discover your personal Year in Review.',true);}
+function configureSharing(info){
+    if(!info||!/^\/recap2026\/[a-z0-9_-]{1,80}$/i.test(info.url||''))return;
+    const share=document.getElementById('share'),settings=document.getElementById('sharing'),status=document.getElementById('pyrStatus');
+    if(!share||!settings)return;
+    const link=new URL(info.url,location.origin).href;
+    share.hidden=!info.public;share.textContent=info.owner?'Share my recap':'Share';share.title=link;
+    share.onclick=async()=>{try{await navigator.clipboard.writeText(link);status.textContent='Public recap link copied.';}catch(_){window.prompt('Copy the public recap link:',link);}};
+    settings.hidden=!info.owner;settings.textContent=info.public?'Public':'Private';settings.title=info.public?'Disable public sharing':'Enable public sharing';settings.setAttribute('aria-pressed',String(info.public));
+    settings.onclick=async()=>{
+        const next=!info.public;if(!confirm(next?'Allow anyone with your recap link to view your annual review?':'Disable public sharing? You can still view your recap when signed in.'))return;
+        settings.disabled=true;
+        try{
+            const session=await jsonRequest('/server/team-points/public/oauth.php?action=session');
+            if(!session.response.ok||!session.data.authenticated||!session.data.csrf)throw Error('Sign in with Chess.com to manage sharing.');
+            const p=await jsonRequest('/server/team-points/public/personal-recap.php?action=sharing&y=2026',{method:'POST',headers:{'Content-Type':'application/json','X-Club-Tools-Request':'personal-recap-sharing'},body:JSON.stringify({public:next,csrf:session.data.csrf})});
+            if(!p.response.ok||!p.data.ok)throw Error(p.data.error?.message||'Sharing could not be updated.');
+            configureSharing(p.data.sharing);status.textContent=next?'Public sharing enabled.':'Public sharing disabled.';
+        }catch(e){status.textContent=e.message||'Sharing update failed.';}finally{settings.disabled=false;}
+    };
+}
 async function run(){
     const p=new URLSearchParams({action:preview?'preview':'view',y:year});if(member)p.set('member',member);
     const url='/server/team-points/public/personal-recap.php?'+p;
@@ -152,7 +172,7 @@ async function run(){
         if(r.status===401&&(d.error?.code==='LOGIN_REQUIRED'||d.error?.code==='CANDIDATE_PREVIEW_REAUTH_REQUIRED')){signIn();return;}
         welcome(d.error?.message||'Your recap is not available yet.');return;
     }
-    const x=d.recap;if(x?.schema!==4)throw Error('Recap needs regeneration for revision 4.');document.getElementById('pyrStatus').textContent=(d.preview?'Administrator preview · ':'')+(x.provisional?'Provisional · ':'')+'Generated '+x.generated_at.slice(0,10)+' UTC';render(x);
+    const x=d.recap;if(x?.schema!==4)throw Error('Recap needs regeneration for revision 4.');document.getElementById('pyrStatus').textContent=(d.preview?'Administrator preview · ':'')+(x.provisional?'Provisional · ':'')+'Generated '+x.generated_at.slice(0,10)+' UTC';render(x);if(!preview&&d.sharing)configureSharing(d.sharing);
 }
 run().catch(e=>welcome(e.message||'Recap unavailable.'));
 

@@ -49,6 +49,34 @@ final class Store {
     });}
     public function retry():array{return $this->locked(function(){$s=$this->status();$s['errors']=[];$this->write('campaign',$s);return $this->status();});}
     public function publication(bool $on):array{return $this->locked(function()use($on){$s=$this->status();if($on&&($s['total']===0||$s['completed']!==$s['total']||gmdate('Y-m-d')<Metrics::EXCLUSIVE))throw new \RuntimeException('Generate all campaign members after the cutoff before publication.');if($on){if(!empty($s['excluded'])){if(!$this->qualifiedComparison($s,$this->read('comparison')))throw new \InvalidArgumentException('Complete the active-member comparison update before publication.');}else $this->rebuildComparison($s);}$s['published']=$on;$this->write('campaign',$s);return $this->status();});}
-    public function record(string $viewer):void{$key=Metrics::key($viewer);$this->locked(function()use($key){$s=$this->read('views')??[];$r=$s[$key]??['views'=>0,'first'=>gmdate(DATE_ATOM)];$r['views']++;$r['last']=gmdate(DATE_ATOM);$s[$key]=$r;$this->write('views',$s);},'views',true);}
+    /** Published recaps are shareable by default; an owner may opt out without
+     * modifying the frozen campaign, dataset, comparison, or access history. */
+    public function isPublic(string $name):bool{return !is_file($this->path('private-'.Metrics::key($name)));}
+    public function setPublic(string $name,bool $enabled):void{
+        $key=Metrics::key($name);
+        $this->locked(function()use($key,$enabled){
+            $s=$this->status();if(!$s['published']||!isset($s['done'][$key])||!$this->get($key))throw new \InvalidArgumentException('Recap not published.');
+            $path=$this->path('private-'.$key);
+            if($enabled){if(is_file($path)&&!unlink($path))throw new \RuntimeException('Sharing update failed.');}
+            else $this->write('private-'.$key,['disabled_at'=>gmdate(DATE_ATOM)]);
+        },'sharing-'.$key,true);
+    }
+    public function publishedRecap(string $name,bool $owner):?array{
+        $key=Metrics::key($name);$s=$this->status();
+        if(!$s['published']||$s['comparison_pending']||!isset($s['done'][$key])||(!$owner&&!$this->isPublic($key)))return null;
+        return $this->get($key);
+    }
+    /** Count accesses by recap subject, not a list of anonymous visitor identities.
+     * Existing views were authenticated owner views; preserve them verbatim. */
+    public function record(string $member,?string $viewer=null):void{
+        $key=Metrics::key($member);$authenticated=$viewer===null||$viewer!=='';
+        $this->locked(function()use($key,$authenticated){
+            $s=$this->read('views')??[];$r=$s[$key]??['views'=>0,'first'=>gmdate(DATE_ATOM)];
+            $r['authenticated']=(int)($r['authenticated']??($r['views']??0)-(int)($r['anonymous']??0));
+            $r['anonymous']=(int)($r['anonymous']??0);
+            $r['views']++;$r[$authenticated?'authenticated':'anonymous']++;$r['last']=gmdate(DATE_ATOM);
+            $s[$key]=$r;$this->write('views',$s);
+        },'views',true);
+    }
     public function views():array{return $this->read('views')??[];}
 }

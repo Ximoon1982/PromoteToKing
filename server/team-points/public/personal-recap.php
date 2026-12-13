@@ -13,15 +13,38 @@ try{
         if($method!=='GET')api_error(405,'METHOD','GET required.');
         $requested=trim((string)($_GET['member']??''));
         if(PreviewIsolation::active()){Auth::requireAdmin();$name=Metrics::key($requested!==''?$requested:OAuthSession::authenticatedUsername());if(session_status()===PHP_SESSION_ACTIVE)session_write_close();json_response(200,['ok'=>true,'preview'=>true,'recap'=>Comparison::apply(Metrics::open()->compute($name),Reference::cached())]);}
-        $viewer=OAuthSession::authenticatedUsername();if($viewer==='')api_error(401,'LOGIN_REQUIRED','Sign in with Chess.com to see your recap.');
+        $viewer=OAuthSession::authenticatedUsername();
+        if($requested===''&&$viewer==='')api_error(401,'LOGIN_REQUIRED','Sign in with Chess.com to see your recap.');
         $name=Metrics::key($requested!==''?$requested:$viewer);
-        if(!hash_equals($name,$viewer))api_error(403,'MEMBER_MISMATCH','This recap is available only to its member.');
-        $m=Metrics::open();if(!$m->member($viewer))api_error(403,'MEMBER_REQUIRED','Current P2K membership required.');
+        $owner=$viewer!==''&&hash_equals($name,$viewer);
         $store=new Store(FilesystemCache::runtimeRoot(p2k_tp_config()['storage']??[]).'/personal-recap/2026');
-        $status=$store->status();if(!$status['published']||!isset($status['done'][$name]))api_error(404,'NOT_PUBLISHED','Your recap is not published yet.');
-        $recap=$store->get($name);if(!$recap)api_error(404,'RECAP_UNAVAILABLE','Recap unavailable.');
-        try{$store->record($viewer);}catch(Throwable $e){error_log('PYR access: '.$e->getMessage());}
-        json_response(200,['ok'=>true,'recap'=>$store->decorate($recap,false,$m)]);
+        $recap=$store->publishedRecap($name,$owner);
+        // Named public access never falls back to computing a new recap.
+        if(!$recap)api_error(404,'NOT_PUBLISHED',$owner?'Your recap is not published yet.':'Recap unavailable.');
+        $m=Metrics::open();
+        if(!$m->member($name))api_error($owner?403:404,$owner?'MEMBER_REQUIRED':'NOT_PUBLISHED',$owner?'Current P2K membership required.':'Recap unavailable.');
+        $recap=$store->decorate($recap,false,$m);
+        // Only story fields, not source diagnostics/checks or admin state.
+        $recap=array_intersect_key($recap,array_fill_keys(['schema','year','start','end','member','avatar','seniority','activity','generated_at','provisional','daily','arena','months','comparison'],true));
+        try{$store->record($name,$viewer);}catch(Throwable $e){error_log('PYR access: '.$e->getMessage());}
+        json_response(200,['ok'=>true,'recap'=>$recap,'sharing'=>['owner'=>$owner,'public'=>$store->isPublic($name),'url'=>'/recap2026/'.rawurlencode($name)]]);
+    }
+    if($action==='sharing'){
+        if($method!=='POST')api_error(405,'METHOD','POST required.');
+        if(PreviewIsolation::active())api_error(403,'PREVIEW_READ_ONLY','Sharing settings are read-only in preview.');
+        require_write_header('personal-recap-sharing');
+        $body=body_json(8192);
+        if(!is_bool($body['public']??null))api_error(400,'RECAP_REQUEST','A public sharing preference is required.');
+        $viewer=OAuthSession::authenticatedUsername(false);
+        if($viewer==='')api_error(401,'LOGIN_REQUIRED','Sign in with Chess.com to manage sharing.');
+        OAuthSession::assertCsrf((string)($body['csrf']??''));
+        // Close the verified OAuth session before opening the data source.
+        $viewer=OAuthSession::authenticatedUsername();
+        if($viewer==='')api_error(401,'LOGIN_REQUIRED','Sign in with Chess.com to manage sharing.');
+        if(!Metrics::open()->member($viewer))api_error(403,'MEMBER_REQUIRED','Current P2K membership required.');
+        $store=new Store(FilesystemCache::runtimeRoot(p2k_tp_config()['storage']??[]).'/personal-recap/2026');
+        $store->setPublic($viewer,$body['public']);
+        json_response(200,['ok'=>true,'sharing'=>['owner'=>true,'public'=>$store->isPublic($viewer),'url'=>'/recap2026/'.rawurlencode($viewer)]]);
     }
     if($method==='GET')Auth::requireAdmin();elseif($method==='POST')require_admin_write('personal-recap');else api_error(405,'METHOD','GET or POST required.');
     if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
