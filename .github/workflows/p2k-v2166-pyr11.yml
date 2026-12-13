@@ -1,0 +1,45 @@
+name: PYR11 access analytics and cumulative installer
+on:
+  push:
+    branches: ['release/v2.16.5']
+    paths: ['tools/build-p2k-v2166-pyr11.py','.github/workflows/p2k-v2166-pyr11.yml','tests/pyr11_visits.php','tests/pyr11_admin.cjs']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite
+          coverage: none
+      - name: Visit classification, actual endpoint and recap regression
+        run: |
+          php -l server/team-points/src/PersonalRecap/Store.php
+          php tests/pyr11_visits.php
+          php tests/pyr10_access.php
+          php tests/personal_recap_v2165.php
+          node --check assets/js/admin/personal-recap.js
+          node tests/pyr11_admin.cjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.16.6-CORRECTIVE-installer
+          run-id: 49127541145
+          github-token: ${{ github.token }}
+          path: base
+      - name: Build cumulative package and check actual Release Control upload
+        run: |
+          python3 tools/build-p2k-v2166-pyr11.py base/P2K_2.16.6_CORRECTIVE_RC_14dd03e77128.zip
+          php tests/pyr6_release_zip.php dist/P2K_2.16.6_PYR11_RC_*.zip
+          (cd dist && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.16.6-PYR11-installer
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
