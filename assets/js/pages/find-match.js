@@ -1043,8 +1043,16 @@
         const recommendation = entry?.recommendation || {};
         const priorityLeague = PRIORITY_LEAGUE_ACRONYMS.find(acronym =>
           String(match?.name || "").toUpperCase().includes(String(acronym).toUpperCase())
-        ) || "Open";
+        ) || "Friendly";
+        // Presentation metadata only: preserve the match selection and score.
+        const opponent = recommendation.opponentTeam || findOpponentTeam(match, findPromoteToKingTeam(match)) || {};
+        const opponentSlug = [normalizeClubReference(opponent["@id"]), normalizeClubReference(opponent.url),
+          normalizeClubReference(opponent.club_url), String(opponent.slug || "").trim().toLowerCase()]
+          .find(value => /^[a-z0-9_-]{1,160}$/.test(value) && value !== CLUB_ID) || "";
         return {
+          opponentSlug,
+          opponentName: String(opponent.name || opponentSlug),
+          opponentLogo: String(opponent.icon || opponent.avatar || opponent.image || ""),
           name: String(match?.name || "Unnamed match"),
           url: String(match?.url || ""),
           apiUrl: String(match?.["@id"] || ""),

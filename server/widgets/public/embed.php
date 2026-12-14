@@ -79,7 +79,9 @@ body[data-widget="club-pulse"] .p2kw-metric{padding:4px 2px}
 <?php if ($pdr): ?><style>
 /* The public dashboard provides the outer card and heading. */
 body[data-surface="public-dashboard"] .p2kw-panel{padding:0;background:transparent;border:0;box-shadow:none}
-body[data-surface="public-dashboard"] .p2kw-content{scrollbar-width:thin}
+/* Non-scrollable panels must not consume the parent page's scroll gestures.
+   Expanded Hall lists below keep their own native scrolling. */
+body[data-surface="public-dashboard"] .p2kw-content{scrollbar-width:thin;overscroll-behavior:auto}
 body[data-surface="public-dashboard"][data-widget="trophy-spotlight"] .p2kw-trophy-meta{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;line-height:1.35;padding:3px 1px;text-align:center}
 body[data-surface="public-dashboard"][data-widget="trophy-spotlight"] .p2kw-trophy-meta strong{grid-column:1/-1;white-space:normal;overflow-wrap:anywhere;overflow:visible;font-size:12px}
 body[data-surface="public-dashboard"][data-widget="trophy-spotlight"] .p2kw-trophy-meta time{text-align:center}

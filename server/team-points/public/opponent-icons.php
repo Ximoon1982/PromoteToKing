@@ -30,7 +30,9 @@ try {
     $config=p2k_tp_config();$club=strtolower((string)($config['app']['club_slug']??'promote-to-king'));
     $repo=new Repository(PublicReadDatabase::core(),PublicReadDatabase::analytics());
     if(!$repo->schemaInstalled())throw new ApiException('Team Points schema must be upgraded before opponent icons are available.',503,'SCHEMA_NOT_INSTALLED');
-    $stored=$repo->opponentProfileSnapshots($club,$slugs);$gateway=null;$profiles=[];$now=time();$refreshAge=30*86400;$missingRetryAge=86400;$refreshBudget=3;
+    // Dashboard recommendations are presentation-only: never refresh, repair or write on this path.
+    $cacheOnly=($_GET['cache_only']??'')==='1';
+    $stored=$repo->opponentProfileSnapshots($club,$slugs);$gateway=null;$profiles=[];$now=time();$refreshAge=30*86400;$missingRetryAge=86400;$refreshBudget=$cacheOnly?0:3;
     foreach($slugs as $requestedSlug){
         $snapshot=$stored[$requestedSlug]??null;
         $lookupSlug=$requestedSlug;
@@ -98,5 +100,5 @@ try {
         $snapshot=is_array($snapshot)?$snapshot:[];
         $profiles[$requestedSlug]=['slug'=>$lookupSlug,'requested_slug'=>$requestedSlug,'name'=>(string)($snapshot['display_name']??$requestedSlug),'icon'=>(string)($snapshot['icon_url']??''),'url'=>(string)($snapshot['club_url']??('https://www.chess.com/club/'.rawurlencode($lookupSlug))),'icon_checked_at'=>$snapshot['icon_checked_at']??null];
     }
-    Http::jsonCacheable(['ok'=>true,'profiles'=>$profiles],200,30*86400,90*86400);
+    Http::jsonCacheable(['ok'=>true,'profiles'=>$profiles],200,$cacheOnly?60:30*86400,$cacheOnly?300:90*86400);
 }catch(ApiException $e){Http::json(['ok'=>false,'error'=>['code'=>$e->errorCode,'message'=>$e->getMessage()]],$e->httpStatus);}catch(Throwable $e){error_log('P2K opponent icons: '.$e);Http::json(['ok'=>false,'error'=>['code'=>'SERVER_ERROR','message'=>'Opponent icons are temporarily unavailable.']],500);}

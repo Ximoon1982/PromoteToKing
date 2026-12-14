@@ -147,6 +147,50 @@ const { state, byId, viewed, preservedURL, config, escapeHTML, number, setText, 
     const text = String(value || "—").trim();
     return /^0\s*\+$/.test(text) ? "Open rating" : text;
   }
+  function recommendationLogoUrl(value) {
+    try {
+      const url = new URL(String(value || ""));
+      return url.protocol === "https:" && !url.username && !url.password ? url.href : "";
+    } catch (_) { return ""; }
+  }
+  function setRecommendationLogo(slot, value) {
+    const url = recommendationLogoUrl(value);
+    if (!url) return false;
+    const image = document.createElement("img");
+    image.alt = "";
+    image.decoding = "async";
+    image.referrerPolicy = "no-referrer";
+    image.hidden = true;
+    image.addEventListener("load", () => { image.hidden = false; slot.firstElementChild.hidden = true; }, { once: true });
+    image.addEventListener("error", () => { image.remove(); slot.firstElementChild.hidden = false; }, { once: true });
+    slot.append(image);
+    image.src = url;
+    return true;
+  }
+  function renderRecommendationRows(list, recommendations) {
+    if (!list) return;
+    const rows = recommendations.map(recommendationCard);
+    list.replaceChildren(...rows);
+    const missing = rows.map(row => row.querySelector(".dashboard-recommendation-logo"))
+      .filter(slot => slot && !slot.querySelector("img") && /^[a-z0-9_-]{1,160}$/.test(slot.dataset.opponentSlug || ""));
+    const slugs = [...new Set(missing.map(slot => slot.dataset.opponentSlug))].sort();
+    if (!slugs.length) return;
+    const url = new URL("server/team-points/public/opponent-icons.php", location.href);
+    url.searchParams.set("slugs", slugs.join(","));
+    url.searchParams.set("cache_only", "1");
+    // One non-blocking read of the existing profile snapshots, never a PubAPI refresh.
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 8000);
+    void fetch(url, { credentials: "same-origin", signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => {
+        if (data?.ok !== true) return;
+        for (const slot of missing) {
+          if (slot.isConnected && !slot.querySelector("img"))
+            setRecommendationLogo(slot, data.profiles?.[slot.dataset.opponentSlug]?.icon);
+        }
+      }).catch(() => {}).finally(() => window.clearTimeout(timer)); // Missing logos must never suppress recommendations.
+  }
   function recommendationCard(item) {
     const article = document.createElement("article");
     article.className = `dashboard-recommendation${item.priority ? " is-priority" : ""}`;
@@ -161,7 +205,7 @@ const { state, byId, viewed, preservedURL, config, escapeHTML, number, setText, 
       return element;
     };
     tags.append(
-      tag(item.league || "Open", item.priority ? "priority" : ""),
+      tag(!item.league || /^open$/i.test(String(item.league).trim()) ? "Friendly" : item.league, item.priority ? "priority" : ""),
       tag(`${item.scoreLabel || "Recommended"} ${Number(item.score || 0)}`, "recommended"),
       tag(displayRatingRange(item.ratingRange), "rating"),
       tag(item.rules || "Daily", "rules")
@@ -206,7 +250,19 @@ const { state, byId, viewed, preservedURL, config, escapeHTML, number, setText, 
       content.appendChild(calculation);
     }
     info.append(infoButton, content);
-    line.append(tags, title, date, info);
+    const logo = document.createElement("span");
+    logo.className = "dashboard-recommendation-logo";
+    logo.dataset.opponentSlug = String(item.opponentSlug || "");
+    const opponentName = String(item.opponentName || item.opponentSlug || "Opponent");
+    logo.setAttribute("role", "img");
+    logo.setAttribute("aria-label", opponentName + " logo");
+    logo.title = opponentName;
+    const fallback = document.createElement("span");
+    fallback.textContent = "♟";
+    fallback.setAttribute("aria-hidden", "true");
+    logo.append(fallback);
+    setRecommendationLogo(logo, item.opponentLogo);
+    line.append(logo, tags, title, date, info);
     const view = document.createElement("a");
     view.className = "dashboard-button dashboard-recommendation-view";
     view.textContent = "View";
@@ -358,7 +414,7 @@ const { state, byId, viewed, preservedURL, config, escapeHTML, number, setText, 
       const loading = byId("recommendationsLoading");
       if (loading) loading.hidden = terminal;
       const list = byId("recommendationsList");
-      list?.replaceChildren(...recommendations.map(recommendationCard));
+      renderRecommendationRows(list, recommendations);
       const empty = byId("recommendationsEmpty");
       if (empty) { empty.hidden = recommendations.length > 0; if (!recommendations.length) empty.textContent = "No personally eligible recommendation in the cached scan."; }
       setText("recommendationsSubtitle", warning || "Showing cached recommendations; refreshing live data.");
@@ -417,7 +473,7 @@ const { state, byId, viewed, preservedURL, config, escapeHTML, number, setText, 
       return;
     }
     const list = byId("recommendationsList");
-    list?.replaceChildren(...recommendations.map(recommendationCard));
+    renderRecommendationRows(list, recommendations);
     const empty = byId("recommendationsEmpty");
     if (empty) empty.hidden = true;
     setText("recommendationsSubtitle", `${recommendations.length} personalized recommendation${recommendations.length === 1 ? "" : "s"} for ${viewed()}.`);
