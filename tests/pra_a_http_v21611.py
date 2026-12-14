@@ -14,7 +14,7 @@ class PreviewIsolation{
 class OAuthSession{
  static function authenticatedUsername(bool $close=true):string{
   $u=$_SERVER['HTTP_X_FIXTURE_USER']??'';
-  if(!$close){$_SESSION=['oauth_csrf'=>'fixture-csrf'];}
+  if(!$close){$id=['alpha'=>101,'beta'=>102,'admin'=>103,'former'=>104,'unknown'=>105,'renamed'=>101][$u]??null;$_SESSION=['oauth_csrf'=>'fixture-csrf','oauth_claims'=>['user_id'=>$id]];}
   return $u;
  }
  static function assertCsrf(string $v):void{if($v!=='fixture-csrf')throw new ApiException;}
@@ -40,7 +40,19 @@ class GreenConfig{
   if(($_SERVER['HTTP_X_FIXTURE_GREEN_DOWN']??'')==='1')throw new \RuntimeException('Green unavailable');
   if(($_SERVER['HTTP_X_FIXTURE_PREVIEW']??'')==='1')throw new \RuntimeException('Preview must not open production Green');
   $p=new \PDO('sqlite::memory:');$p->setAttribute(\PDO::ATTR_ERRMODE,\PDO::ERRMODE_EXCEPTION);
-  $p->exec("CREATE TABLE p2k_g_players(username_key TEXT,current_member INT);INSERT INTO p2k_g_players VALUES('alpha',1),('beta',1),('admin',1),('former',0)");
+  $p->exec("CREATE TABLE p2k_g_players(chess_player_id TEXT UNIQUE,username_key TEXT,current_member INT,account_status TEXT,daily_rating INT,chess960_rating INT,stats_checked_at TEXT);
+    INSERT INTO p2k_g_players VALUES('101','alpha',1,'basic',1750,1950,datetime('now')),('102','beta',1,'basic',1300,1500,datetime('now')),('103','admin',1,'basic',1500,1500,datetime('now')),('104','former',0,'basic',1500,1500,datetime('now'));
+    CREATE TABLE p2k_g_player_aliases(chess_player_id TEXT,username_key TEXT,first_seen_at TEXT);
+    INSERT INTO p2k_g_player_aliases SELECT chess_player_id,username_key,'2020-01-01 00:00:00' FROM p2k_g_players;
+    CREATE TABLE p2k_g_identity_map(username_key TEXT,chess_player_id TEXT,trusted INT);
+    CREATE TABLE p2k_g_state(club_slug TEXT,last_roster_fetch TEXT);
+    INSERT INTO p2k_g_state VALUES('promote-to-king',datetime('now'));
+    CREATE TABLE p2k_g_matches(match_id INT,web_url TEXT,name TEXT,opponent_name TEXT,opponent_url TEXT,start_epoch INT,rules TEXT,time_control TEXT,max_rating INT,max_rating_state TEXT,last_verified_at TEXT,board_count INT,min_rating INT,min_team_players INT,max_team_players INT,registration_locked INT,club_verified INT,verified_club_slug TEXT,is_void INT,time_class TEXT,index_time_class TEXT,status TEXT,index_bucket TEXT);
+    CREATE TABLE p2k_g_match_players(match_id INT,username_key TEXT,is_p2k INT,start_rating INT);
+    INSERT INTO p2k_g_matches VALUES(900,'https://www.chess.com/club/matches/900','TCMAC full league','Opponent','',strftime('%s','now')+3600,'chess','86400',1800,'capped',datetime('now'),2,0,2,2,0,1,'promote-to-king',0,'daily','daily','registered','registered');
+    INSERT INTO p2k_g_match_players VALUES(900,'p1',1,1300),(900,'p2',1,1400),(900,'q1',0,1500),(900,'q2',0,1600);");
+  if(($_SERVER['HTTP_X_FIXTURE_RENAMED']??'')==='1')$p->exec("UPDATE p2k_g_players SET username_key='renamed' WHERE chess_player_id='101';INSERT INTO p2k_g_player_aliases VALUES('101','renamed','2020-01-01 00:00:00')");
+  if(($_SERVER['HTTP_X_FIXTURE_STALE']??'')==='1')$p->exec("UPDATE p2k_g_state SET last_roster_fetch='2020-01-01 00:00:00'");
   if(($_SERVER['HTTP_X_FIXTURE_LEFT']??'')==='1')$p->exec("UPDATE p2k_g_players SET current_member=0 WHERE username_key='alpha'");
   return $p;
  }
@@ -48,17 +60,19 @@ class GreenConfig{
 '''
 with tempfile.TemporaryDirectory() as tmp:
     web=Path(tmp)/"web";web.mkdir()
-    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","assets/css/emailalerts.css"]:
+    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","assets/css/emailalerts.css"]:
         dst=web/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     boot=web/"server/team-points/src/bootstrap.php";boot.parent.mkdir(parents=True);boot.write_text(bootstrap)
     green=web/"server/team-points-green/src/GreenConfig.php";green.parent.mkdir(parents=True);green.write_text(green_config)
     with socket.socket() as sock:sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
     proc=subprocess.Popen(["php","-S",f"127.0.0.1:{port}","-t",str(web)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env={**os.environ,"P2K_PUBLIC_ROOT":str(web)})
     base=f"http://127.0.0.1:{port}/api/emailalerts/"
-    def req(user="",admin="",query="",data=None,preview=False,origin="http://fixture",green_down=False,left=False):
+    def req(user="",admin="",query="",data=None,preview=False,origin="http://fixture",green_down=False,left=False,renamed=False,stale=False):
         h={"X-Fixture-User":user,"X-Fixture-Admin":admin,"Origin":origin}
         if green_down:h["X-Fixture-Green-Down"]="1"
         if left:h["X-Fixture-Left"]="1"
+        if renamed:h["X-Fixture-Renamed"]="1"
+        if stale:h["X-Fixture-Stale"]="1"
         if preview:h["X-Fixture-Preview"]="1"
         request=urllib.request.Request(base+query,data=None if data is None else urllib.parse.urlencode(data,doseq=True).encode(),headers=h)
         try:
@@ -88,8 +102,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req("alpha")[0]==200 and "Save subscription preferences" in req("alpha")[1]
         for user in ("former","unknown"):
             status,body=req(user)
-            assert status==403 and "Notification preferences" not in body and "Save subscription preferences" not in body
-            assert req(user,data=data)[0]==403
+            assert status==(403 if user=="former" else 503) and "Notification preferences" not in body and "Save subscription preferences" not in body
+            assert req(user,data=data)[0]==(403 if user=="former" else 503)
         status,body=req("alpha",green_down=True)
         assert status==503 and "Notification preferences" not in body
         assert req("alpha",data=data,green_down=True)[0]==503
@@ -99,13 +113,23 @@ with tempfile.TemporaryDirectory() as tmp:
         status,body=req("alpha",data=data)
         assert status==200 and "Preferences saved" in body and data["email"] not in body,(status,body[:300])
         assert "Pending verification" in req("alpha")[1]
-        assert "Pending verification" not in req("beta",query="?user=alpha")[1]
-        status,body=req("admin","admin","?admin=1&user=alpha")
+        assert "Pending verification" not in req("beta",query="?user=%40pid%3A101")[1]
+        status,body=req("admin","admin","?admin=1&user=%40pid%3A101")
         assert status==200 and "alpha — subscription history" in body and "Europe/Paris" in body and data["email"] not in body
+        assert req("alpha",stale=True)[0]==503
+        status,body=req("admin","admin","?pra_admin=1&user=%40pid%3A101",{**admin,"action":"simulate","record_key":"@pid:101"})
+        assert status==200 and "TCMAC full league" in body and "Lineup improvement (full team)" in body,(status,body[:400])
+        status,body=req("renamed",renamed=True)
+        assert status==200 and "Replace saved email address" in body and "Pending verification" in body
+        assert "renamed — subscription history" in req("admin","admin","?pra_admin=1&user=%40pid%3A101")[1]
+        assert req("alpha",left=True)[0]==403
+        assert "Suspended" in req("admin","admin","?pra_admin=1&user=%40pid%3A101")[1]
+        assert req("alpha")[0]==200
+        assert "Pending verification" in req("alpha")[1]
         assert req("alpha",left=True)[0]==403
         assert req("alpha",data={**data,"revision":"1","email":""},left=True)[0]==403
         status,body=req("alpha",data={"csrf":"fixture-csrf","action":"unsubscribe"},left=True,green_down=True)
         assert status==200 and "You have unsubscribed" in body and "Notification preferences" not in body
-        assert "Unsubscribed" in req("admin","admin","?admin=1&user=alpha")[1]
+        assert "Unsubscribed" in req("admin","admin","?admin=1&user=%40pid%3A101")[1]
         print("PASS actual HTTP page: guest and simulated access blocked, real identity and admin-session binding, CSRF/origin, membership, preview isolation, pilot initialization, save, private registry/history and withdrawal")
     finally:proc.terminate();proc.wait(timeout=10)

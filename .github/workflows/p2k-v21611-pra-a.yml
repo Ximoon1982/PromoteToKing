@@ -37,6 +37,11 @@ jobs:
           php tests/pra_a_admin_session_v21611.php
           php tests/test_v2111_oauth_session_isolation.php
           php tests/pra_a_v21611.php
+          php tests/pra_b_v21611.php
+          php tests/test_v2159_green_radar_rivalry.php
+          node tests/widget_recruitment_radar_v2159.test.cjs
+          node tests/widget_radar_oauth_v2159.test.cjs
+          node --check assets/js/pages/emailalerts-timezone.js
           python3 tests/pra_a_http_v21611.py
           php tests/ui_v3_widget_isolation.php
           node tests/widget_hall_of_fame_v2159.test.cjs
@@ -51,18 +56,18 @@ jobs:
           python3 tests/pra_a_scroll_v21611.py
       - uses: actions/download-artifact@v4
         with:
-          name: P2K-2.16.11-PRA-A3-installer
-          run-id: 49414447396
+          name: P2K-2.16.11-PRA-A4-installer
+          run-id: 49415789407
           github-token: ${{ github.token }}
           path: base
       - name: Build cumulative package and check actual Release Control upload
         run: |
-          python3 tools/build-p2k-v21611-pra-a.py base/P2K_2.16.11_PRA_A_RC_0f206db63788.zip
-          php tests/pyr6_release_zip.php dist/P2K_2.16.11_PRA_A_RC_*.zip
+          python3 tools/build-p2k-v21611-pra-a.py base/P2K_2.16.11_PRA_A_RC_f5bb85c88747.zip
+          php tests/pyr6_release_zip.php dist/P2K_2.16.11_PRA_B_RC_*.zip
           (cd dist && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: P2K-2.16.11-PRA-A4-installer
+          name: P2K-2.16.11-PRA-B-installer
           path: dist/*
           if-no-files-found: error
           retention-days: 30

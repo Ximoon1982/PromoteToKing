@@ -88,8 +88,13 @@ try{
         if($playerId===null)notice('Your secured Chess.com session has no confirmed player ID. Sign in again before configuring alerts.',503);
         if(!$withdrawal){
             try{$green=GreenConfig::core();$identity=Identity::resolve($green,$playerId,$user);}
-            catch(\Throwable){notice('Membership or identity verification is temporarily unavailable. Please retry later.',503);}
-            if(!$identity['roster_fresh'])notice('The synchronized membership roster is not fresh enough. Please retry after the next synchronization.',503);
+            catch(\Throwable){$identity=null;}
+            if(!$identity||!$identity['roster_fresh']){
+                http_response_code(503);pageStart('Personal Recruitment Alerts');
+                echo '<p class="notice">Membership or identity verification is unavailable or stale. Please retry after synchronization.</p>';
+                echo '<form method="post" action="/api/emailalerts/">';formToken($csrf);
+                echo '<button class="secondary" name="action" value="unsubscribe">Unsubscribe and remove email</button></form>';finish();
+            }
         }
     }
     $webRoot=(string)(getenv('P2K_PUBLIC_ROOT')?:dirname(__DIR__,2));
@@ -148,7 +153,7 @@ try{
         echo '<p><a href="'.h(url()).'">Member subscription page</a> · <a href="/?ui=v3&amp;page=administration">Return to Administration</a></p>';
         if($preview)echo '<p class="notice">Candidate preview: isolated read-only display. Production registry and key are not accessed.</p>';
         if($message!=='')echo '<p class="notice" role="status">'.h($message).'</p>';
-        echo '<section><h2>Service status</h2><dl><dt>Private storage</dt><dd>'.($diag['storage_ready']?'Ready':'Not initialized').'</dd><dt>PDO SQLite</dt><dd>'.($diag['sqlite']?'Available':'Unavailable').'</dd><dt>Sodium encryption</dt><dd>'.($diag['sodium']?'Available':'Unavailable').'</dd><dt>Enrollment</dt><dd>'.($diag['enrollment_enabled']?'Open':'Paused').'</dd><dt>Email delivery</dt><dd>Disabled — PRA-A has no mail transport</dd></dl>';
+        echo '<section><h2>Service status</h2><dl><dt>Private storage</dt><dd>'.($diag['storage_ready']?'Ready':'Not initialized').'</dd><dt>PDO SQLite</dt><dd>'.($diag['sqlite']?'Available':'Unavailable').'</dd><dt>Sodium encryption</dt><dd>'.($diag['sodium']?'Available':'Unavailable').'</dd><dt>Enrollment</dt><dd>'.($diag['enrollment_enabled']?'Open':'Paused').'</dd><dt>Email delivery</dt><dd>Disabled — PRA-B simulation only</dd></dl>';
         if(!$preview){
             if(!$store){
                 echo '<p>Initialize private storage outside the public web root. The encryption key is generated on the host and never shown.</p>';
@@ -183,14 +188,14 @@ try{
                     echo '<form method="post" action="'.h(url(['pra_admin'=>'1','user'=>$row['record_key']])).'">';formToken($csrf,$adminCsrf);
                     echo '<input type="hidden" name="record_key" value="'.h($row['record_key']).'"><button name="action" value="simulate">Simulate recruitment recommendations</button></form>';
                 }
-                if($simulation!==null){
+                if($simulation!==null&&($_POST['record_key']??'')===$row['record_key']){
                     echo '<h3>Seven-day dry run</h3><p>'.h($simulation['reason']).'</p>';
                     foreach($simulation['matches'] as $m)echo '<article class="event"><strong><a href="'.h($m['url']).'">'.h($m['name']).'</a></strong><p>'.h($m['opponentName']).' · '.h($m['localTime']).'</p><p>'.h($m['reason']).'</p></article>';
                 }
                 $hp=max(1,(int)($_GET['history_page']??1));$events=$store->history($row['record_key'],$hp);
                 foreach($events as $event){
                     echo '<article class="event"><strong>'.h(str_replace('_',' ',$event['kind'])).'</strong><p>'.h($event['at']).' · '.h($event['actor']).'</p>';
-                    foreach(['before'=>'Before','after'=>'After'] as $key=>$label){$v=$event[$key];if($v)echo '<p><b>'.h($label).':</b> '.h(labelStatus($v['status'])).' · '.h(prefText($v['preferences'])).'</p>';}
+                    foreach(['before'=>'Before','after'=>'After'] as $key=>$label){$v=$event[$key];if($v)echo '<p><b>'.h($label).':</b> '.h($v['username']??'').' · '.h(labelStatus($v['status'])).' · '.h(prefText($v['preferences'])).'</p>';}
                     echo '</article>';
                 }
                 if($hp>1)echo '<a href="'.h(url(['pra_admin'=>'1','user'=>$row['record_key'],'history_page'=>$hp-1])).'">Newer events</a> ';
@@ -205,7 +210,7 @@ try{
     $p=$own['preferences']??Registry::defaults();
     pageStart('Personal Recruitment Alerts');
     echo '<p>Signed in as <strong>'.h($user).'</strong> · <a href="/">Return to dashboard</a></p>';
-    echo '<p class="notice">Pilot preparation. Save your preferences now when enrollment is open. No confirmation or recruitment emails are sent by this release; all subscriptions remain pending verification.</p>';
+    echo '<p class="notice">Pilot preparation. Save your preferences now when enrollment is open. No confirmation or recruitment emails are sent by this release; subscriptions require verification before delivery.</p>';
     if($preview)echo '<p class="notice">Candidate preview: no access to the production registry and no writes.</p>';
     if($message!=='')echo '<p class="notice" role="status">'.h($message).'</p>';
     if($own)echo '<p>Status: <strong>'.h(labelStatus($own['status'])).'</strong></p>';
