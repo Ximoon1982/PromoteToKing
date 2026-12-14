@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Cumulative PRA-A scrolling correction from the exact qualified 2.16.11 installer."""
+"""Cumulative PRA-A4 membership correction from the exact qualified 2.16.11 installer."""
 import hashlib,json,subprocess,sys,zipfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-BASE="a455743e1c55ab5a9848fd0e2eb0a88248facbaf"
-BASE_SHA="2e1b481e5b7e1fbb8df43e88b2d15a83c0efe096f6ed65f2122d22ffd26d11f2"
-OVERLAY=("api/emailalerts/index.php","assets/js/admin/admin-shell.js","server/team-points/src/Auth.php","assets/js/pages/emailalerts-reconnect.js",)
+BASE="0f206db63788b24b19ea92c906683b943be51248"
+BASE_SHA="a08c77e01af1e48a5f3e7bda4ab8ea1cec8a62e5c8ad0a1d137b3481f3ef9077"
+OVERLAY=("api/emailalerts/index.php",)
 def sha(b):return hashlib.sha256(b).hexdigest()
 def main():
     source=Path(sys.argv[1])
@@ -56,7 +56,7 @@ def main():
     files["CANDIDATE_PAYLOAD.sha256"]=manifest
     meta={**old,"version":"2.16.11","source_head":head,"cache_key":key,"build_id":"p2k-pra-a-"+head[:12],"qualification_workflow":"p2k-v21611-pra-a.yml","payload_manifest_sha256":sha(manifest),"accepted_public_builds":[{"version":"2.16.11","source_head":BASE}]+old["accepted_public_builds"]}
     files["CANDIDATE_RELEASE.json"]=(json.dumps(meta,indent=2)+"\n").encode()
-    files["README.txt"]+=b"\n"+(ROOT/"docs/v21611-pra-a-admin.md").read_bytes()
+    files["README.txt"]+=b"\n"+(ROOT/"docs/v21611-pra-a-membership.md").read_bytes()
     out=ROOT/"dist";out.mkdir(exist_ok=True)
     label="P2K_2.16.11_PRA_A_RC";archive=out/(label+"_"+head[:12]+".zip")
     with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED,compresslevel=9) as z:

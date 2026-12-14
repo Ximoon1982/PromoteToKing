@@ -51,18 +51,18 @@ jobs:
           python3 tests/pra_a_scroll_v21611.py
       - uses: actions/download-artifact@v4
         with:
-          name: P2K-2.16.11-PRA-A2-installer
-          run-id: 49413096040
+          name: P2K-2.16.11-PRA-A3-installer
+          run-id: 49414447396
           github-token: ${{ github.token }}
           path: base
       - name: Build cumulative package and check actual Release Control upload
         run: |
-          python3 tools/build-p2k-v21611-pra-a.py base/P2K_2.16.11_PRA_A_RC_a455743e1c55.zip
+          python3 tools/build-p2k-v21611-pra-a.py base/P2K_2.16.11_PRA_A_RC_0f206db63788.zip
           php tests/pyr6_release_zip.php dist/P2K_2.16.11_PRA_A_RC_*.zip
           (cd dist && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: P2K-2.16.11-PRA-A3-installer
+          name: P2K-2.16.11-PRA-A4-installer
           path: dist/*
           if-no-files-found: error
           retention-days: 30

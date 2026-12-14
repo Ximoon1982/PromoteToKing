@@ -2,8 +2,10 @@
 declare(strict_types=1);
 require_once dirname(__DIR__,2).'/server/team-points/src/bootstrap.php';
 require_once dirname(__DIR__,2).'/server/emailalerts/src/Registry.php';
+require_once dirname(__DIR__,2).'/server/team-points-green/src/GreenConfig.php';
 use P2K\EmailAlerts\Registry;
-use P2K\TeamPoints\{ApiException,Auth,OAuthSession,PreviewIsolation,Database};
+use P2K\TeamPoints\{ApiException,Auth,OAuthSession,PreviewIsolation};
+use P2K\Green\GreenConfig;
 header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: no-store, private, max-age=0');
 header('X-Content-Type-Options: nosniff');
@@ -18,7 +20,8 @@ function pageStart(string $title):void{
 function finish():never{echo '</main></body></html>';exit;}
 function notice(string $message,int $status=200):never{http_response_code($status);pageStart('Personal Recruitment Alerts');echo '<p class="notice">'.h($message).'</p><p><a href="/">Return to dashboard</a></p>';finish();}
 function member(string $user):bool{
-    $q=Database::core()->prepare('SELECT current_member FROM p2k_g_players WHERE username_key=? LIMIT 1');
+    // Green Core has its own connection; never query the retired Blue Core for a Green table.
+    $q=GreenConfig::core()->prepare('SELECT current_member FROM p2k_g_players WHERE username_key=? LIMIT 1');
     $q->execute([$user]);return (int)$q->fetchColumn()===1;
 }
 function formToken(string $csrf,string $adminCsrf=''):void{
@@ -81,6 +84,23 @@ try{
             if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         }
     }
+    // Gate configuration before opening any subscription data, irrespective of enrollment.
+    // Withdrawal remains available independently of Green membership/availability.
+    if(!$admin&&!$preview&& !($post&&($_POST['action']??'')==='unsubscribe')){
+        try{$currentMember=member($user);}
+        catch(\Throwable){
+            http_response_code(503);pageStart('Personal Recruitment Alerts');
+            echo '<p class="notice">Membership verification is temporarily unavailable. Please retry later.</p>';
+            echo '<p>To withdraw any existing subscription, use the button below.</p><form method="post" action="/api/emailalerts/">';formToken($csrf);
+            echo '<button class="secondary" name="action" value="unsubscribe">Unsubscribe and remove email</button></form><p><a href="/">Return to dashboard</a></p>';finish();
+        }
+        if(!$currentMember){
+            http_response_code(403);pageStart('Personal Recruitment Alerts');
+            echo '<p class="notice">Subscription configuration is available only to current Promote to King members.</p>';
+            echo '<p>To withdraw any existing subscription, use the button below.</p><form method="post" action="/api/emailalerts/">';formToken($csrf);
+            echo '<button class="secondary" name="action" value="unsubscribe">Unsubscribe and remove email</button></form><p><a href="/">Return to dashboard</a></p>';finish();
+        }
+    }
     $webRoot=(string)(getenv('P2K_PUBLIC_ROOT')?:dirname(__DIR__,2));
     if(!$preview&&getenv('P2K_PUBLIC_ROUTED')==='1'&&!getenv('P2K_PUBLIC_ROOT'))notice('Physical public root unavailable.',503);
     $diag=$preview?['sqlite'=>extension_loaded('pdo_sqlite'),'sodium'=>extension_loaded('sodium'),'storage_ready'=>false,'enrollment_enabled'=>false,'delivery_enabled'=>false]:Registry::diagnostics($webRoot);
@@ -98,7 +118,6 @@ try{
                 if(!$store)throw new InvalidArgumentException('Subscriptions are not open yet.');
                 if($action==='unsubscribe'){$store->unsubscribe($user);$message='You have unsubscribed. Your stored email address has been removed.';}
                 elseif($action==='save'){
-                    if(!member($user))throw new InvalidArgumentException('Current Promote to King membership is required.');
                     $store->save($user,$_POST);$message='Preferences saved. Your subscription is pending email verification; no emails are being sent in this release.';
                 }else throw new InvalidArgumentException('Unknown subscription action.');
             }
@@ -151,7 +170,8 @@ try{
         }
         finish();
     }
-    $own=$store?$store->own($user):null;
+    $withdrawal=$post&&($_POST['action']??'')==='unsubscribe';
+    $own=(!$withdrawal&&$store)?$store->own($user):null;
     $p=$own['preferences']??Registry::defaults();
     pageStart('Personal Recruitment Alerts');
     echo '<p>Signed in as <strong>'.h($user).'</strong> · <a href="/">Return to dashboard</a></p>';
@@ -159,11 +179,13 @@ try{
     if($preview)echo '<p class="notice">Candidate preview: no access to the production registry and no writes.</p>';
     if($message!=='')echo '<p class="notice" role="status">'.h($message).'</p>';
     if($own)echo '<p>Status: <strong>'.h(labelStatus($own['status'])).'</strong></p>';
-    $canSave=false;
-    if(!$preview&&$diag['enrollment_enabled']){
-        try{$canSave=member($user);if(!$canSave)echo '<p>Subscription enrollment is available to current Promote to King members.</p>';}
-        catch(\Throwable){echo '<p>Membership verification is temporarily unavailable. Please retry later.</p>';}
-    }elseif(!$preview)echo '<p>Enrollment is currently paused.</p>';
+    // POST withdrawal deliberately skips Green; never render preferences afterwards
+    // without going through the normal membership gate on a fresh GET.
+    if(!$preview&&$post&&($_POST['action']??'')==='unsubscribe'){
+        echo '<p><a href="/api/emailalerts/">Return to subscription configuration</a></p>';finish();
+    }
+    $canSave=!$preview&&$diag['enrollment_enabled'];
+    if(!$preview&&!$diag['enrollment_enabled'])echo '<p>Enrollment is currently paused.</p>';
     echo '<form method="post" action="/api/emailalerts/" autocomplete="off">';formToken($csrf);
     echo '<input type="hidden" name="revision" value="'.h($own['revision']??0).'"><fieldset'.($canSave?'':' disabled').'><legend>Notification preferences</legend><h2>Reporting frequency</h2>';
     foreach(['daily'=>'Daily digest','weekly'=>'Weekly digest','critical'=>'Administrator-triggered critical calls only'] as $v=>$label)radio('frequency',$v,$label,$p['frequency']);

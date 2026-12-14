@@ -9,6 +9,7 @@ ROOT=Path(__file__).resolve().parents[1]
 # Use the same isolated identity and membership fixture as the HTTP regression.
 module=ast.parse((ROOT/"tests/pra_a_http_v21611.py").read_text())
 bootstrap=next(ast.literal_eval(n.value) for n in module.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="bootstrap" for t in n.targets))
+green_config=next(ast.literal_eval(n.value) for n in module.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="green_config" for t in n.targets))
 parent="""<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="/assets/css/site.css">
 <link rel="stylesheet" href="/assets/css/dashboard-v2.css">
@@ -21,6 +22,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","assets/css/emailalerts.css","assets/js/pages/emailalerts-frame.js","assets/css/site.css","assets/css/dashboard-v2.css","assets/js/dashboard/dashboard-bootstrap.js","assets/images/p2k-logo.jpg"]:
         dst=web/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     boot=web/"server/team-points/src/bootstrap.php";boot.parent.mkdir(parents=True);boot.write_text(bootstrap)
+    green=web/"server/team-points-green/src/GreenConfig.php";green.parent.mkdir(parents=True);green.write_text(green_config)
     (web/"index.html").write_text(parent)
     # Exercise the actual admin shell route builder and the real OAuth URL sanitizer.
     shell_js=web/"assets/js/admin/admin-shell.js"

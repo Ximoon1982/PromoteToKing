@@ -30,8 +30,19 @@ class Auth{
  }
 }
 class Database{
+ static function core():\PDO{throw new \RuntimeException('Blue is not the Green database');}
+}
+'''
+green_config=r'''<?php
+namespace P2K\Green;
+class GreenConfig{
  static function core():\PDO{
-  $p=new \PDO('sqlite::memory:');$p->exec("CREATE TABLE p2k_g_players(username_key TEXT,current_member INT);INSERT INTO p2k_g_players VALUES('alpha',1),('beta',1),('admin',1),('former',0)");return $p;
+  if(($_SERVER['HTTP_X_FIXTURE_GREEN_DOWN']??'')==='1')throw new \RuntimeException('Green unavailable');
+  if(($_SERVER['HTTP_X_FIXTURE_PREVIEW']??'')==='1')throw new \RuntimeException('Preview must not open production Green');
+  $p=new \PDO('sqlite::memory:');$p->setAttribute(\PDO::ATTR_ERRMODE,\PDO::ERRMODE_EXCEPTION);
+  $p->exec("CREATE TABLE p2k_g_players(username_key TEXT,current_member INT);INSERT INTO p2k_g_players VALUES('alpha',1),('beta',1),('admin',1),('former',0)");
+  if(($_SERVER['HTTP_X_FIXTURE_LEFT']??'')==='1')$p->exec("UPDATE p2k_g_players SET current_member=0 WHERE username_key='alpha'");
+  return $p;
  }
 }
 '''
@@ -40,11 +51,14 @@ with tempfile.TemporaryDirectory() as tmp:
     for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","assets/css/emailalerts.css"]:
         dst=web/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     boot=web/"server/team-points/src/bootstrap.php";boot.parent.mkdir(parents=True);boot.write_text(bootstrap)
+    green=web/"server/team-points-green/src/GreenConfig.php";green.parent.mkdir(parents=True);green.write_text(green_config)
     with socket.socket() as sock:sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
     proc=subprocess.Popen(["php","-S",f"127.0.0.1:{port}","-t",str(web)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env={**os.environ,"P2K_PUBLIC_ROOT":str(web)})
     base=f"http://127.0.0.1:{port}/api/emailalerts/"
-    def req(user="",admin="",query="",data=None,preview=False,origin="http://fixture"):
+    def req(user="",admin="",query="",data=None,preview=False,origin="http://fixture",green_down=False,left=False):
         h={"X-Fixture-User":user,"X-Fixture-Admin":admin,"Origin":origin}
+        if green_down:h["X-Fixture-Green-Down"]="1"
+        if left:h["X-Fixture-Left"]="1"
         if preview:h["X-Fixture-Preview"]="1"
         request=urllib.request.Request(base+query,data=None if data is None else urllib.parse.urlencode(data,doseq=True).encode(),headers=h)
         try:
@@ -70,7 +84,15 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "Enrollment is currently paused" in req("alpha")[1]
         assert req("admin","admin","?admin=1",{**admin,"action":"enrollment","enabled":"1"})[0]==200
         data={"csrf":"fixture-csrf","action":"save","revision":"0","frequency":"weekly","category":"league","variants[]":["standard"],"all_times":"1","timezone":"Europe/Paris","consent":"1","email":"private@example.invalid"}
-        assert req("former",data=data)[0]==400
+        # Blue deliberately fails; only the separate Green fixture contains the membership table.
+        assert req("alpha")[0]==200 and "Save subscription preferences" in req("alpha")[1]
+        for user in ("former","unknown"):
+            status,body=req(user)
+            assert status==403 and "Notification preferences" not in body and "Save subscription preferences" not in body
+            assert req(user,data=data)[0]==403
+        status,body=req("alpha",green_down=True)
+        assert status==503 and "Notification preferences" not in body
+        assert req("alpha",data=data,green_down=True)[0]==503
         assert req("alpha",data={**data,"csrf":"wrong"})[0]==403
         assert req("alpha",data=data,origin="http://evil")[0]==403
         assert req("alpha",data=data,preview=True)[0]==403
@@ -80,7 +102,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "Pending verification" not in req("beta",query="?user=alpha")[1]
         status,body=req("admin","admin","?admin=1&user=alpha")
         assert status==200 and "alpha — subscription history" in body and "Europe/Paris" in body and data["email"] not in body
-        assert req("alpha",data={"csrf":"fixture-csrf","action":"unsubscribe"})[0]==200
+        assert req("alpha",left=True)[0]==403
+        assert req("alpha",data={**data,"revision":"1","email":""},left=True)[0]==403
+        status,body=req("alpha",data={"csrf":"fixture-csrf","action":"unsubscribe"},left=True,green_down=True)
+        assert status==200 and "You have unsubscribed" in body and "Notification preferences" not in body
         assert "Unsubscribed" in req("admin","admin","?admin=1&user=alpha")[1]
         print("PASS actual HTTP page: guest and simulated access blocked, real identity and admin-session binding, CSRF/origin, membership, preview isolation, pilot initialization, save, private registry/history and withdrawal")
     finally:proc.terminate();proc.wait(timeout=10)
