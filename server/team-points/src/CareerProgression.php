@@ -13,23 +13,26 @@ final class CareerProgression
     public static function mcaEvents(PDO $db,string $club,array $users=[]):array
     {
         $filter=$users===[]?'':' AND a.canonical_username_key IN ('.implode(',',array_fill(0,count($users),'?')).')';
-        $q=$db->prepare("SELECT a.canonical_username_key username_key,f.id file_id,f.original_name,f.effective_event_date,f.event_date_precision,f.uploaded_at,
+        $q=$db->prepare("SELECT a.canonical_username_key username_key,f.id file_id,f.original_name,f.actual_event_date,f.effective_event_date,f.event_date_precision,f.uploaded_at,ac.event_date discovered_date,ac.date_precision discovered_precision,
             SUM(s.score) score,CASE WHEN COUNT(s.games)>0 THEN SUM(s.games) ELSE NULL END games,
             CASE WHEN COUNT(s.wins)>0 THEN SUM(s.wins) ELSE NULL END wins,
             MAX(s.streak) streak,MAX(s.max_wins) max_wins,MIN(NULLIF(s.rank_value,0)) rank_value
             FROM p2k_lr_source_rows s JOIN p2k_lr_files f ON f.club_slug=s.club_slug AND f.id=s.file_id
             JOIN p2k_lr_attributions a ON a.club_slug=s.club_slug AND a.file_id=s.file_id AND a.source_row_no=s.source_row_no
+            LEFT JOIN p2k_lr_arena_acquisition ac ON ac.club_slug=f.club_slug AND ac.arena_id=f.arena_id
             WHERE s.club_slug=? AND f.status='processed'{$filter}
-            GROUP BY a.canonical_username_key,f.id,f.original_name,f.effective_event_date,f.event_date_precision,f.uploaded_at
+            GROUP BY a.canonical_username_key,f.id,f.original_name,f.actual_event_date,f.effective_event_date,f.event_date_precision,f.uploaded_at,ac.event_date,ac.date_precision
             ORDER BY username_key,COALESCE(f.effective_event_date,DATE(f.uploaded_at)),f.id");
         $q->execute(array_merge([$club],$users));$rows=$q->fetchAll(PDO::FETCH_ASSOC)?:[];
         foreach($rows as &$r){
-            $d=(string)($r['effective_event_date']??'');$precision=(string)($r['event_date_precision']??'');
-            if(!self::validDate($d)){$d=substr((string)($r['uploaded_at']??''),0,10);$precision='upload-fallback';}
-            $r['event_date']=self::validDate($d)?$d:null;
-            $r['precision']=$r['event_date']===null?'mca-undated':($precision==='known'?'mca-event-date':($precision==='interpolated'?'mca-interpolated':'mca-upload-fallback'));
+            [$d,$known]=PersonalRecap\Metrics::arenaDate($r);
+            $r['event_date']=$d!==''?$d:null;
+            $r['precision']=$r['event_date']===null?'mca-undated':($known?'mca-event-date':(($r['event_date_precision']??'')==='interpolated'?'mca-interpolated':'mca-upload-fallback'));
             $r['at']=$r['event_date']===null?null:$r['event_date'].' 12:00:00';
         }unset($r);
+        // Same order for attribution and graph. Undated evidence cannot supply a
+        // chronological date; keep it at the end and label any affected crossing.
+        usort($rows,static fn($a,$b)=>strcmp($a['username_key'],$b['username_key'])?:strcmp($a['at']??'9999-12-31',$b['at']??'9999-12-31')?:((int)$a['file_id']<=>(int)$b['file_id']));
         return $rows;
     }
     private static function validDate(string $s):bool
@@ -75,7 +78,7 @@ final class CareerProgression
         $total=0.0;$dated=0.0;$undated=0.0;$approx=0.0;$months=[];$history=[];$milestones=[];$seen=[];$uncertain=false;
         usort($ranks,static fn($a,$b)=>(float)$a['minimum']<=>(float)$b['minimum']);
         // Stable input ordering for simultaneous games/arenas.
-        foreach($events as $e){$score=(float)$e['score'];$total+=$score;if(empty($e['at'])){$undated+=$score;}}
+        foreach($events as $e){$score=(float)$e['score'];$total+=$score;if(!self::validDate(substr((string)($e['at']??''),0,10))){$undated+=$score;}}
         foreach($events as $e){
             $at=(string)($e['at']??'');$score=(float)$e['score'];if(!self::validDate(substr($at,0,10)))continue;
             $day=substr($at,0,10);$month=substr($day,0,7);$dated=round($dated+$score,2);$months[$month]=round(($months[$month]??0)+$score,2);
@@ -84,7 +87,7 @@ final class CareerProgression
             foreach($ranks as $rank){
                 $min=(float)$rank['minimum'];$key=(string)$rank['key'];if(isset($seen[$key])||$dated<$min)continue;
                 $seen[$key]=true;$milestones[]=['key'=>$domain==='mca'?'live-rank-'.preg_replace('/^live_/','',$key):'daily-'.$key,'name'=>$rank['name'],'minimum'=>$min,'points'=>$dated,'at'=>$at,'date'=>$day,
-                    'precision'=>$precision,'estimated'=>$estimated||$uncertain||$undated!=0.0,'image'=>'/assets/images/'.($domain==='mca'?'live-ranks':'ranks').'/'.rawurlencode((string)$rank['framed_image'])];
+                    'precision'=>$domain==='mca'&&$precision==='mca-event-date'&&($uncertain||$undated!=0.0)?'mca-history-estimated':$precision,'estimated'=>$estimated||$uncertain||$undated!=0.0,'image'=>'/assets/images/'.($domain==='mca'?'live-ranks':'ranks').'/'.rawurlencode((string)$rank['framed_image'])];
                 $history[]=['at'=>$at,'points'=>$dated];
             }
             // Keep the last point per day, in addition to promotion points.

@@ -3794,6 +3794,18 @@ $a=$this->analytics();$page=max(1,$page);$pageSize=max(10,min(50,$pageSize));$de
                     $players=CareerProgression::mcaPlayers($this->analytics(),$clubSlug,[$usernameKey]);
                     CareerProgression::validateMca($events,$players);
                     $profile['live_career']=CareerProgression::build($events,LiveRanksService::thresholds(),'mca',(float)$profile['live']['points']);
+                    // A missing persisted rank date can be shown immediately from
+                    // reconciled read-only evidence, without writing on a public read.
+                    if($profile['live_career']['reconciled']){
+                        $byKey=array_column($profile['live_career']['milestones'],null,'key');
+                        foreach($profile['achievements'] as &$item){
+                            $m=$byKey[$item['key']??'']??null;
+                            if($m&&empty($item['earned_at'])){
+                                $item['earned_at']=$m['at'];$item['earned_at_precision']=$m['precision'];
+                                $item['date_evidence']='career-replay';
+                            }
+                        }unset($item);
+                    }
                 }catch(\Throwable $e){$profile['live_career']=null;error_log('P2K MCA career: '.$e->getMessage());}
             }
         }

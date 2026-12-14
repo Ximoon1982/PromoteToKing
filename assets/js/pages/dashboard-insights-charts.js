@@ -121,12 +121,80 @@
     installPinchZoom(overlay,svg,hostId,rows,start,end,()=>renderNativeLine(hostId,rows,{xKey,series,tooltipExtra,futureBoundary,yMin,yMax,invertY,axisFormatter}));
     host._p2kResetZoom = () => { nativeChartZoom.delete(hostId); renderNativeLine(hostId, rows, { xKey, series, tooltipExtra, futureBoundary, yMin, yMax, invertY, axisFormatter }); };
   }
-  function renderNativeBarLine(hostId, rows, { xKey="month", barKey="points", lineKey="cumulative_points", barLabel="Monthly points", lineLabel="Cumulative points" } = {}) {
+
+  // Same silhouettes as PYR recap rank markers; full rank artwork is tooltip-only.
+  function rankPiece(m){
+  const key=(String(m.name||'')+' '+String(m.image||'')).toLowerCase();
+  const shapes={
+    pawn:'M12 3a3 3 0 1 1 0 6 3 3 0 0 1 0-6ZM9 10h6l-1 3 3 5H7l3-5Zm-3 9h12v2H6Z',
+    knight:'M5 18c0-5 3-7 7-10l-2 1-3 2-3-3 6-5 2 2c5-1 8 3 8 9v4ZM4 19h16v2H4Z M13 6l-1 1 1 1 1-1Z',
+    bishop:'M12 2c2 2 5 5 5 8 0 3-2 5-5 5s-5-2-5-5c0-2 2-5 5-8ZM12 5l-3 5 2 1 3-5ZM9 15h6l2 3H7ZM5 19h14v2H5Z',
+    rook:'M4 3h4v4h2V3h4v4h2V3h4v7l-3 2v5H7v-5l-3-2ZM5 18h14v3H5Z',
+    queen:'M3 5a2 2 0 1 1 0 4 2 2 0 0 1 0-4Zm9-3a2 2 0 1 1 0 4 2 2 0 0 1 0-4Zm9 3a2 2 0 1 1 0 4 2 2 0 0 1 0-4ZM3 10l5 3 4-6 4 6 5-3-3 8H6ZM5 19h14v2H5Z',
+    king:'M11 2h2v3h3v2h-3v3h-2V7H8V5h3ZM12 10c-4-4-10-1-8 4l3 4h10l3-4c2-5-4-8-8-4ZM5 19h14v2H5Z'
+  };
+  const piece=Object.keys(shapes).find(p=>new RegExp('(?:^|[^a-z])'+p+'(?:[^a-z]|$)').test(key));
+  return shapes[piece]||'M12 3l8 9-8 9-8-9Z';
+}
+  function renderCareerRankMarkers(svg,host,ms,x,y,bounds,colour){
+    const placed=[],radius=12,separation=radius*2+3;
+    const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
+    for(const m of ms){
+      const px=x(m.at),py=y(m.points);
+      if(px===null||!Number.isFinite(px)||!Number.isFinite(py)||py<bounds.top-1||py>bounds.bottom+1)continue;
+      const candidates=[];
+      for(let dy=-9;dy<=9;dy++)for(let dx=-9;dx<=9;dx++){
+        const cx=clamp(px+dx*separation,bounds.left+radius,bounds.right-radius),cy=clamp(py+dy*separation,bounds.top+radius,bounds.bottom-radius);
+        candidates.push({cx,cy,d:(cx-px)**2+(cy-py)**2});
+      }
+      candidates.sort((a,b)=>a.d-b.d);
+      const pos=candidates.find(p=>placed.every(q=>Math.hypot(p.cx-q.cx,p.cy-q.cy)>=separation-.01));
+      if(!pos)continue;
+      const {cx,cy}=pos;placed.push(pos);
+      const label=String(m.name)+" · "+String(m.date)+(m.estimated?" (estimated)":"")+" · "+number(m.minimum)+" points required · "+number(m.points)+" points upon promotion";
+      if(Math.hypot(cx-px,cy-py)>1){svg.appendChild(nativeSVG("line",{x1:px,y1:py,x2:cx,y2:cy,stroke:colour,"stroke-width":1.2,"pointer-events":"none"}));svg.appendChild(nativeSVG("circle",{cx:px,cy:py,r:2.5,fill:colour,"pointer-events":"none"}));}
+      const g=nativeSVG("g",{class:"p2k-career-rank-marker",tabindex:0,role:"button","aria-label":label,style:"cursor:pointer","data-rank-key":m.key,"data-date":m.date,"data-points":m.points});
+      g.appendChild(nativeSVG("circle",{cx,cy,r:radius,fill:"#282119",stroke:colour,"stroke-width":1.5}));
+      g.appendChild(nativeSVG("path",{d:rankPiece(m),"fill-rule":"evenodd",transform:"translate("+(cx-9)+","+(cy-9)+") scale(.75)",fill:"#fff1d2","pointer-events":"none"}));
+      const title=nativeSVG("title");title.textContent=label;g.appendChild(title);
+      const badge=typeof m.image==="string"&&/^\/assets\/images\/(?:ranks|live-ranks)\/[A-Za-z0-9_%.-]+\.png$/.test(m.image)?'<img src="'+escapeHTML(m.image)+'" alt="" width="68" height="68" style="object-fit:contain;display:block;margin:0 auto 5px">':"";
+      const tip=()=>badge+'<strong>'+escapeHTML(m.name)+'</strong><br>Earned '+escapeHTML(m.date)+(m.estimated?' (estimated)':'')+'<br>Threshold: <b>'+number(m.minimum)+'</b> points<br>Points upon promotion: <b>'+number(m.points)+'</b>';
+      const show=event=>nativeChartTip(host,event,tip());
+      const atMarker=()=>{const r=g.getBoundingClientRect();show({clientX:r.left+r.width/2,clientY:r.top+r.height/2});};
+      g.addEventListener("pointerenter",e=>{if(e.pointerType!=="touch")show(e)});
+      g.addEventListener("pointerleave",e=>{if(e.pointerType!=="touch"&&document.activeElement!==g)hideNativeChartTip(host)});
+      g.addEventListener("focus",atMarker);g.addEventListener("blur",()=>hideNativeChartTip(host));
+      g.addEventListener("pointerdown",e=>e.stopPropagation());
+      const dismiss=()=>document.addEventListener("pointerdown",()=>hideNativeChartTip(host),{once:true});
+      g.addEventListener("click",e=>{e.stopPropagation();atMarker();dismiss()});
+      g.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();atMarker();dismiss()}else if(e.key==="Escape"){e.preventDefault();hideNativeChartTip(host);}});
+      svg.appendChild(g);
+    }
+  }
+
+  function renderNativeBarLine(hostId, rows, options = {}) {
+    const {xKey="month",barKey="points",lineKey="cumulative_points",barLabel="Monthly points",lineLabel="Cumulative points",history=null,milestones=[],lineColor="#f6b73c",barColor="#4aa8d8"}=options;
+    const career=Array.isArray(history);
+    if(career)for(const id of nativeChartZoom.keys())if(id.startsWith("playerCareer-")&&!byId(id))nativeChartZoom.delete(id);
     const host=byId(hostId);if(!host)return;host.replaceChildren();if(!Array.isArray(rows)||!rows.length)return nativeChartEmpty(host,"No database data is available.");
-    let start=0,end=rows.length-1;const zoom=nativeChartZoom.get(hostId);if(zoom){start=zoom[0];end=zoom[1];}const visible=rows.slice(start,end+1),width=760,height=300,margin={left:56,right:58,top:18,bottom:42},iw=width-margin.left-margin.right,ih=height-margin.top-margin.bottom,lineMax=Math.max(1,...visible.map(r=>Number(r[lineKey])||0)),barMax=Math.max(1,...visible.map(r=>Number(r[barKey])||0)),svg=nativeSVG("svg",{viewBox:`0 0 ${width} ${height}`,role:"img",preserveAspectRatio:"none"});host.appendChild(svg);
+    let start=0,end=rows.length-1;const zoom=nativeChartZoom.get(hostId);if(zoom){start=zoom[0];end=zoom[1];}const visible=rows.slice(start,end+1),width=career?Math.max(260,Math.round(host.clientWidth||760)):760,height=career?340:300,margin={left:career&&width<480?42:56,right:career&&width<480?40:58,top:18,bottom:42},iw=width-margin.left-margin.right,ih=height-margin.top-margin.bottom,lineMax=Math.max(1,...visible.map(r=>Number(r[lineKey])||0)),barMax=Math.max(1,...visible.map(r=>Number(r[barKey])||0)),svg=nativeSVG("svg",{viewBox:`0 0 ${width} ${height}`,role:career?"group":"img","aria-label":career?"Career points and rank progression":lineLabel,preserveAspectRatio:"none"});host.appendChild(svg);if(career)svg.style.height=height+"px";
     const X=i=>margin.left+iw*(i+.5)/visible.length,YLine=v=>margin.top+ih-ih*Number(v||0)/lineMax,YBar=v=>margin.top+ih-ih*Number(v||0)/barMax,slot=iw/visible.length;for(let i=0;i<=4;i+=1){const y=margin.top+ih-ih*i/4;svg.appendChild(nativeSVG("line",{x1:margin.left,y1:y,x2:width-margin.right,y2:y,class:"p2k-chart-grid"}));const left=nativeSVG("text",{x:margin.left-6,y:y+3,"text-anchor":"end",class:"p2k-chart-axis"});left.textContent=number(Math.round(lineMax*i/4));const right=nativeSVG("text",{x:width-margin.right+6,y:y+3,"text-anchor":"start",class:"p2k-chart-axis"});right.textContent=number(Math.round(barMax*i/4));svg.append(left,right);}
-    visible.forEach((r,i)=>{const y=YBar(r[barKey]),rect=nativeSVG("rect",{x:X(i)-slot*.28,y,width:Math.max(2,slot*.56),height:Math.max(1,margin.top+ih-y),rx:3,fill:"#4aa8d8",opacity:.72});svg.appendChild(rect);});const path=nativeSVG("path",{d:visible.map((r,i)=>`${i?"L":"M"}${X(i)},${YLine(r[lineKey])}`).join(" "),stroke:"#f6b73c",class:"p2k-chart-line"});svg.appendChild(path);
-    const selection=nativeSVG("rect",{y:margin.top,height:ih,class:"p2k-chart-selection",visibility:"hidden"}),overlay=nativeSVG("rect",{x:margin.left,y:margin.top,width:iw,height:ih,fill:"transparent",style:"cursor:crosshair"});svg.append(selection,overlay);let drag=null;const li=px=>Math.max(0,Math.min(visible.length-1,Math.floor((px-margin.left)/iw*visible.length)));overlay.addEventListener("pointermove",event=>{if(event.pointerType==="touch"&&drag===null)return;const rect=svg.getBoundingClientRect(),px=(event.clientX-rect.left)/rect.width*width;if(drag!==null){selection.setAttribute("visibility","visible");selection.setAttribute("x",Math.min(drag,px));selection.setAttribute("width",Math.abs(px-drag));return;}const r=visible[li(px)];nativeChartTip(host,event,`<strong>${escapeHTML(String(r[xKey]))}</strong><br><span style="color:#4aa8d8">■</span> ${barLabel}: <b>${number(r[barKey])}</b><br><span style="color:#f6b73c">●</span> ${lineLabel}: <b>${number(r[lineKey])}</b>`);});overlay.addEventListener("pointerleave",()=>{if(drag===null)hideNativeChartTip(host)});overlay.addEventListener("pointerdown",event=>{if(event.pointerType==="touch")return;const rect=svg.getBoundingClientRect();drag=(event.clientX-rect.left)/rect.width*width;overlay.setPointerCapture(event.pointerId);});overlay.addEventListener("pointerup",event=>{const rect=svg.getBoundingClientRect(),finish=(event.clientX-rect.left)/rect.width*width,begin=drag;drag=null;selection.setAttribute("visibility","hidden");if(begin===null||Math.abs(finish-begin)<18)return;const a=li(Math.min(begin,finish)),b=li(Math.max(begin,finish));nativeChartZoom.set(hostId,[start+a,start+b]);renderNativeBarLine(hostId,rows,{xKey,barKey,lineKey,barLabel,lineLabel});});overlay.addEventListener("dblclick",()=>{nativeChartZoom.delete(hostId);renderNativeBarLine(hostId,rows,{xKey,barKey,lineKey,barLabel,lineLabel});});const ticks=Math.min(6,visible.length);for(let i=0;i<ticks;i+=1){const j=Math.round((visible.length-1)*i/Math.max(1,ticks-1)),t=nativeSVG("text",{x:X(j),y:height-13,"text-anchor":i===0?"start":i===ticks-1?"end":"middle",class:"p2k-chart-axis"});t.textContent=String(visible[j][xKey]);svg.appendChild(t);}const leftTitle=nativeSVG("text",{x:6,y:16,class:"p2k-chart-axis"});leftTitle.textContent="Cumulative";const rightTitle=nativeSVG("text",{x:width-6,y:16,"text-anchor":"end",class:"p2k-chart-axis"});rightTitle.textContent="Monthly";svg.append(leftTitle,rightTitle);overlay.addEventListener("click",event=>{const rect=svg.getBoundingClientRect(),px=(event.clientX-rect.left)/rect.width*width,r=visible[li(px)];nativeChartTip(host,event,`<strong>${escapeHTML(String(r[xKey]))}</strong><br><span style="color:#4aa8d8">■</span> ${barLabel}: <b>${number(r[barKey])}</b><br><span style="color:#f6b73c">●</span> ${lineLabel}: <b>${number(r[lineKey])}</b>`);});installPinchZoom(overlay,svg,hostId,rows,start,end,()=>renderNativeBarLine(hostId,rows,{xKey,barKey,lineKey,barLabel,lineLabel}));host._p2kResetZoom=()=>{nativeChartZoom.delete(hostId);renderNativeBarLine(hostId,rows,{xKey,barKey,lineKey,barLabel,lineLabel});};
+    visible.forEach((r,i)=>{const y=YBar(r[barKey]),rect=nativeSVG("rect",{x:X(i)-slot*.28,y,width:Math.max(2,slot*.56),height:Math.max(1,margin.top+ih-y),rx:3,fill:barColor,opacity:.72});svg.appendChild(rect);});const monthIndex=new Map(visible.map((r,i)=>[String(r[xKey]),i]));
+    const timeX=at=>{
+      const raw=String(at||""),i=monthIndex.get(raw.slice(0,7));if(i===undefined)return null;
+      const t=Date.parse(raw.includes("T")?raw:raw.replace(" ","T")+(raw.length>10?"Z":"T00:00:00Z")),begin=Date.parse(raw.slice(0,7)+"-01T00:00:00Z");
+      const d=new Date(begin);d.setUTCMonth(d.getUTCMonth()+1);const fraction=(t-begin)/(d.getTime()-begin);
+      return Number.isFinite(fraction)?margin.left+slot*(i+Math.max(0,Math.min(1,fraction))):null;
+    };
+    let pathData=visible.map((r,i)=>`${i?"L":"M"}${X(i)},${YLine(r[lineKey])}`).join(" ");
+    if(career){
+      pathData=`M${margin.left},${YLine(Number(visible[0][lineKey])-Number(visible[0][barKey]))}`;
+      for(const row of history){const x=timeX(row.at);if(x!==null)pathData+=` H${x} V${YLine(row.points)}`;}
+      pathData+=` H${width-margin.right} V${YLine(visible[visible.length-1][lineKey])}`;
+    }
+    const path=nativeSVG("path",{d:pathData,stroke:lineColor,class:"p2k-chart-line"});svg.appendChild(path);
+    const selection=nativeSVG("rect",{y:margin.top,height:ih,class:"p2k-chart-selection",visibility:"hidden"}),overlay=nativeSVG("rect",{x:margin.left,y:margin.top,width:iw,height:ih,fill:"transparent",style:"cursor:crosshair"});svg.append(selection,overlay);let drag=null;const li=px=>Math.max(0,Math.min(visible.length-1,Math.floor((px-margin.left)/iw*visible.length)));overlay.addEventListener("pointermove",event=>{if(event.pointerType==="touch"&&drag===null)return;const rect=svg.getBoundingClientRect(),px=(event.clientX-rect.left)/rect.width*width;if(drag!==null){selection.setAttribute("visibility","visible");selection.setAttribute("x",Math.min(drag,px));selection.setAttribute("width",Math.abs(px-drag));return;}const r=visible[li(px)];nativeChartTip(host,event,`<strong>${escapeHTML(String(r[xKey]))}</strong><br><span style="color:${barColor}">■</span> ${barLabel}: <b>${number(r[barKey])}</b><br><span style="color:${lineColor}">●</span> ${lineLabel}: <b>${number(r[lineKey])}</b>`);});overlay.addEventListener("pointerleave",()=>{if(drag===null)hideNativeChartTip(host)});overlay.addEventListener("pointerdown",event=>{if(event.pointerType==="touch")return;const rect=svg.getBoundingClientRect();drag=(event.clientX-rect.left)/rect.width*width;overlay.setPointerCapture(event.pointerId);});overlay.addEventListener("pointerup",event=>{const rect=svg.getBoundingClientRect(),finish=(event.clientX-rect.left)/rect.width*width,begin=drag;drag=null;selection.setAttribute("visibility","hidden");if(begin===null||Math.abs(finish-begin)<18)return;const a=li(Math.min(begin,finish)),b=li(Math.max(begin,finish));nativeChartZoom.set(hostId,[start+a,start+b]);renderNativeBarLine(hostId,rows,options);});overlay.addEventListener("dblclick",()=>{nativeChartZoom.delete(hostId);renderNativeBarLine(hostId,rows,options);});const ticks=Math.min(6,visible.length);for(let i=0;i<ticks;i+=1){const j=Math.round((visible.length-1)*i/Math.max(1,ticks-1)),t=nativeSVG("text",{x:X(j),y:height-13,"text-anchor":i===0?"start":i===ticks-1?"end":"middle",class:"p2k-chart-axis"});t.textContent=String(visible[j][xKey]);svg.appendChild(t);}const leftTitle=nativeSVG("text",{x:6,y:16,class:"p2k-chart-axis"});leftTitle.textContent="Cumulative";const rightTitle=nativeSVG("text",{x:width-6,y:16,"text-anchor":"end",class:"p2k-chart-axis"});rightTitle.textContent="Monthly";svg.append(leftTitle,rightTitle);overlay.addEventListener("click",event=>{const rect=svg.getBoundingClientRect(),px=(event.clientX-rect.left)/rect.width*width,r=visible[li(px)];nativeChartTip(host,event,`<strong>${escapeHTML(String(r[xKey]))}</strong><br><span style="color:${barColor}">■</span> ${barLabel}: <b>${number(r[barKey])}</b><br><span style="color:${lineColor}">●</span> ${lineLabel}: <b>${number(r[lineKey])}</b>`);});installPinchZoom(overlay,svg,hostId,rows,start,end,()=>renderNativeBarLine(hostId,rows,options));host._p2kResetZoom=()=>{nativeChartZoom.delete(hostId);renderNativeBarLine(hostId,rows,options);};
+    if(career)renderCareerRankMarkers(svg,host,milestones,timeX,YLine,{left:margin.left,right:width-margin.right,top:margin.top,bottom:height-margin.bottom},lineColor);
   }
 
   function renderOpponentTopChart(rows) {

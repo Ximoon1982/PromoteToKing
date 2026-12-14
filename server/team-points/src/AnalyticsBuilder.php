@@ -936,16 +936,19 @@ final class AnalyticsBuilder
             $players=CareerProgression::mcaPlayers($this->analytics,$clubSlug,$targetKeys);
             CareerProgression::validateMca($events,$players);
             $mcaKeys=[];foreach(AchievementCatalog::all() as $item){$cat=(string)($item['category']??'');if($cat==='live-ranks'||str_starts_with($cat,'mca-'))$mcaKeys[]=(string)$item['key'];}
-            $mcaState=[];
+            $mcaState=[];$undatedUsers=[];
+            foreach($events as $e)if($e['at']===null)$undatedUsers[$e['username_key']]=true;
             foreach($events as $r){
                 $u=(string)$r['username_key'];if($u==='')continue;
-                if(!isset($mcaState[$u]))$mcaState[$u]=['points'=>0.0,'arenas'=>0,'top10'=>0,'top3'=>0,'firsts'=>0,'best_streak'=>0,'max_wins'=>0];
+                if(!isset($mcaState[$u]))$mcaState[$u]=['points'=>0.0,'arenas'=>0,'top10'=>0,'top3'=>0,'firsts'=>0,'best_streak'=>0,'max_wins'=>0,'uncertain'=>isset($undatedUsers[$u])];
                 $st=&$mcaState[$u];$st['points']=round($st['points']+(float)$r['score'],2);$st['arenas']++;
                 $rank=$r['rank_value']!==null?(int)$r['rank_value']:0;if($rank===1)$st['firsts']++;if($rank>0&&$rank<=3)$st['top3']++;if($rank>0&&$rank<=10)$st['top10']++;
                 $st['best_streak']=max($st['best_streak'],(int)($r['streak']??0));$st['max_wins']=max($st['max_wins'],(int)($r['max_wins']??0));
                 $at=$r['at'];$precision=$r['precision'];
+                if($precision!=='mca-event-date'&&(float)$r['score']!=0.0)$st['uncertain']=true;
+                $rankPrecision=$precision==='mca-event-date'&&$st['uncertain']?'mca-history-estimated':$precision;
                 $name=(string)$r['original_name'];$slug=preg_replace('/\.csv$/i','',$name)??$name;$url='https://www.chess.com/tournament/live/arena/'.rawurlencode($slug);
-                foreach([['live-rank-pawn',50],['live-rank-knight',150],['live-rank-bishop',500],['live-rank-rook',2500],['live-rank-queen',7500],['live-rank-king',15000]] as $m)if($st['points']>=$m[1])$record($u,$m[0],$at,$precision,'mca',$name,$url);
+                foreach(LiveRanksService::thresholds() as $rnk)if($st['points']>=(float)$rnk['minimum'])$record($u,'live-rank-'.preg_replace('/^live_/','',(string)$rnk['key']),$at,$rankPrecision,'mca',$name,$url);
                 foreach([[1,'mca-debut'],[10,'mca-10'],[50,'mca-50'],[100,'mca-100'],[250,'mca-250']] as $m)if($st['arenas']>=$m[0])$record($u,$m[1],$at,$precision,'mca',$name,$url);
                 if($st['top10']>=1)$record($u,'mca-top10',$at,$precision,'mca',$name,$url);if($st['top10']>=10)$record($u,'mca-top10-10',$at,$precision,'mca',$name,$url);
                 if($st['top3']>=1)$record($u,'mca-podium',$at,$precision,'mca',$name,$url);if($st['top3']>=5)$record($u,'mca-podium-5',$at,$precision,'mca',$name,$url);
