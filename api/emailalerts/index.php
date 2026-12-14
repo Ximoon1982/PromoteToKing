@@ -3,7 +3,9 @@ declare(strict_types=1);
 require_once dirname(__DIR__,2).'/server/team-points/src/bootstrap.php';
 require_once dirname(__DIR__,2).'/server/emailalerts/src/Registry.php';
 require_once dirname(__DIR__,2).'/server/team-points-green/src/GreenConfig.php';
-use P2K\EmailAlerts\Registry;
+require_once dirname(__DIR__,2).'/server/emailalerts/src/Identity.php';
+require_once dirname(__DIR__,2).'/server/emailalerts/src/Simulation.php';
+use P2K\EmailAlerts\{Registry,Identity,Simulation};
 use P2K\TeamPoints\{ApiException,Auth,OAuthSession,PreviewIsolation};
 use P2K\Green\GreenConfig;
 header('Content-Type: text/html; charset=utf-8');
@@ -19,16 +21,11 @@ function pageStart(string $title):void{
 }
 function finish():never{echo '</main></body></html>';exit;}
 function notice(string $message,int $status=200):never{http_response_code($status);pageStart('Personal Recruitment Alerts');echo '<p class="notice">'.h($message).'</p><p><a href="/">Return to dashboard</a></p>';finish();}
-function member(string $user):bool{
-    // Green Core has its own connection; never query the retired Blue Core for a Green table.
-    $q=GreenConfig::core()->prepare('SELECT current_member FROM p2k_g_players WHERE username_key=? LIMIT 1');
-    $q->execute([$user]);return (int)$q->fetchColumn()===1;
-}
 function formToken(string $csrf,string $adminCsrf=''):void{
     echo '<input type="hidden" name="csrf" value="'.h($csrf).'">';
     if($adminCsrf!=='')echo '<input type="hidden" name="admin_csrf" value="'.h($adminCsrf).'">';
 }
-function labelStatus(string $s):string{return match($s){'pending_verification'=>'Pending verification','unsubscribed'=>'Unsubscribed','active'=>'Active',default=>$s};}
+function labelStatus(string $s):string{return match($s){'pending_verification'=>'Pending verification','unsubscribed'=>'Unsubscribed','active'=>'Active','suspended_membership'=>'Suspended — no longer a member',default=>$s};}
 function prefText(array $p):string{
     return ucfirst($p['frequency']).($p['critical']&&$p['frequency']!=='critical'?' + critical calls':'').' · '.match($p['category']){'league'=>'League only','friendly'=>'Friendly only',default=>'League and friendly'}.' · '.implode(' / ',array_map(static fn($v)=>$v==='chess960'?'Chess960':'Standard',$p['variants'])).' · '.($p['all_times']?'All time controls':implode(', ',$p['time_controls']).' d/m').' · '.($p['timezone']?:'UTC');
 }
@@ -41,6 +38,7 @@ function check(string $name,string $value,string $label,bool $checked):void{
 $admin=($_GET['pra_admin']??'')==='1'||($_GET['admin']??'')==='1';$post=($_SERVER['REQUEST_METHOD']??'GET')==='POST';$preview=PreviewIsolation::active();
 if(!in_array($_SERVER['REQUEST_METHOD']??'GET',['GET','POST'],true))notice('Method not allowed.',405);
 try{
+    $identity=null;$playerId=null;$green=null;
     if($preview){
         if($post)notice('Candidate preview is read-only. No subscription changes or storage initialization are allowed.',403);
         $user=Registry::username(PreviewIsolation::username());
@@ -57,6 +55,7 @@ try{
         }
         $user=Registry::username($user);
         $csrf=(string)($_SESSION['oauth_csrf']??'');
+        if(!$admin)$playerId=Identity::sessionId($_SESSION);
         if($post){
             Auth::enforceSameOrigin();
             OAuthSession::assertCsrf(is_string($_POST['csrf']??null)?$_POST['csrf']:'');
@@ -84,41 +83,61 @@ try{
             if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         }
     }
-    // Gate configuration before opening any subscription data, irrespective of enrollment.
-    // Withdrawal remains available independently of Green membership/availability.
-    if(!$admin&&!$preview&& !($post&&($_POST['action']??'')==='unsubscribe')){
-        try{$currentMember=member($user);}
-        catch(\Throwable){
-            http_response_code(503);pageStart('Personal Recruitment Alerts');
-            echo '<p class="notice">Membership verification is temporarily unavailable. Please retry later.</p>';
-            echo '<p>To withdraw any existing subscription, use the button below.</p><form method="post" action="/api/emailalerts/">';formToken($csrf);
-            echo '<button class="secondary" name="action" value="unsubscribe">Unsubscribe and remove email</button></form><p><a href="/">Return to dashboard</a></p>';finish();
-        }
-        if(!$currentMember){
-            http_response_code(403);pageStart('Personal Recruitment Alerts');
-            echo '<p class="notice">Subscription configuration is available only to current Promote to King members.</p>';
-            echo '<p>To withdraw any existing subscription, use the button below.</p><form method="post" action="/api/emailalerts/">';formToken($csrf);
-            echo '<button class="secondary" name="action" value="unsubscribe">Unsubscribe and remove email</button></form><p><a href="/">Return to dashboard</a></p>';finish();
+    $withdrawal=$post&&($_POST['action']??'')==='unsubscribe'&&!$admin;
+    if(!$admin&&!$preview){
+        if($playerId===null)notice('Your secured Chess.com session has no confirmed player ID. Sign in again before configuring alerts.',503);
+        if(!$withdrawal){
+            try{$green=GreenConfig::core();$identity=Identity::resolve($green,$playerId,$user);}
+            catch(\Throwable){notice('Membership or identity verification is temporarily unavailable. Please retry later.',503);}
+            if(!$identity['roster_fresh'])notice('The synchronized membership roster is not fresh enough. Please retry after the next synchronization.',503);
         }
     }
     $webRoot=(string)(getenv('P2K_PUBLIC_ROOT')?:dirname(__DIR__,2));
     if(!$preview&&getenv('P2K_PUBLIC_ROUTED')==='1'&&!getenv('P2K_PUBLIC_ROOT'))notice('Physical public root unavailable.',503);
     $diag=$preview?['sqlite'=>extension_loaded('pdo_sqlite'),'sodium'=>extension_loaded('sodium'),'storage_ready'=>false,'enrollment_enabled'=>false,'delivery_enabled'=>false]:Registry::diagnostics($webRoot);
     $store=$diag['storage_ready']?Registry::open($webRoot):null;
-    $message='';
+    $message='';$recordKey=$user;
+    if(!$admin&&!$preview){
+        $recordKey=Registry::playerKey($playerId);
+        if($withdrawal&&$store&&!$store->own($recordKey)){
+            // An unbound legacy record cannot be withdrawn solely by username.
+            try{$identity=Identity::resolve(GreenConfig::core(),$playerId,$user);}
+            catch(\Throwable){notice('Identity verification is needed to withdraw a legacy subscription. Retry when Green is available.',503);}
+        }
+        if($store&&$identity!==null){
+            try{$recordKey=$store->bind($identity);if($identity['roster_fresh'])$store->membership($recordKey,$identity['current_member']);}
+            catch(InvalidArgumentException $e){notice($e->getMessage(),409);}
+        }
+        if(!$withdrawal&&!$identity['current_member']){
+            http_response_code(403);pageStart('Personal Recruitment Alerts');
+            echo '<p class="notice">Subscription configuration is available only to current Promote to King members.</p>';
+            echo '<form method="post" action="/api/emailalerts/">';formToken($csrf);
+            echo '<button class="secondary" name="action" value="unsubscribe">Unsubscribe and remove email</button></form>';finish();
+        }
+    }
+    $simulation=null;$reconcileResult=null;
     if($post){
         try{
             $action=$_POST['action']??'';
             if($admin){
                 if($action==='initialize'){$store=Registry::initialize($webRoot);$message='Private storage initialized. Enrollment remains paused.';}
                 elseif($action==='enrollment'&&$store){$store->setEnrollment(($_POST['enabled']??'')==='1',$user);$message='Enrollment settings saved.';}
-                else throw new InvalidArgumentException('Unknown administrative action or storage unavailable.');
+                elseif($action==='reconcile'&&$store){
+                    $reconcileResult=Simulation::reconcile($store,GreenConfig::core(),max(1,(int)($_POST['page']??1)));
+                    $message='Membership reconciliation: '.json_encode($reconcileResult,JSON_THROW_ON_ERROR);
+                }elseif($action==='simulate'&&$store){
+                    $key=is_string($_POST['record_key']??null)?$_POST['record_key']:'';
+                    $row=$store->own($key);
+                    if(!$row)throw new InvalidArgumentException('Subscriber not found.');
+                    $simulation=Simulation::run($row,GreenConfig::core());
+                    $message='Simulation complete. No emails generated or sent.';
+                }else throw new InvalidArgumentException('Unknown administrative action or storage unavailable.');
                 $diag=Registry::diagnostics($webRoot);
             }else{
                 if(!$store)throw new InvalidArgumentException('Subscriptions are not open yet.');
-                if($action==='unsubscribe'){$store->unsubscribe($user);$message='You have unsubscribed. Your stored email address has been removed.';}
+                if($action==='unsubscribe'){$store->unsubscribe($recordKey);$message='You have unsubscribed. Your stored email address has been removed.';}
                 elseif($action==='save'){
-                    $store->save($user,$_POST);$message='Preferences saved. Your subscription is pending email verification; no emails are being sent in this release.';
+                    $store->save($recordKey,$_POST,$identity['username']);$message='Preferences saved. Your subscription is pending email verification; no emails are being sent in this release.';
                 }else throw new InvalidArgumentException('Unknown subscription action.');
             }
         }catch(InvalidArgumentException $e){http_response_code(400);$message=$e->getMessage();}
@@ -144,11 +163,13 @@ try{
         echo '</section><section><h2>Subscriber registry</h2><p>No email addresses, ciphertext, keys or address hashes are exposed by this interface.</p>';
         if(!$store){echo '<p>No registry data available.</p></section>';finish();}
         $counts=$store->counts();
+        echo '<p>Suspended (membership): '.h($counts['suspended_membership']).'</p>';
+        if(!$preview){echo '<form method="post" action="'.h(url(['pra_admin'=>'1'])).'">';formToken($csrf,$adminCsrf);echo '<label>Registry page to reconcile <input name="page" type="number" min="1" value="1"></label><button name="action" value="reconcile">Reconcile membership and aliases (50 records)</button></form><p class="muted">Uses synchronized Green data only. No emails are sent.</p>';}
         echo '<div class="stats"><div><strong>'.h($counts['pending_verification']).'</strong>Pending verification</div><div><strong>'.h($counts['active']).'</strong>Active</div><div><strong>'.h($counts['unsubscribed']).'</strong>Unsubscribed</div></div>';
         $search=is_string($_GET['q']??null)?$_GET['q']:'';$page=max(1,(int)($_GET['page']??1));
         $listing=$store->list($search,$page);
-        echo '<form class="search" method="get" action="/api/emailalerts/"><input type="hidden" name="pra_admin" value="1"><label>Chess.com username <input name="q" value="'.h($search).'" maxlength="80"></label><button>Search</button></form><p>'.h($listing['total']).' matching subscribers</p><div class="scroll"><table><thead><tr><th>Username</th><th>Status</th><th>Preferences</th><th>Updated (UTC)</th></tr></thead><tbody>';
-        foreach($listing['rows'] as $row)echo '<tr><td><a href="'.h(url(['pra_admin'=>'1','q'=>$search,'page'=>$page,'user'=>$row['username']])).'">'.h($row['username']).'</a></td><td>'.h(labelStatus($row['status'])).'</td><td>'.h(prefText($row['preferences'])).'</td><td>'.h($row['updated_at']).'</td></tr>';
+        echo '<form class="search" method="get" action="/api/emailalerts/"><input type="hidden" name="pra_admin" value="1"><label>Chess.com username <input name="q" value="'.h($search).'" maxlength="80"></label><button>Search</button></form><p>'.h($listing['total']).' matching subscribers</p><div class="scroll"><table><thead><tr><th>Username / player ID</th><th>Status</th><th>Preferences</th><th>Updated (UTC)</th></tr></thead><tbody>';
+        foreach($listing['rows'] as $row)echo '<tr><td><a href="'.h(url(['pra_admin'=>'1','q'=>$search,'page'=>$page,'user'=>$row['record_key']])).'">'.h($row['username']).'</a><br><small>'.h($row['player_id']??'Legacy — not yet bound').'</small></td><td>'.h(labelStatus($row['status'])).'</td><td>'.h(prefText($row['preferences'])).'</td><td>'.h($row['updated_at']).'</td></tr>';
         echo '</tbody></table></div><nav>';
         if($page>1)echo '<a href="'.h(url(['pra_admin'=>'1','q'=>$search,'page'=>$page-1])).'">Previous</a> ';
         if($page*$listing['size']<$listing['total'])echo '<a href="'.h(url(['pra_admin'=>'1','q'=>$search,'page'=>$page+1])).'">Next</a>';
@@ -157,21 +178,30 @@ try{
             $row=$store->own($_GET['user']);
             if($row){
                 echo '<section><h2>'.h($row['username']).' — subscription history</h2><p>'.h(prefText($row['preferences'])).'</p><p>Consent: '.h($row['consent_version']).' · '.h($row['consented_at']).' UTC</p>';
-                $hp=max(1,(int)($_GET['history_page']??1));$events=$store->history($row['username'],$hp);
+                echo '<p>Chess.com player ID: '.h($row['player_id']??'Legacy — not yet bound').'</p>';
+                if(!$preview&&$row['player_id']!==null&&$row['status']!=='unsubscribed'){
+                    echo '<form method="post" action="'.h(url(['pra_admin'=>'1','user'=>$row['record_key']])).'">';formToken($csrf,$adminCsrf);
+                    echo '<input type="hidden" name="record_key" value="'.h($row['record_key']).'"><button name="action" value="simulate">Simulate recruitment recommendations</button></form>';
+                }
+                if($simulation!==null){
+                    echo '<h3>Seven-day dry run</h3><p>'.h($simulation['reason']).'</p>';
+                    foreach($simulation['matches'] as $m)echo '<article class="event"><strong><a href="'.h($m['url']).'">'.h($m['name']).'</a></strong><p>'.h($m['opponentName']).' · '.h($m['localTime']).'</p><p>'.h($m['reason']).'</p></article>';
+                }
+                $hp=max(1,(int)($_GET['history_page']??1));$events=$store->history($row['record_key'],$hp);
                 foreach($events as $event){
                     echo '<article class="event"><strong>'.h(str_replace('_',' ',$event['kind'])).'</strong><p>'.h($event['at']).' · '.h($event['actor']).'</p>';
                     foreach(['before'=>'Before','after'=>'After'] as $key=>$label){$v=$event[$key];if($v)echo '<p><b>'.h($label).':</b> '.h(labelStatus($v['status'])).' · '.h(prefText($v['preferences'])).'</p>';}
                     echo '</article>';
                 }
-                if($hp>1)echo '<a href="'.h(url(['pra_admin'=>'1','user'=>$row['username'],'history_page'=>$hp-1])).'">Newer events</a> ';
-                if(count($events)===50)echo '<a href="'.h(url(['pra_admin'=>'1','user'=>$row['username'],'history_page'=>$hp+1])).'">Older events</a>';
+                if($hp>1)echo '<a href="'.h(url(['pra_admin'=>'1','user'=>$row['record_key'],'history_page'=>$hp-1])).'">Newer events</a> ';
+                if(count($events)===50)echo '<a href="'.h(url(['pra_admin'=>'1','user'=>$row['record_key'],'history_page'=>$hp+1])).'">Older events</a>';
                 echo '</section>';
             }
         }
         finish();
     }
     $withdrawal=$post&&($_POST['action']??'')==='unsubscribe';
-    $own=(!$withdrawal&&$store)?$store->own($user):null;
+    $own=(!$withdrawal&&$store)?$store->own($recordKey):null;
     $p=$own['preferences']??Registry::defaults();
     pageStart('Personal Recruitment Alerts');
     echo '<p>Signed in as <strong>'.h($user).'</strong> · <a href="/">Return to dashboard</a></p>';
@@ -179,6 +209,7 @@ try{
     if($preview)echo '<p class="notice">Candidate preview: no access to the production registry and no writes.</p>';
     if($message!=='')echo '<p class="notice" role="status">'.h($message).'</p>';
     if($own)echo '<p>Status: <strong>'.h(labelStatus($own['status'])).'</strong></p>';
+    else echo '<span id="praNewSubscription" hidden></span>';
     // POST withdrawal deliberately skips Green; never render preferences afterwards
     // without going through the normal membership gate on a fresh GET.
     if(!$preview&&$post&&($_POST['action']??'')==='unsubscribe'){
@@ -195,9 +226,9 @@ try{
     echo '<h2>Chess variants</h2>';check('variants[]','standard','Standard',in_array('standard',$p['variants'],true));check('variants[]','chess960','Chess960',in_array('chess960',$p['variants'],true));
     echo '<h2>Time controls</h2>';check('all_times','1','All Daily time controls',$p['all_times']);
     echo '<div class="choices">';foreach(Registry::CONTROLS as $t)check('time_controls[]',(string)$t,$t.($t===1?' day':' days').'/move',in_array($t,$p['time_controls'],true));echo '</div><p class="muted">Uncheck all time controls to use only your selection.</p>';
-    echo '<h2>Time zone</h2><label>Preferred time zone<select name="timezone"><option value="">No preference — UTC</option>';
-    foreach(DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC) as $tz)echo '<option value="'.h($tz).'"'.($p['timezone']===$tz?' selected':'').'>'.h($tz).'</option>';
-    echo '</select></label><p class="muted">Match times in future emails will use this time zone, including daylight-saving changes.</p>';
+    echo '<h2>Time zone</h2><label>Preferred time zone<input type="search" id="praTimezoneSearch" placeholder="Search time zones" aria-label="Search time zones"><select name="timezone" id="praTimezone"><option value="">No preference — UTC</option>';
+    foreach(array_unique(array_merge(DateTimeZone::listIdentifiers(),$p['timezone']!==''?[$p['timezone']]:[])) as $tz)echo '<option value="'.h($tz).'"'.($p['timezone']===$tz?' selected':'').'>'.h($tz).'</option>';
+    echo '</select></label><script defer src="/assets/js/pages/emailalerts-timezone.js?v=2.16.11-pra-b"></script><p class="muted">Match times in future emails will use this time zone, including daylight-saving changes.</p>';
     echo '<h2>Email address</h2><label>'.(($own['email_set']??false)?'Replace saved email address (leave blank to keep it)':'Email address').'<input type="email" name="email" maxlength="254" autocomplete="off"'.(($own['email_set']??false)?'':' required').'></label>';
     echo '<p class="privacy"><strong>Privacy:</strong> Your email address is stored using authenticated encryption and is never displayed to club administrators. Only the future delivery process needs to decrypt it. Authorized server operators and the mail provider may have technical access. Your username, preferences, consent and subscription change history are visible to authorized club administrators. You can unsubscribe at any time.</p>';
     check('consent','1','I consent to storing my address and preferences for the requested recruitment emails.',false);
