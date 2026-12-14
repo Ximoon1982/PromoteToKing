@@ -69,8 +69,7 @@
     if(!records.length){main.innerHTML='<div class="p2kw-empty">No published trophies are available yet.</div>';setFoot('Trophy Gallery');return;}
     const pdr=document.body.dataset.surface==='public-dashboard';
     let selected=[...records]; // All published trophies; only the active image is loaded.
-    if(pdr)selected=selected.slice(0,3);
-    else if(settings.mode==='random'){
+    if(!pdr && settings.mode==='random'){
       // Stable daily rotation: different days feature different trophies without
       // making the widget jump to a different item on each page refresh.
       const day=Math.floor(Date.now()/86400000);
@@ -103,9 +102,9 @@
         const title=t.title||t.competition||'Trophy',badge=t.award_date?date(t.award_date+'T12:00:00Z'):'Date unavailable';
         const galleryUrl=new URL('trophies/',ROOT);if(t.id)galleryUrl.searchParams.set('trophyId',String(t.id));
         const safeLink=t.id?galleryUrl.href:link(t.award_page||t.competition_page||'');
-        const image=`<div class="p2kw-trophy">${art.length?`<img src="${esc(art[0])}" data-trophy-image alt="${esc(title)}" loading="lazy">`:'<span class="p2kw-trophy-fallback" aria-hidden="true">🏆</span>'}</div>`;
+        const image=`<${pdr&&safeLink?'a':'div'} class="p2kw-trophy"${pdr&&safeLink?` href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer" aria-label="View ${esc(title)} in Trophy Gallery"`:''}>${art.length?`<img src="${esc(art[0])}" data-trophy-image alt="${esc(title)}" loading="lazy">`:'<span class="p2kw-trophy-fallback" aria-hidden="true">🏆</span>'}</${pdr&&safeLink?'a':'div'}>`;
         const nav=perPage===1?`<button type="button" class="p2kw-trophy-nav" data-prev aria-label="Previous trophy">‹</button>${image}<button type="button" class="p2kw-trophy-nav" data-next aria-label="Next trophy">›</button>`:image;
-        const meta=`<div class="p2kw-trophy-meta"><strong title="${esc(title)}">${esc(title)}</strong><time>${esc(badge)}</time>${safeLink?`<a href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(title)}">Open ↗</a>`:''}</div>`;
+        const meta=`<div class="p2kw-trophy-meta"><strong title="${esc(title)}">${esc(title)}</strong><time>${esc(badge)}</time>${!pdr&&safeLink?`<a href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(title)}">Open ↗</a>`:''}</div>`;
         return {art,html:`<article class="p2kw-trophy-slot">${perPage===1?`<div class="p2kw-trophy-stage">${nav}</div>`:image}${meta}</article>`};
       };
       const pageItems=selected.slice(page*perPage,(page+1)*perPage),cards=pageItems.map(renderTrophy);

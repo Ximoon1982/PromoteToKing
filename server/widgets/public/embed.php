@@ -80,12 +80,19 @@ body[data-widget="club-pulse"] .p2kw-metric{padding:4px 2px}
 /* The public dashboard provides the outer card and heading. */
 body[data-surface="public-dashboard"] .p2kw-panel{padding:0;background:transparent;border:0;box-shadow:none}
 body[data-surface="public-dashboard"] .p2kw-content{scrollbar-width:thin}
-body[data-surface="public-dashboard"][data-widget="trophy-spotlight"] .p2kw-trophy-meta{display:grid;grid-template-columns:1fr auto;gap:4px;line-height:1.35;padding:3px 1px;text-align:center}
+body[data-surface="public-dashboard"][data-widget="trophy-spotlight"] .p2kw-trophy-meta{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;line-height:1.35;padding:3px 1px;text-align:center}
 body[data-surface="public-dashboard"][data-widget="trophy-spotlight"] .p2kw-trophy-meta strong{grid-column:1/-1;white-space:normal;overflow-wrap:anywhere;overflow:visible;font-size:12px}
-body[data-surface="public-dashboard"][data-widget="trophy-spotlight"] .p2kw-trophy-meta time{text-align:right}
+body[data-surface="public-dashboard"][data-widget="trophy-spotlight"] .p2kw-trophy-meta time{text-align:center}
+body[data-surface="public-dashboard"][data-widget="trophy-spotlight"] a.p2kw-trophy{text-decoration:none;color:inherit;cursor:pointer}
+body[data-surface="public-dashboard"][data-widget="trophy-spotlight"] a.p2kw-trophy:focus-visible{outline-offset:-3px}
 body[data-surface="public-dashboard"][data-widget="club-progress"] .p2kw-content{display:grid;place-items:center;overflow:hidden!important}
 body[data-surface="public-dashboard"][data-widget="club-progress"] .p2kw-progress-chart{width:100%;height:auto;max-height:100%;object-fit:contain}
 body[data-surface="public-dashboard"][data-widget="hall-of-fame"] .p2kw-content{overflow-y:auto!important}
+/* The fixed dashboard has its own measured height. Allocate the expanded
+   list the remaining space after the actual controls, not a 270px estimate. */
+body[data-surface="public-dashboard"][data-widget="hall-of-fame"] .p2kw-content:has(>.p2kw-hof-list.is-expanded){display:flex;flex-direction:column;overflow:hidden!important}
+body[data-surface="public-dashboard"][data-widget="hall-of-fame"] .p2kw-content:has(>.p2kw-hof-list.is-expanded)>:not(.p2kw-hof-list){flex-shrink:0}
+body[data-surface="public-dashboard"][data-widget="hall-of-fame"] .p2kw-hof-list.is-expanded{flex:1 1 0;min-height:0;max-height:none;overflow-y:auto;overscroll-behavior:contain}
 </style><?php endif; ?>
 </head><body data-widget="<?=htmlspecialchars($widget,ENT_QUOTES)?>" data-preview="<?=($preview||$viaCompetition)?'1':'0'?>"<?=$v3 ? ' data-ui="v3"'.($v3Size!==''?' data-size="'.htmlspecialchars($v3Size,ENT_QUOTES).'"':'') : ''?><?=$pdr?' data-surface="public-dashboard"':''?>>
 <main class="p2kw-root" id="p2kwRoot" aria-live="polite">
@@ -117,7 +124,7 @@ $progressChartVersion=is_string($progressChartSha)&&preg_match('/^[a-f0-9]{64}$/
 ?>
 <script src="../../../assets/js/widgets/p2k-progress-chart-v2159.js?v=<?=rawurlencode($progressChartVersion)?>" defer></script>
 <?php endif; ?>
-<script src="../../../assets/js/widgets/p2k-embed-v2153.js?v=p2k-2159-progress-square-2<?=$widget==='club-progress'?'-lppm-2':''?><?=$v3 ? '-ui-v3-4' : ''?><?=$pdr?'-pdr-1':''?>" defer></script>
+<script src="../../../assets/js/widgets/p2k-embed-v2153.js?v=p2k-2159-progress-square-2<?=$widget==='club-progress'?'-lppm-2':''?><?=$v3 ? '-ui-v3-4' : ''?><?=$pdr?'-pdr-2':''?>" defer></script>
 <?php endif; ?>
 <?php endif; ?>
 </body></html>
