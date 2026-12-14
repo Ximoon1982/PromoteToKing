@@ -3780,10 +3780,23 @@ $a=$this->analytics();$page=max(1,$page);$pageSize=max(10,min(50,$pageSize));$de
             foreach($fallbackAchievements as $item)$countKeys[]=(string)($item['key']??'');
             $catalogCounts = $this->achievementCountMap($clubSlug,array_values(array_unique(array_filter($countKeys))));
             $earnedByKey=[];
-            foreach($unlockRows as $row){$key=(string)$row['achievement_key'];if(!isset($catalogByKey[$key]))continue;$counts=$catalogCounts[$key]??['all'=>0,'current'=>0];$precision=(string)$row['earned_at_precision'];$earnedAt=$row['earned_at'];if($earnedAt===null&&!in_array($precision,['tournament-pending','threshold-reconciled'],true))$earnedAt=$row['first_recorded_at'];$earnedByKey[$key]=$catalogByKey[$key]+['level'=>'earned','earned_at'=>$earnedAt,'earned_at_precision'=>$precision,'source_type'=>$row['source_type']??null,'source_name'=>$row['source_name']??null,'source_url'=>\p2k_tp_chess_web_url(isset($row['source_url'])?(string)$row['source_url']:null,(string)($row['source_type']??'')),'earned_member_count'=>(int)$counts['all'],'earned_current_member_count'=>(int)$counts['current'],'club_current_member_count'=>$currentClubMembers];}
+            foreach($unlockRows as $row){$key=(string)$row['achievement_key'];if(!isset($catalogByKey[$key]))continue;$counts=$catalogCounts[$key]??['all'=>0,'current'=>0];$precision=(string)$row['earned_at_precision'];$earnedAt=$row['earned_at'];if($earnedAt===null&&!in_array($precision,['tournament-pending','threshold-reconciled','mca-undated'],true))$earnedAt=$row['first_recorded_at'];$earnedByKey[$key]=$catalogByKey[$key]+['level'=>'earned','earned_at'=>$earnedAt,'earned_at_precision'=>$precision,'source_type'=>$row['source_type']??null,'source_name'=>$row['source_name']??null,'source_url'=>\p2k_tp_chess_web_url(isset($row['source_url'])?(string)$row['source_url']:null,(string)($row['source_type']??'')),'earned_member_count'=>(int)$counts['all'],'earned_current_member_count'=>(int)$counts['current'],'club_current_member_count'=>$currentClubMembers];}
             foreach($fallbackAchievements as $item){$key=(string)($item['key']??'');if($key===''||isset($earnedByKey[$key]))continue;$counts=$catalogCounts[$key]??['all'=>0,'current'=>0];$item['earned_member_count']=(int)$counts['all'];$item['earned_current_member_count']=(int)$counts['current'];$item['club_current_member_count']=$currentClubMembers;$earnedByKey[$key]=$item;}
             $profile['achievements']=array_values($earnedByKey);
         } catch (\Throwable) { $profile['achievements']=$fallbackAchievements; }
+        if($includeMonthly){
+            try{
+                $profile['daily_career']=CareerProgression::build(CareerProgression::dailyEvents($this->pdo,$clubSlug,$aliasKeys),self::dailyRankDefinitions(),'daily',(float)$profile['points']);
+            }catch(\Throwable $e){$profile['daily_career']=null;error_log('P2K daily career: '.$e->getMessage());}
+            if(is_array($profile['live']??null)){
+                try{
+                    $events=CareerProgression::mcaEvents($this->analytics(),$clubSlug,[$usernameKey]);
+                    $players=CareerProgression::mcaPlayers($this->analytics(),$clubSlug,[$usernameKey]);
+                    CareerProgression::validateMca($events,$players);
+                    $profile['live_career']=CareerProgression::build($events,LiveRanksService::thresholds(),'mca',(float)$profile['live']['points']);
+                }catch(\Throwable $e){$profile['live_career']=null;error_log('P2K MCA career: '.$e->getMessage());}
+            }
+        }
         return $profile;
     }
 

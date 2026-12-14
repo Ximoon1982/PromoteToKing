@@ -17,7 +17,7 @@ try {
     $club=(string)$config['app']['club_slug'];$usernameKey=p2k_tp_username_key($username);$mode=(string)($_GET['mode']??'full');if(!in_array($mode,['full','modal','search'],true))$mode='full';
     $generation=$repository->publicReadGenerationToken($club,true,true);
     $cache=new ResponseCache(is_array($config['storage']??null)?$config['storage']:[]);
-    $entry=$cache->remember('player-profile|'.$club.'|'.$usernameKey.'|'.$mode.'|'.$generation,120,static function()use($repository,$club,$username,$mode){$meta=$repository->publicReadMeta($club);$meta['achievement_total']=count(AchievementCatalog::all());return ['ok'=>true,'meta'=>$meta,'player'=>$repository->publicPlayerProfile($club,$username,$mode)];},600);
+    $entry=$cache->remember('player-profile-v2167-career|'.$club.'|'.$usernameKey.'|'.$mode.'|'.$generation,120,static function()use($repository,$club,$username,$mode){$meta=$repository->publicReadMeta($club);$meta['achievement_total']=count(AchievementCatalog::all());return ['ok'=>true,'meta'=>$meta,'player'=>$repository->publicPlayerProfile($club,$username,$mode)];},600);
     Http::jsonCacheable($entry['payload'],200,60,300,$entry['etag']);
 } catch (ApiException $e) { Http::json(['ok'=>false,'error'=>['code'=>$e->errorCode,'message'=>$e->getMessage()]],$e->httpStatus); }
 catch (Throwable $e) { error_log('P2K Player profile: '.$e); Http::json(['ok'=>false,'error'=>['code'=>'SERVER_ERROR','message'=>'Player profile data is temporarily unavailable.']],500); }

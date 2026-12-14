@@ -69,7 +69,7 @@ final class AnalyticsBuilder
         $clubSlug = strtolower(trim($clubSlug));
         $parts = [
             'logic:achievement-v2108-canonical-counts',
-            'logic:mca-event-date-v1',
+            'logic:mca-event-date-v2-mad',
             'logic:tournament-achievement-date-v3',
             // Match/game/member content is relevant to achievements, while Green
             // acquisition generations and verification timestamps are not.
@@ -274,8 +274,10 @@ final class AnalyticsBuilder
             $storedRefreshedAt=isset($r['refreshed_at'])?(string)$r['refreshed_at']:null;
         }catch(\Throwable){}
 
+        $repairState=is_file($marker)?json_decode((string)@file_get_contents($marker),true):null;
+        $madRepair=($repairState['result']['mca_repair_revision']??0)!==1;
         $queued=is_file($queuePath);
-        if(!$queued&&$storedWatermark===$currentWatermark&&$last>0&&time()-$last<$minimumSeconds){
+        if(!$madRepair&&!$queued&&$storedWatermark===$currentWatermark&&$last>0&&time()-$last<$minimumSeconds){
             return ['ran'=>false,'last_epoch'=>$last,'watermark'=>$currentWatermark];
         }
         if(!$queued&&$storedWatermark!==''&&$storedWatermark!==$currentWatermark&&$last>0&&time()-$last<$minimumSeconds){
@@ -298,6 +300,13 @@ final class AnalyticsBuilder
             if(!is_array($queue)){
                 $currentWatermark=$this->achievementSourceWatermark($clubSlug);
                 $targets=$this->achievementUsersForSweep($clubSlug,$storedRefreshedAt);
+                // One bounded repair pass over every published MCA player, even if
+                // the source watermark was already advanced by the defective worker.
+                if($madRepair){
+                    $mcaUsers=CareerProgression::mcaPlayers($this->analytics,$clubSlug);
+                    $targets=array_values(array_unique(array_merge($targets,array_column($mcaUsers,'username_key'))));
+                    sort($targets,SORT_STRING);
+                }
                 if($storedWatermark!==$currentWatermark&&$targets===[]){
                     // Unknown relevant source change: fall back to a safe chunked all-user sweep,
                     // never to one unbounded historical rebuild.
@@ -309,6 +318,7 @@ final class AnalyticsBuilder
                     'targets'=>$targets,
                     'cursor'=>0,
                     'created_at'=>gmdate(DATE_ATOM),
+                    'mca_repair_revision'=>$madRepair?1:0,
                 ];
                 @file_put_contents($queuePath,json_encode($queue,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE),LOCK_EX);
             }
@@ -341,7 +351,7 @@ final class AnalyticsBuilder
             );
             $q->execute([$clubSlug,$watermark,$rowCount]);
             @unlink($queuePath);
-            $result=['refreshed'=>true,'watermark'=>$watermark,'achievement_rows'=>$rowCount,'processed'=>$total,'total'=>$total,'incremental'=>true];
+            $result=['refreshed'=>true,'watermark'=>$watermark,'achievement_rows'=>$rowCount,'processed'=>$total,'total'=>$total,'incremental'=>true,'mca_repair_revision'=>($queue['mca_repair_revision']??0)===1||!$madRepair?1:0];
             @file_put_contents($marker,json_encode(['completed_epoch'=>time(),'result'=>$result],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE),LOCK_EX);
             return ['ran'=>true]+$result;
         }catch(\Throwable $exception){
@@ -673,24 +683,26 @@ final class AnalyticsBuilder
             "INSERT INTO p2k_an_achievement_unlocks(club_slug,username_key,achievement_key,earned_at,earned_at_precision,source_type,source_name,source_url,first_recorded_at,last_verified_at)
              VALUES(?,?,?,?,?,?,?,?,UTC_TIMESTAMP(),UTC_TIMESTAMP())
              ON DUPLICATE KEY UPDATE earned_at=CASE
+                                         WHEN VALUES(source_type)='mca' THEN VALUES(earned_at)
                                          WHEN VALUES(earned_at_precision)='tournament-finish' THEN VALUES(earned_at)
                                          WHEN VALUES(earned_at_precision)='tournament-pending' AND earned_at_precision<>'tournament-finish' THEN NULL
                                          ELSE COALESCE(earned_at,VALUES(earned_at))
                                      END,
                                      earned_at_precision=CASE
+                                         WHEN VALUES(source_type)='mca' THEN VALUES(earned_at_precision)
                                          WHEN VALUES(earned_at_precision)='tournament-finish' THEN 'tournament-finish'
                                          WHEN VALUES(earned_at_precision)='tournament-pending' AND earned_at_precision<>'tournament-finish' THEN 'tournament-pending'
                                          ELSE earned_at_precision
                                      END,
-                                     source_type=CASE WHEN VALUES(source_type)='tournament' THEN VALUES(source_type) ELSE COALESCE(source_type,VALUES(source_type)) END,
-                                     source_name=CASE WHEN VALUES(source_type)='tournament' THEN VALUES(source_name) ELSE COALESCE(source_name,VALUES(source_name)) END,
-                                     source_url=CASE WHEN VALUES(source_type)='tournament' THEN VALUES(source_url) ELSE COALESCE(source_url,VALUES(source_url)) END,
+                                     source_type=CASE WHEN VALUES(source_type) IN ('tournament','mca') THEN VALUES(source_type) ELSE COALESCE(source_type,VALUES(source_type)) END,
+                                     source_name=CASE WHEN VALUES(source_type) IN ('tournament','mca') THEN VALUES(source_name) ELSE COALESCE(source_name,VALUES(source_name)) END,
+                                     source_url=CASE WHEN VALUES(source_type) IN ('tournament','mca') THEN VALUES(source_url) ELSE COALESCE(source_url,VALUES(source_url)) END,
                                      last_verified_at=UTC_TIMESTAMP()"
         );
         $canonical=[];try{$cq=$this->core->prepare('SELECT username_key,canonical_username_key FROM p2k_miac_canonical_map WHERE club_slug=? AND conflict=0');$cq->execute([$clubSlug]);foreach($cq->fetchAll(PDO::FETCH_ASSOC)?:[] as $cr)$canonical[(string)$cr['username_key']]=(string)$cr['canonical_username_key'];}catch(\Throwable){}
         $seen = [];
         $record = static function(string $user,string $key,?string $when,string $precision='derived',?string $sourceType=null,?string $sourceName=null,?string $sourceUrl=null) use ($unlock,$clubSlug,$catalog,&$seen,$canonical,&$existingUnlocks,$targetSet): void {
-            $user=$canonical[$user]??$user;if ($targetSet!==null&&!isset($targetSet[$user])) return;if (!isset($catalog[$key])) return;
+            $user=$sourceType==='mca'?$user:($canonical[$user]??$user);if ($targetSet!==null&&!isset($targetSet[$user])) return;if (!isset($catalog[$key])) return;
             $sourceUrl=\p2k_tp_chess_web_url($sourceUrl,(string)($sourceType??''));
             $id = $user . "\0" . $key;
             if (isset($seen[$id])) return;
@@ -698,7 +710,9 @@ final class AnalyticsBuilder
             $before=$existingUnlocks[$id]??null;
             if(is_array($before)){
                 $beforePrecision=(string)($before['earned_at_precision']??'');
-                if($precision==='tournament-finish'){
+                if($sourceType==='mca'){
+                    $nextEarned=$when;$nextPrecision=$precision;
+                }elseif($precision==='tournament-finish'){
                     $nextEarned=$when;
                     $nextPrecision='tournament-finish';
                 }elseif($precision==='tournament-pending'&&$beforePrecision!=='tournament-finish'){
@@ -708,7 +722,7 @@ final class AnalyticsBuilder
                     $nextEarned=$before['earned_at']??$when;
                     $nextPrecision=$before['earned_at_precision'];
                 }
-                if($sourceType==='tournament'){
+                if(in_array($sourceType,['tournament','mca'],true)){
                     $nextSourceType=$sourceType;$nextSourceName=$sourceName;$nextSourceUrl=$sourceUrl;
                 }else{
                     $nextSourceType=$before['source_type']??$sourceType;
@@ -913,35 +927,23 @@ final class AnalyticsBuilder
             foreach([['+1 month','seniority-1m'],['+3 months','seniority-3m'],['+6 months','seniority-6m'],['+1 year','seniority-1y'],['+2 years','seniority-2y'],['+3 years','seniority-3y'],['+5 years','seniority-5y']] as $m){$t=strtotime($m[0],$base);if($t!==false&&$t<=$now)$record((string)$r['username_key'],$m[1],gmdate('Y-m-d H:i:s',$t),'membership-threshold');}
         }
 
-        // MCA achievements are reconstructed event-by-event from stored source rows.
-        // Schema 8 provides a known or explicitly approximate event date per arena.
-        // Derived MCA unlocks are discarded first so older first-recorded timestamps
-        // cannot mask a newly available historical event date.
+        // Reconstruct from a single qualified MCA generation. Never delete
+        // before replay: preserve first_recorded_at and update dates in place.
+        // Obsolete keys are pruned only after a complete, reconciled replay.
+        $this->analytics->beginTransaction();
         try{
+            $events=CareerProgression::mcaEvents($this->analytics,$clubSlug,$targetKeys);
+            $players=CareerProgression::mcaPlayers($this->analytics,$clubSlug,$targetKeys);
+            CareerProgression::validateMca($events,$players);
             $mcaKeys=[];foreach(AchievementCatalog::all() as $item){$cat=(string)($item['category']??'');if($cat==='live-ranks'||str_starts_with($cat,'mca-'))$mcaKeys[]=(string)$item['key'];}
-            if($mcaKeys){$placeholders=implode(',',array_fill(0,count($mcaKeys),'?'));$del=$this->analytics->prepare("DELETE FROM p2k_an_achievement_unlocks WHERE club_slug=?{$analyticsTargetClause} AND achievement_key IN ($placeholders)");$del->execute(array_merge($analyticsArgs,$mcaKeys));foreach(array_keys($seen) as $id){foreach($mcaKeys as $key)if(str_ends_with($id,"\0".$key)){unset($seen[$id]);break;}}}
-            $sql="SELECT COALESCE(a.canonical_username_key,s.raw_username_key) username_key,f.id file_id,f.original_name,
-                         COALESCE(f.effective_event_date,DATE(f.uploaded_at)) event_date,
-                         COALESCE(f.event_date_precision,'upload-fallback') event_date_precision,
-                         SUM(s.score) score,
-                         CASE WHEN COUNT(s.games)>0 THEN SUM(s.games) ELSE NULL END games,
-                         CASE WHEN COUNT(s.wins)>0 THEN SUM(s.wins) ELSE NULL END wins,
-                         MAX(s.streak) streak,MAX(s.max_wins) max_wins,MIN(NULLIF(s.rank_value,0)) rank_value
-                  FROM p2k_lr_source_rows s
-                  JOIN p2k_lr_files f ON f.club_slug=s.club_slug AND f.id=s.file_id
-                  LEFT JOIN p2k_lr_attributions a ON a.club_slug=s.club_slug AND a.file_id=s.file_id AND a.source_row_no=s.source_row_no AND a.conflict=0
-                  WHERE s.club_slug=? AND f.status='processed'{$mcaTargetClause}
-                  GROUP BY COALESCE(a.canonical_username_key,s.raw_username_key),f.id,f.original_name,f.effective_event_date,f.uploaded_at,f.event_date_precision
-                  ORDER BY username_key,event_date,f.id";
-            $q=$this->analytics->prepare($sql);$q->execute($analyticsArgs);$mcaState=[];
-            foreach($q->fetchAll(PDO::FETCH_ASSOC)?:[] as $r){
+            $mcaState=[];
+            foreach($events as $r){
                 $u=(string)$r['username_key'];if($u==='')continue;
                 if(!isset($mcaState[$u]))$mcaState[$u]=['points'=>0.0,'arenas'=>0,'top10'=>0,'top3'=>0,'firsts'=>0,'best_streak'=>0,'max_wins'=>0];
-                $st=&$mcaState[$u];$st['points']+=(float)$r['score'];$st['arenas']++;
+                $st=&$mcaState[$u];$st['points']=round($st['points']+(float)$r['score'],2);$st['arenas']++;
                 $rank=$r['rank_value']!==null?(int)$r['rank_value']:0;if($rank===1)$st['firsts']++;if($rank>0&&$rank<=3)$st['top3']++;if($rank>0&&$rank<=10)$st['top10']++;
                 $st['best_streak']=max($st['best_streak'],(int)($r['streak']??0));$st['max_wins']=max($st['max_wins'],(int)($r['max_wins']??0));
-                $date=(string)($r['event_date']??'');$at=$date!==''?$date.' 12:00:00':null;
-                $datePrecision=(string)($r['event_date_precision']??'upload-fallback');$precision=$datePrecision==='known'?'mca-event-date':($datePrecision==='interpolated'?'mca-interpolated':'mca-upload-fallback');
+                $at=$r['at'];$precision=$r['precision'];
                 $name=(string)$r['original_name'];$slug=preg_replace('/\.csv$/i','',$name)??$name;$url='https://www.chess.com/tournament/live/arena/'.rawurlencode($slug);
                 foreach([['live-rank-pawn',50],['live-rank-knight',150],['live-rank-bishop',500],['live-rank-rook',2500],['live-rank-queen',7500],['live-rank-king',15000]] as $m)if($st['points']>=$m[1])$record($u,$m[0],$at,$precision,'mca',$name,$url);
                 foreach([[1,'mca-debut'],[10,'mca-10'],[50,'mca-50'],[100,'mca-100'],[250,'mca-250']] as $m)if($st['arenas']>=$m[0])$record($u,$m[1],$at,$precision,'mca',$name,$url);
@@ -952,7 +954,18 @@ final class AnalyticsBuilder
                 foreach([5,10,15,20,25,50,75,100] as $n)if($st['max_wins']>=$n)$record($u,'mca-wins-'.$n,$at,$precision,'mca',$name,$url);
                 unset($st);
             }
-        } catch(\Throwable) {}
+            // Prune only explicitly represented players after successful replay.
+            // If all MCA sources are unavailable, leave historical unlocks intact.
+            $prune=$this->analytics->prepare("DELETE FROM p2k_an_achievement_unlocks WHERE club_slug=? AND username_key=? AND achievement_key=?");
+            foreach($players as $p){
+                $u=(string)$p['username_key'];
+                foreach($mcaKeys as $key){$id=$u."\0".$key;if(isset($existingUnlocks[$id])&&!isset($seen[$id]))$prune->execute([$clubSlug,$u,$key]);}
+            }
+            $this->analytics->commit();
+        }catch(\Throwable $e){
+            if($this->analytics->inTransaction())$this->analytics->rollBack();
+            throw $e; // maintenance cursor must not advance after failed reconstruction
+        }
 
         // Tournament medals are filesystem-backed, but achievement unlocks are persisted in Analytics.
         try {

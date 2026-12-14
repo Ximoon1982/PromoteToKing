@@ -1,0 +1,103 @@
+<?php
+declare(strict_types=1);
+namespace P2K\TeamPoints;
+
+use PDO;
+use DateTimeImmutable;
+use DateTimeZone;
+
+/** Read-only career evidence. MCA rows match the published LiveRanksService
+ * projection: one canonical attribution per source row and one event per file. */
+final class CareerProgression
+{
+    public static function mcaEvents(PDO $db,string $club,array $users=[]):array
+    {
+        $filter=$users===[]?'':' AND a.canonical_username_key IN ('.implode(',',array_fill(0,count($users),'?')).')';
+        $q=$db->prepare("SELECT a.canonical_username_key username_key,f.id file_id,f.original_name,f.effective_event_date,f.event_date_precision,f.uploaded_at,
+            SUM(s.score) score,CASE WHEN COUNT(s.games)>0 THEN SUM(s.games) ELSE NULL END games,
+            CASE WHEN COUNT(s.wins)>0 THEN SUM(s.wins) ELSE NULL END wins,
+            MAX(s.streak) streak,MAX(s.max_wins) max_wins,MIN(NULLIF(s.rank_value,0)) rank_value
+            FROM p2k_lr_source_rows s JOIN p2k_lr_files f ON f.club_slug=s.club_slug AND f.id=s.file_id
+            JOIN p2k_lr_attributions a ON a.club_slug=s.club_slug AND a.file_id=s.file_id AND a.source_row_no=s.source_row_no
+            WHERE s.club_slug=? AND f.status='processed'{$filter}
+            GROUP BY a.canonical_username_key,f.id,f.original_name,f.effective_event_date,f.event_date_precision,f.uploaded_at
+            ORDER BY username_key,COALESCE(f.effective_event_date,DATE(f.uploaded_at)),f.id");
+        $q->execute(array_merge([$club],$users));$rows=$q->fetchAll(PDO::FETCH_ASSOC)?:[];
+        foreach($rows as &$r){
+            $d=(string)($r['effective_event_date']??'');$precision=(string)($r['event_date_precision']??'');
+            if(!self::validDate($d)){$d=substr((string)($r['uploaded_at']??''),0,10);$precision='upload-fallback';}
+            $r['event_date']=self::validDate($d)?$d:null;
+            $r['precision']=$r['event_date']===null?'mca-undated':($precision==='known'?'mca-event-date':($precision==='interpolated'?'mca-interpolated':'mca-upload-fallback'));
+            $r['at']=$r['event_date']===null?null:$r['event_date'].' 12:00:00';
+        }unset($r);
+        return $rows;
+    }
+    private static function validDate(string $s):bool
+    {
+        return preg_match('/^\d{4}-\d{2}-\d{2}$/D',$s)===1&&checkdate((int)substr($s,5,2),(int)substr($s,8,2),(int)substr($s,0,4));
+    }
+    /** A replay must account for the complete current projection, not a
+     * partially captured or mismatched identity generation. */
+    public static function validateMca(array $events,array $players):void
+    {
+        $totals=[];
+        foreach($events as $e){$u=(string)$e['username_key'];$totals[$u]['points']=($totals[$u]['points']??0)+(float)$e['score'];$totals[$u]['arenas']=($totals[$u]['arenas']??0)+1;}
+        foreach($players as $p){
+            $u=(string)$p['username_key'];$t=$totals[$u]??['points'=>0,'arenas'=>0];
+            if(abs(round($t['points'],2)-(float)$p['total_points'])>0.005||$t['arenas']!==(int)$p['arena_count'])throw new \RuntimeException('MCA historical evidence differs from published projection for '.$u);
+            unset($totals[$u]);
+        }
+        if($totals!==[])throw new \RuntimeException('MCA historical evidence has no matching published player projection.');
+    }
+    public static function mcaPlayers(PDO $db,string $club,array $users=[]):array
+    {
+        $filter=$users===[]?'':' AND username_key IN ('.implode(',',array_fill(0,count($users),'?')).')';
+        $q=$db->prepare('SELECT username_key,total_points,arena_count FROM p2k_lr_players WHERE club_slug=?'.$filter);
+        $q->execute(array_merge([$club],$users));return $q->fetchAll(PDO::FETCH_ASSOC)?:[];
+    }
+    public static function dailyEvents(PDO $db,string $club,array $aliases):array
+    {
+        if(!$aliases)return [];
+        $marks=implode(',',array_fill(0,count($aliases),'?'));
+        $q=$db->prepare("SELECT g.game_end_utc at,g.points_x2/2.0 score,'game-end' precision
+            FROM p2k_tp_games g JOIN p2k_tp_boards b ON b.board_id=g.board_id
+            JOIN p2k_tp_members u ON u.member_id=b.member_id
+            JOIN p2k_tp_match_metadata m ON m.club_slug=u.club_slug AND m.match_id=b.match_id
+            WHERE u.club_slug=? AND u.username_key IN ($marks) AND m.is_void=0
+            ORDER BY g.game_end_utc,g.game_row_id");
+        $q->execute(array_merge([$club],$aliases));return $q->fetchAll(PDO::FETCH_ASSOC)?:[];
+    }
+    /** Full dated career, with zero months and exact score at rank crossing.
+     * The chart history is compressed to day-end points plus crossing points.
+     * Undated points are accounted for separately, never placed on a fake date. */
+    public static function build(array $events,array $ranks,string $domain,float $expected):array
+    {
+        $total=0.0;$dated=0.0;$undated=0.0;$approx=0.0;$months=[];$history=[];$milestones=[];$seen=[];$uncertain=false;
+        usort($ranks,static fn($a,$b)=>(float)$a['minimum']<=>(float)$b['minimum']);
+        // Stable input ordering for simultaneous games/arenas.
+        foreach($events as $e){$score=(float)$e['score'];$total+=$score;if(empty($e['at'])){$undated+=$score;}}
+        foreach($events as $e){
+            $at=(string)($e['at']??'');$score=(float)$e['score'];if(!self::validDate(substr($at,0,10)))continue;
+            $day=substr($at,0,10);$month=substr($day,0,7);$dated=round($dated+$score,2);$months[$month]=round(($months[$month]??0)+$score,2);
+            $precision=(string)($e['precision']??'');$estimated=$domain==='mca'&&$precision!=='mca-event-date';
+            if($estimated&&$score!=0.0){$approx+=$score;$uncertain=true;}
+            foreach($ranks as $rank){
+                $min=(float)$rank['minimum'];$key=(string)$rank['key'];if(isset($seen[$key])||$dated<$min)continue;
+                $seen[$key]=true;$milestones[]=['key'=>$domain==='mca'?'live-rank-'.preg_replace('/^live_/','',$key):'daily-'.$key,'name'=>$rank['name'],'minimum'=>$min,'points'=>$dated,'at'=>$at,'date'=>$day,
+                    'precision'=>$precision,'estimated'=>$estimated||$uncertain||$undated!=0.0,'image'=>'/assets/images/'.($domain==='mca'?'live-ranks':'ranks').'/'.rawurlencode((string)$rank['framed_image'])];
+                $history[]=['at'=>$at,'points'=>$dated];
+            }
+            // Keep the last point per day, in addition to promotion points.
+            $history[$day]=['at'=>$at,'points'=>$dated];
+        }
+        ksort($months,SORT_STRING);$monthly=[];$cum=0.0;
+        if($months!==[]){
+            $cursor=new DateTimeImmutable(array_key_first($months).'-01',new DateTimeZone('UTC'));
+            $end=new DateTimeImmutable(array_key_last($months).'-01',new DateTimeZone('UTC'));
+            while($cursor<=$end){$m=$cursor->format('Y-m');$p=(float)($months[$m]??0);$cum=round($cum+$p,2);$monthly[]=['month'=>$m,'points'=>$p,'cumulative_points'=>$cum];$cursor=$cursor->modify('+1 month');}
+        }
+        $history=array_values($history);usort($history,static fn($a,$b)=>strcmp($a['at'],$b['at'])?:($a['points']<=>$b['points']));
+        $reconciled=abs(round($total,2)-$expected)<=0.005&&abs(round($dated+$undated,2)-round($total,2))<=0.005;
+        return ['monthly'=>$monthly,'history'=>$history,'milestones'=>$milestones,'dated_points'=>$dated,'undated_points'=>round($undated,2),'approximate_points'=>round($approx,2),'total_points'=>round($total,2),'published_points'=>$expected,'reconciled'=>$reconciled];
+    }
+}
