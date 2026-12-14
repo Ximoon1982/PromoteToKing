@@ -90,7 +90,7 @@ final class Registry
                     CREATE INDEX IF NOT EXISTS events_user ON events(club,username,id DESC);
                     CREATE INDEX IF NOT EXISTS subscriptions_status ON subscriptions(club,status,username);");
                 $q=$db->prepare('INSERT OR IGNORE INTO settings(club,enrollment) VALUES (?,0)');$q->execute([self::CLUB]);
-                return new self($db,$key);
+                $s=new self($db,$key);$s->upgrade();return $s;
             }finally{flock($lock,LOCK_UN);fclose($lock);}
         }finally{umask($old);}
     }
@@ -109,7 +109,85 @@ final class Registry
         $kp=$root.'/keys/email-v1.key';$dp=$root.'/registry/subscriptions.sqlite';
         self::secureFile($kp);self::secureFile($dp);
         $key=file_get_contents($kp);if(!is_string($key)||strlen($key)!==32)throw new RuntimeException('Invalid encryption key.');
-        return new self(self::connect($dp),$key);
+        $s=new self(self::connect($dp),$key);$s->upgrade();return $s;
+    }
+    private function upgrade():void
+    {
+        $columns=fn()=>array_column($this->db->query('PRAGMA table_info(subscriptions)')->fetchAll(),'name');
+        if(in_array('player_id',$columns(),true))return;
+        $this->write(function()use($columns){
+            if(in_array('player_id',$columns(),true))return;
+            $this->db->exec('ALTER TABLE subscriptions ADD COLUMN player_id TEXT; ALTER TABLE subscriptions ADD COLUMN display_username TEXT; ALTER TABLE subscriptions ADD COLUMN resume_status TEXT; CREATE UNIQUE INDEX subscriptions_identity ON subscriptions(club,player_id) WHERE player_id IS NOT NULL');
+        });
+    }
+    public static function playerKey(string $id):string
+    {
+        if(!preg_match('/^[1-9][0-9]{0,19}$/D',$id))throw new InvalidArgumentException('Confirmed player ID required.');
+        return '@pid:'.$id;
+    }
+    private static function recordKey(string $key):string
+    {
+        return str_starts_with($key,'@pid:')?self::playerKey(substr($key,5)):self::username($key);
+    }
+    /** Stable identity transfer; never assign an old address without historical evidence. */
+    public function bind(array $identity):string
+    {
+        $key=self::playerKey($identity['player_id']);$name=self::username($identity['username']);
+        return $this->write(function()use($identity,$key,$name){
+            $old=$this->own($key);
+            if($old){
+                if($old['username']!==$name){
+                    $q=$this->db->prepare('UPDATE subscriptions SET display_username=?,updated_at=?,revision=revision+1 WHERE club=? AND username=?');
+                    $q->execute([$name,gmdate(DATE_ATOM),self::CLUB,$key]);
+                    $this->event($key,'username_changed','green_identity',$old,$this->own($key));
+                }
+                return $key;
+            }
+            $candidates=[];
+            foreach($identity['aliases'] as $alias=>$observed){
+                $alias=self::username((string)$alias);$row=$this->own($alias);
+                if(!$row)continue;
+                $consent=strtotime((string)$row['consented_at']);
+                if(!$observed||!$consent||$observed>$consent)throw new InvalidArgumentException('A previous subscription needs identity review before it can be transferred.');
+                $candidates[$alias]=$row;
+            }
+            if(count($candidates)>1)throw new InvalidArgumentException('Multiple historical subscriptions need identity review.');
+            if(!$candidates)return $key;
+            $legacy=array_key_first($candidates);$before=$candidates[$legacy];
+            $q=$this->db->prepare('SELECT email_cipher FROM subscriptions WHERE club=? AND username=? AND player_id IS NULL');
+            $q->execute([self::CLUB,$legacy]);$cipher=$q->fetchColumn();
+            if($cipher===false)throw new RuntimeException('Legacy identity changed.');
+            $replacement=null;
+            if($cipher!==null){
+                if(!is_string($cipher)||!str_starts_with($cipher,'v1:'))throw new RuntimeException('Legacy cipher format invalid.');
+                $bytes=base64_decode(substr($cipher,3),true);
+                if($bytes===false||strlen($bytes)<40)throw new RuntimeException('Legacy cipher invalid.');
+                $plain=sodium_crypto_aead_xchacha20poly1305_ietf_decrypt(substr($bytes,24),self::CLUB."\0".$legacy."\0v1",substr($bytes,0,24),$this->key);
+                if($plain===false)throw new RuntimeException('Legacy cipher authentication failed.');
+                try{$replacement=$this->seal($key,$plain);}finally{sodium_memzero($plain);}
+            }
+            $q=$this->db->prepare('UPDATE subscriptions SET username=?,player_id=?,display_username=?,email_cipher=?,updated_at=?,revision=revision+1 WHERE club=? AND username=? AND player_id IS NULL');
+            $q->execute([$key,$identity['player_id'],$name,$replacement,gmdate(DATE_ATOM),self::CLUB,$legacy]);
+            if($q->rowCount()!==1)throw new RuntimeException('Identity migration did not complete.');
+            $q=$this->db->prepare('UPDATE events SET username=? WHERE club=? AND username=?');$q->execute([$key,self::CLUB,$legacy]);
+            $this->event($key,'player_id_bound','green_identity',$before,$this->own($key));
+            return $key;
+        });
+    }
+    public function membership(string $key,bool $current):void
+    {
+        $key=self::recordKey($key);
+        $this->write(function()use($key,$current){
+            $old=$this->own($key);
+            if(!$old||$old['player_id']===null||$old['status']==='unsubscribed')return;
+            if(!$current&&in_array($old['status'],['pending_verification','active'],true)){
+                $q=$this->db->prepare("UPDATE subscriptions SET resume_status=status,status='suspended_membership',updated_at=?,revision=revision+1 WHERE club=? AND username=?");
+                $q->execute([gmdate(DATE_ATOM),self::CLUB,$key]);$this->event($key,'membership_suspended','green_roster',$old,$this->own($key));
+            }elseif($current&&$old['status']==='suspended_membership'){
+                $q=$this->db->prepare("UPDATE subscriptions SET status=CASE WHEN resume_status='active' THEN 'active' ELSE 'pending_verification' END,resume_status=NULL,updated_at=?,revision=revision+1 WHERE club=? AND username=?");
+                $q->execute([gmdate(DATE_ATOM),self::CLUB,$key]);$this->event($key,'membership_restored','green_roster',$old,$this->own($key));
+            }
+        });
     }
     private function write(callable $fn):mixed
     {
@@ -175,36 +253,40 @@ final class Registry
     private function seal(string $username,string $email):string
     {
         $nonce=random_bytes(SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_NPUBBYTES);
-        $cipher=sodium_crypto_aead_xchacha20poly1305_ietf_encrypt($email,self::CLUB."\0".$username."\0v1",$nonce,$this->key);
-        return 'v1:'.base64_encode($nonce.$cipher);
+        $version=str_starts_with($username,'@pid:')?'v2':'v1';
+        $cipher=sodium_crypto_aead_xchacha20poly1305_ietf_encrypt($email,self::CLUB."\0".$username."\0".$version,$nonce,$this->key);
+        return $version.':'.base64_encode($nonce.$cipher);
     }
     // Explicit projection is the only registry output, including administrative reads.
-    private const SAFE='username,status,preferences,consent_version,consented_at,created_at,updated_at,revision,(email_cipher IS NOT NULL) AS email_set';
+    private const SAFE='username,display_username,player_id,status,preferences,consent_version,consented_at,created_at,updated_at,revision,(email_cipher IS NOT NULL) AS email_set';
     private static function project(array $row):array
     {
-        return ['username'=>$row['username'],'status'=>$row['status'],'preferences'=>json_decode($row['preferences'],true,16,JSON_THROW_ON_ERROR),
+        return ['username'=>$row['display_username']??$row['username'],'record_key'=>$row['username'],'player_id'=>$row['player_id']??null,'status'=>$row['status'],'preferences'=>json_decode($row['preferences'],true,16,JSON_THROW_ON_ERROR),
             'consent_version'=>$row['consent_version'],'consented_at'=>$row['consented_at'],'created_at'=>$row['created_at'],
             'updated_at'=>$row['updated_at'],'revision'=>(int)$row['revision'],'email_set'=>(bool)$row['email_set']];
     }
     public function own(string $username):?array
     {
         $q=$this->db->prepare('SELECT '.self::SAFE.' FROM subscriptions WHERE club=? AND username=?');
-        $q->execute([self::CLUB,self::username($username)]);$row=$q->fetch();return $row?self::project($row):null;
+        $q->execute([self::CLUB,self::recordKey($username)]);$row=$q->fetch();return $row?self::project($row):null;
     }
     private function event(string $user,string $kind,string $actor,?array $before,?array $after):void
     {
         $q=$this->db->prepare('INSERT INTO events(club,username,at,kind,actor,before_json,after_json) VALUES(?,?,?,?,?,?,?)');
         $q->execute([self::CLUB,$user,gmdate(DATE_ATOM),$kind,$actor,$before===null?null:json_encode($before,JSON_THROW_ON_ERROR),$after===null?null:json_encode($after,JSON_THROW_ON_ERROR)]);
     }
-    public function save(string $username,array $input):array
+    public function save(string $username,array $input,?string $display=null):array
     {
-        $username=self::username($username);
+        $username=self::recordKey($username);
+        $id=str_starts_with($username,'@pid:')?substr($username,5):null;
+        $display=$display===null?($id===null?$username:null):self::username($display);
+        if($display===null)throw new InvalidArgumentException('A confirmed display username is required.');
         $pref=self::preferences($input);
         if(($input['consent']??null)!=='1'&&($input['consent']??null)!==true)throw new InvalidArgumentException('Explicit consent is required.');
         $email=$input['email']??'';
         if(!is_string($email))throw new InvalidArgumentException('Invalid email address.');
         $email=trim($email);if($email!=='')$email=self::email($email);
-        return $this->write(function()use($username,$input,$pref,$email){
+        return $this->write(function()use($username,$input,$pref,$email,$id,$display){
             if(!$this->enrollmentEnabled())throw new InvalidArgumentException('Enrollment is paused.');
             $old=$this->own($username);$rev=(int)($old['revision']??0);
             if((string)($input['revision']??'')!==(string)$rev)throw new InvalidArgumentException('Preferences changed elsewhere; reload before saving.');
@@ -214,25 +296,25 @@ final class Registry
             $cipher=$newAddress?$this->seal($username,$email):null;
             $status='pending_verification'; // No activation until future verified opt-in transport.
             if($old===null){
-                $q=$this->db->prepare('INSERT INTO subscriptions(club,username,status,email_cipher,preferences,consent_version,consented_at,created_at,updated_at,revision) VALUES(?,?,?,?,?,?,?,?,?,1)');
-                $q->execute([self::CLUB,$username,$status,$cipher,$encoded,self::CONSENT_VERSION,$now,$now,$now]);
+                $q=$this->db->prepare('INSERT INTO subscriptions(club,username,status,email_cipher,preferences,consent_version,consented_at,created_at,updated_at,revision,player_id,display_username) VALUES(?,?,?,?,?,?,?,?,?,1,?,?)');
+                $q->execute([self::CLUB,$username,$status,$cipher,$encoded,self::CONSENT_VERSION,$now,$now,$now,$id,$display]);
                 $kind='subscribed_pending_verification';
             }else{
-                $q=$this->db->prepare('UPDATE subscriptions SET status=?,email_cipher=COALESCE(?,email_cipher),preferences=?,consent_version=?,consented_at=?,updated_at=?,revision=revision+1 WHERE club=? AND username=?');
+                $q=$this->db->prepare('UPDATE subscriptions SET status=?,email_cipher=COALESCE(?,email_cipher),preferences=?,consent_version=?,consented_at=?,updated_at=?,resume_status=NULL,revision=revision+1 WHERE club=? AND username=?');
                 $q->execute([$status,$cipher,$encoded,self::CONSENT_VERSION,$now,$now,self::CLUB,$username]);
                 $kind=$old['status']==='unsubscribed'?'resubscribed_pending_verification':($newAddress?'email_changed_pending_verification':'preferences_updated');
             }
-            $new=$this->own($username);$this->event($username,$kind,$username,$old,$new);return $new;
+            $new=$this->own($username);$this->event($username,$kind,$display,$old,$new);return $new;
         });
     }
     public function unsubscribe(string $username):void
     {
-        $username=self::username($username);
+        $username=self::recordKey($username);
         $this->write(function()use($username){
             $old=$this->own($username);if(!$old||$old['status']==='unsubscribed')return;
-            $q=$this->db->prepare("UPDATE subscriptions SET status='unsubscribed',email_cipher=NULL,updated_at=?,revision=revision+1 WHERE club=? AND username=?");
+            $q=$this->db->prepare("UPDATE subscriptions SET status='unsubscribed',email_cipher=NULL,resume_status=NULL,updated_at=?,revision=revision+1 WHERE club=? AND username=?");
             $q->execute([gmdate(DATE_ATOM),self::CLUB,$username]);
-            $this->event($username,'unsubscribed',$username,$old,$this->own($username));
+            $this->event($username,'unsubscribed',$old['username'],$old,$this->own($username));
         });
     }
     public function list(string $search='',int $page=1,int $size=50):array
@@ -240,21 +322,21 @@ final class Registry
         $page=max(1,min(100000,$page));$size=max(1,min(100,$size));
         $search=strtolower(trim($search));
         if($search!==''&&!preg_match('/^[a-z0-9_-]{1,80}$/D',$search))throw new InvalidArgumentException('Search by Chess.com username.');
-        $where="club=? AND (?='' OR instr(username,?)>0)";
+        $where="club=? AND (?='' OR instr(COALESCE(display_username,username),?)>0)";
         $q=$this->db->prepare('SELECT COUNT(*) FROM subscriptions WHERE '.$where);$q->execute([self::CLUB,$search,$search]);$total=(int)$q->fetchColumn();
-        $q=$this->db->prepare('SELECT '.self::SAFE.' FROM subscriptions WHERE '.$where.' ORDER BY username LIMIT ? OFFSET ?');
+        $q=$this->db->prepare('SELECT '.self::SAFE.' FROM subscriptions WHERE '.$where.' ORDER BY COALESCE(display_username,username),username LIMIT ? OFFSET ?');
         $q->bindValue(1,self::CLUB);$q->bindValue(2,$search);$q->bindValue(3,$search);$q->bindValue(4,$size,PDO::PARAM_INT);$q->bindValue(5,($page-1)*$size,PDO::PARAM_INT);$q->execute();
         return ['rows'=>array_map([self::class,'project'],$q->fetchAll()),'total'=>$total,'page'=>$page,'size'=>$size];
     }
     public function counts():array
     {
-        $q=$this->db->prepare('SELECT status,COUNT(*) AS n FROM subscriptions WHERE club=? GROUP BY status');$q->execute([self::CLUB]);$out=['pending_verification'=>0,'unsubscribed'=>0,'active'=>0];
+        $q=$this->db->prepare('SELECT status,COUNT(*) AS n FROM subscriptions WHERE club=? GROUP BY status');$q->execute([self::CLUB]);$out=['pending_verification'=>0,'unsubscribed'=>0,'active'=>0,'suspended_membership'=>0];
         foreach($q->fetchAll() as $row)$out[$row['status']]=(int)$row['n'];return $out;
     }
     public function history(string $user,int $page=1):array
     {
         $q=$this->db->prepare('SELECT id,at,kind,actor,before_json,after_json FROM events WHERE club=? AND username=? ORDER BY id DESC LIMIT 50 OFFSET ?');
-        $q->bindValue(1,self::CLUB);$q->bindValue(2,self::username($user));$q->bindValue(3,(max(1,min(100000,$page))-1)*50,PDO::PARAM_INT);$q->execute();
+        $q->bindValue(1,self::CLUB);$q->bindValue(2,self::recordKey($user));$q->bindValue(3,(max(1,min(100000,$page))-1)*50,PDO::PARAM_INT);$q->execute();
         return array_map(static function($row){return ['id'=>(int)$row['id'],'at'=>$row['at'],'kind'=>$row['kind'],'actor'=>$row['actor'],
             'before'=>$row['before_json']===null?null:json_decode($row['before_json'],true,16,JSON_THROW_ON_ERROR),
             'after'=>$row['after_json']===null?null:json_decode($row['after_json'],true,16,JSON_THROW_ON_ERROR)];},$q->fetchAll());
