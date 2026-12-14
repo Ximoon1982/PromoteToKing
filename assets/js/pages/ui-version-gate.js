@@ -1,31 +1,35 @@
-/* Select the optional dashboard views on the shared authenticated shell. */
+/* Select dashboard views on the shared authenticated shell. */
 (() => {
   "use strict";
   const params = new URLSearchParams(window.location.search);
-  const selected = String(params.get("ui") || "").trim().toLowerCase();
+  let selected = String(params.get("ui") || "").trim().toLowerCase();
+  // Old explicit widget-administration bookmarks retain their configuration.
+  if (selected === "v3" && params.get("adminDetail") === "widgets-v3") selected = "v4";
   const page = (window.location.pathname.split("/").pop() || "index.html").toLowerCase();
   const onDashboard = page === "ui-v2.html";
-
-  if (!onDashboard && selected !== "v2" && selected !== "v3") return;
+  const allowed = ["v2", "v3", "v4"].includes(selected);
+  if (!onDashboard && !allowed) return;
   if (onDashboard && selected === "v2") return;
-  if (onDashboard && selected === "v3") {
-    if (params.get("ui") !== "v3") {
+  if (onDashboard && allowed) {
+    if (params.get("ui") !== selected) {
       const canonical = new URL(window.location.href);
-      canonical.searchParams.set("ui", "v3");
+      canonical.searchParams.set("ui", selected);
       window.location.replace(canonical.href);
       return;
     }
     const source = document.currentScript.src;
+    const version = new URL(source).searchParams.get("v") || "2.16.9-pdr-1";
+    // V4 keeps the legacy v3 asset and storage identifiers, not a copied layout.
+    const asset = selected === "v4" ? "dashboard-v3" : "dashboard-pdr";
     const link = document.createElement("link");
     link.rel = "stylesheet";
-    link.href = new URL("../../css/dashboard-v3.css?v=2.16.3-6", source).href;
+    link.href = new URL("../../css/" + asset + ".css?v=" + encodeURIComponent(version), source).href;
     document.head.append(link);
     const script = document.createElement("script");
-    script.src = new URL("dashboard-v3.js?v=2.16.3-5", source).href;
+    script.src = new URL(asset + ".js?v=" + encodeURIComponent(version), source).href;
     document.head.append(script);
     return;
   }
-
   const target = new URL(onDashboard ? "index.html" : "ui-v2.html", window.location.href);
   target.search = "";
   for (const [key, value] of params) {

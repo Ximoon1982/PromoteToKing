@@ -105,7 +105,7 @@ function removeAdminPriorityCard() {
 byId("dashboardAdminPriorityCard")?.remove();
 }
 function integratedAdminHref(tool, extra = {}) {
-const url=new URL("ui-v2.html",location.href);url.searchParams.set("ui","v2");url.searchParams.set("page", "administration");url.searchParams.set("adminTool",tool);
+const url=new URL("ui-v2.html",location.href);url.searchParams.set("ui",["v3","v4"].includes(new URLSearchParams(location.search).get("ui"))?new URLSearchParams(location.search).get("ui"):"v2");url.searchParams.set("page", "administration");url.searchParams.set("adminTool",tool);
 Object.entries(extra).forEach(([key,value])=>{if(value!=null&&String(value)!=="")url.searchParams.set(key,String(value))});return url.href;
 }
 function adminPriorityActionHref(item) {

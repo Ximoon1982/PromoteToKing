@@ -1,0 +1,64 @@
+/* Fixed layout, scoped to the new public Dashboard v3 only. */
+body > .site-shell.dashboard-v2-shell:has(#publicDashboardPanel:not([hidden]) .pdr-shell){
+  width:min(100%,1600px)!important;
+}
+#publicDashboardPanel .dashboard-primary-grid.pdr-primary{
+  grid-template-columns:minmax(285px,.72fr) minmax(0,1.28fr);
+  gap:10px;align-items:stretch;
+}
+#publicDashboardPanel .pdr-shell{min-width:0;container-type:inline-size}
+#publicDashboardPanel .pdr-panel{
+  display:grid;height:100%;min-width:0;
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.05fr);
+  grid-template-areas:"arenas arenas hall" "trophy progress hall";
+  grid-template-rows:auto minmax(0,1fr);gap:10px;
+}
+#publicDashboardPanel .pdr-card{
+  margin:0;padding:9px;min-width:0;min-height:0;
+  display:flex;flex-direction:column;overflow:hidden;
+}
+#publicDashboardPanel .pdr-title{
+  flex:0 0 auto;margin:0 0 7px;text-align:center;
+  color:#f6b73c;font-size:14px;line-height:1.25;font-weight:850;
+}
+#publicDashboardPanel .pdr-frame{
+  display:block;width:100%;min-width:0;min-height:0;border:0;
+  flex:1 1 0;height:100%;background:transparent;
+}
+#publicDashboardPanel .pdr-arenas{grid-area:arenas}
+#publicDashboardPanel .pdr-arenas .pdr-frame{flex:0 0 130px;height:130px}
+#publicDashboardPanel .pdr-trophy{grid-area:trophy}
+#publicDashboardPanel .pdr-progress{grid-area:progress}
+#publicDashboardPanel .pdr-trophy,#publicDashboardPanel .pdr-progress{
+  min-height:350px;min-height:max(350px,calc(34cqi + 24px));
+}
+#publicDashboardPanel .pdr-hall{grid-area:hall;min-height:500px}
+@container(max-width:760px){
+  #publicDashboardPanel .pdr-panel{
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    grid-template-areas:"arenas arenas" "trophy progress" "hall hall";
+    grid-template-rows:auto auto auto;height:auto;
+  }
+  #publicDashboardPanel .pdr-trophy,#publicDashboardPanel .pdr-progress{
+    min-height:max(350px,calc(50cqi + 24px));
+  }
+}
+@container(max-width:510px){
+  #publicDashboardPanel .pdr-panel{
+    grid-template-columns:minmax(0,1fr);
+    grid-template-areas:"arenas" "trophy" "progress" "hall";
+  }
+  #publicDashboardPanel .pdr-trophy,#publicDashboardPanel .pdr-progress{
+    min-height:max(350px,calc(100cqi + 24px));
+  }
+}
+@container(max-width:440px){
+  #publicDashboardPanel .pdr-arenas .pdr-frame{height:260px;flex-basis:260px}
+}
+@media(max-width:1180px){
+  #publicDashboardPanel .dashboard-primary-grid.pdr-primary{align-items:start}
+  #publicDashboardPanel .dashboard-primary-grid.pdr-primary > .dashboard-personal-card{height:auto}
+}
+@media(max-width:1120px){
+  #publicDashboardPanel .dashboard-primary-grid.pdr-primary{grid-template-columns:minmax(0,1fr)}
+}

@@ -19,7 +19,7 @@
   const labels={period:'Time period',showMembers:'Show member count',window:'Recruitment window',limit:'Items to display',mode:'Trophy order',opponent:'Opponent slug (blank = most frequent)',metric:'Primary metric',showArena:'Include MCA arena scoring',showMedals:'Show tournament medals',medalPageSize:'Medalists per page',lowerReferencePoints:'Lower reference · Club Points',lowerReferenceLabel:'Lower reference label',upperReferencePoints:'Upper reference · Club Points',upperReferenceLabel:'Upper reference label',upperReferenceMode:'Upper reference source',lppmWindow:'LPPM historical trend window',showTodayLine:'Show current day (thin vertical line)',showPointsAxis:'Vertical axis · 10,000 points',showMonthlyAxis:'Horizontal axis · calendar months'};
   const names={'club-pulse':'Club Points · Pulse','recruitment-radar':'Recruitment Radar','trophy-spotlight':'Trophy Spotlight','rivalry-spotlight':'Rivalry Spotlight','club-progress':'Club Progress','around-the-world':'P2K Around the World','player-spotlight':'Player Spotlight','tournament-winners':'Tournament Winners','hall-of-fame':'Hall of Fame','competition':'Competition','administrator':'Administrator'};
   const root=new URL('../../../',document.currentScript?.src||location.href);
-  const v3=new URLSearchParams(location.search).get('ui')==='v3';
+  const v3=new URLSearchParams(location.search).get('ui')==='v4';
   const scope=v3?'&ui=v3':'';
   const api=new URL('server/widgets/public/api.php',root).href;
   const embed=new URL('server/widgets/public/embed.php',root).href;

@@ -278,7 +278,7 @@ const target=new URL(route,location.href);
 for(const [key,value] of query){if(key!=="ui"&&!target.searchParams.has(key))target.searchParams.append(key,value)}
 applyOAuthContext(target);
 if (!target.searchParams.has("release")) target.searchParams.set("release", String(config.version || "2.10.6.11"));
-if(classic)target.searchParams.set("ui","v1");else if(/\/ui-v2\.html$/i.test(target.pathname))target.searchParams.set("ui","v2");
+if(classic)target.searchParams.set("ui","v1");else if(/\/ui-v2\.html$/i.test(target.pathname))target.searchParams.set("ui",["v3","v4"].includes(query.get("ui"))?query.get("ui"):"v2");
 return target;
 }
 function applyBranding() {

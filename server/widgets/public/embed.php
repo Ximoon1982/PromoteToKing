@@ -17,6 +17,8 @@ if(!in_array($theme,['dark','light','auto'],true))$theme='auto';
 $preview=(string)($_GET['preview']??'')==='1';
 if($preview){try{Auth::requireAdmin();}catch(Throwable $e){http_response_code(403);exit('Administrator preview requires authentication');}}
 $v3 = ($_GET['ui'] ?? '') === 'v3';
+// A fixed public-dashboard surface, separate from the parked configurable store.
+$pdr = !$v3 && ($_GET['surface'] ?? '') === 'public-dashboard' && in_array($widget,['trophy-spotlight','club-progress','hall-of-fame'],true);
 $v3Size=trim((string)($_GET['size']??''));
 if(!preg_match('/^[1-8]x(?:[1-9]|1\d|20)$/D',$v3Size))$v3Size='';
 $store=new WidgetConfigStore(root_dir(), $v3);
@@ -47,7 +49,7 @@ header('Cache-Control: private, no-cache, max-age=30');
 /* The parent Competition header already displays the title and LIVE state. */
 .p2kw-head{display:none!important}
 </style><?php endif; ?>
-<?php if ($v3): ?><style>
+<?php if ($v3 || $pdr): ?><style>
 .p2kw-root{width:100%;max-width:none}.p2kw-panel{border:0;box-shadow:none;padding:6px;border-radius:8px}.p2kw-head,.p2kw-foot{display:none!important}.p2kw-content{overflow-y:auto!important;overflow-x:hidden!important;scrollbar-width:none}.p2kw-progress-chart{max-width:100%;margin-inline:auto}
 body[data-widget="hall-of-fame"][data-size="2x3"] .p2kw-content,body[data-widget="club-progress"] .p2kw-content,body[data-widget="trophy-spotlight"] .p2kw-content{overflow:hidden!important}
 body[data-widget="trophy-spotlight"] .p2kw-panel{padding:4px}
@@ -74,7 +76,18 @@ body[data-widget="club-pulse"] .p2kw-metric-grid{margin-top:3px;gap:3px}
 body[data-widget="club-pulse"] .p2kw-metric-grid{flex:0 0 auto}
 body[data-widget="club-pulse"] .p2kw-metric{padding:4px 2px}
 </style><?php endif; ?>
-</head><body data-widget="<?=htmlspecialchars($widget,ENT_QUOTES)?>" data-preview="<?=($preview||$viaCompetition)?'1':'0'?>"<?=$v3 ? ' data-ui="v3"'.($v3Size!==''?' data-size="'.htmlspecialchars($v3Size,ENT_QUOTES).'"':'') : ''?>>
+<?php if ($pdr): ?><style>
+/* The public dashboard provides the outer card and heading. */
+body[data-surface="public-dashboard"] .p2kw-panel{padding:0;background:transparent;border:0;box-shadow:none}
+body[data-surface="public-dashboard"] .p2kw-content{scrollbar-width:thin}
+body[data-surface="public-dashboard"][data-widget="trophy-spotlight"] .p2kw-trophy-meta{display:grid;grid-template-columns:1fr auto;gap:4px;line-height:1.35;padding:3px 1px;text-align:center}
+body[data-surface="public-dashboard"][data-widget="trophy-spotlight"] .p2kw-trophy-meta strong{grid-column:1/-1;white-space:normal;overflow-wrap:anywhere;overflow:visible;font-size:12px}
+body[data-surface="public-dashboard"][data-widget="trophy-spotlight"] .p2kw-trophy-meta time{text-align:right}
+body[data-surface="public-dashboard"][data-widget="club-progress"] .p2kw-content{display:grid;place-items:center;overflow:hidden!important}
+body[data-surface="public-dashboard"][data-widget="club-progress"] .p2kw-progress-chart{width:100%;height:auto;max-height:100%;object-fit:contain}
+body[data-surface="public-dashboard"][data-widget="hall-of-fame"] .p2kw-content{overflow-y:auto!important}
+</style><?php endif; ?>
+</head><body data-widget="<?=htmlspecialchars($widget,ENT_QUOTES)?>" data-preview="<?=($preview||$viaCompetition)?'1':'0'?>"<?=$v3 ? ' data-ui="v3"'.($v3Size!==''?' data-size="'.htmlspecialchars($v3Size,ENT_QUOTES).'"':'') : ''?><?=$pdr?' data-surface="public-dashboard"':''?>>
 <main class="p2kw-root" id="p2kwRoot" aria-live="polite">
 <?php if(!$published&&!$preview): ?>
 <div class="p2kw-unavailable">Widget not published</div>
@@ -104,7 +117,7 @@ $progressChartVersion=is_string($progressChartSha)&&preg_match('/^[a-f0-9]{64}$/
 ?>
 <script src="../../../assets/js/widgets/p2k-progress-chart-v2159.js?v=<?=rawurlencode($progressChartVersion)?>" defer></script>
 <?php endif; ?>
-<script src="../../../assets/js/widgets/p2k-embed-v2153.js?v=p2k-2159-progress-square-2<?=$widget==='club-progress'?'-lppm-2':''?><?=$v3 ? '-ui-v3-4' : ''?>" defer></script>
+<script src="../../../assets/js/widgets/p2k-embed-v2153.js?v=p2k-2159-progress-square-2<?=$widget==='club-progress'?'-lppm-2':''?><?=$v3 ? '-ui-v3-4' : ''?><?=$pdr?'-pdr-1':''?>" defer></script>
 <?php endif; ?>
 <?php endif; ?>
 </body></html>

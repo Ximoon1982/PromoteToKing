@@ -28,6 +28,11 @@ final class EventsShowcaseStore {
         $this->lockPath = $root . '/data/' . $name . '.lock';
     }
 
+    /** Read the normalized atomic snapshot without seeding or writing settings. */
+    public function readOnly(): array {
+        return $this->loadNormalizedLocked()[0];
+    }
+
     public function read(): array {
         if ($this->v3 && class_exists(\P2K\TeamPoints\PreviewIsolation::class) && \P2K\TeamPoints\PreviewIsolation::active()) {
             return $this->loadNormalizedLocked()[0];

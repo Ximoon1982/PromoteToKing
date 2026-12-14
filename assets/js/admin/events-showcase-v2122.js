@@ -4,7 +4,7 @@
 if(window.__P2K_EVENTS_SHOWCASE_V2122__)return;
 window.__P2K_EVENTS_SHOWCASE_V2122__=true;
 const ROOT=new URL("../../../",document.currentScript?.src||location.href);
-const v3 = new URLSearchParams(location.search).get("ui") === "v3";
+const v3 = new URLSearchParams(location.search).get("ui") === "v4";
 const scope = v3 ? "&ui=v3" : "";
 const previewScope = v3 ? "?ui=v3" : "";
 const API=new URL("server/events-showcase/public/api.php",ROOT).href;

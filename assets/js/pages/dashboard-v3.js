@@ -1,7 +1,7 @@
-/* Optional Dashboard v3. The shared dashboard keeps ownership of account and match workflows. */
+/* Optional configurable Dashboard v4; legacy v3 storage namespace is intentionally retained. The shared dashboard keeps ownership of account and match workflows. */
 (() => {
 "use strict";
-if (new URLSearchParams(location.search).get("ui") !== "v3") return;
+if (new URLSearchParams(location.search).get("ui") !== "v4") return;
 
 function mount() {
  const panel = document.getElementById("publicDashboardPanel");
@@ -111,7 +111,7 @@ function mount() {
    layoutRevision=payload.revision;
    previewMode=payload.preview===true;
    current=validLayout(payload.layout);
-  } catch(error) { console.warn("P2K Dashboard v3 layout:",error.message); }
+  } catch(error) { console.warn("P2K Dashboard v4 layout:",error.message); }
  }
  async function saveUserLayout(layout) {
   if(!layoutUsername)throw new Error("Sign in with Chess.com to save your dashboard layout.");
@@ -404,7 +404,7 @@ function mount() {
    if(!response.ok)throw new Error("Widget configuration is temporarily unavailable.");
    settings = (await response.json()).widgets || {};
   })
-  .catch(error=>console.warn("P2K Dashboard v3:",error.message))
+  .catch(error=>console.warn("P2K Dashboard v4:",error.message))
   .finally(async()=>{settingsLoaded=true;await loadUserLayout();$("p2k-v3-customize").disabled=false;render()});
 }
 

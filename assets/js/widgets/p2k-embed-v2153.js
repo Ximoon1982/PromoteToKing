@@ -67,15 +67,17 @@
     const payload=await get(`${TROPHIES}?action=list`);
     const records=Array.isArray(payload.records)?payload.records:[];
     if(!records.length){main.innerHTML='<div class="p2kw-empty">No published trophies are available yet.</div>';setFoot('Trophy Gallery');return;}
+    const pdr=document.body.dataset.surface==='public-dashboard';
     let selected=[...records]; // All published trophies; only the active image is loaded.
-    if(settings.mode==='random'){
+    if(pdr)selected=selected.slice(0,3);
+    else if(settings.mode==='random'){
       // Stable daily rotation: different days feature different trophies without
       // making the widget jump to a different item on each page refresh.
       const day=Math.floor(Date.now()/86400000);
       const score=t=>{const txt=String(t.id||t.title||'')+'|'+day;let hash=2166136261;for(let i=0;i<txt.length;i++)hash=Math.imul(hash^txt.charCodeAt(i),16777619);return hash>>>0;};
       selected=[...selected].sort((a,b)=>score(a)-score(b));
     }
-    if(document.body.dataset.ui!=='v3'){
+    if(document.body.dataset.ui!=='v3'&&!pdr){
       let index=0;
       const drawLegacy=()=>{const t=selected[index];
         const media=id=>id?new URL('server/trophy-gallery/public/media.php?id='+encodeURIComponent(id),ROOT).href:'';
@@ -112,6 +114,12 @@
       main.querySelectorAll('[data-trophy-image]').forEach((image,imageIndex)=>{let alternative=1;const art=cards[imageIndex].art;image.onerror=()=>{if(alternative<art.length)image.src=art[alternative++];else{image.onerror=null;image.replaceWith(Object.assign(document.createElement('span'),{className:'p2kw-trophy-fallback',textContent:'🏆'}));}};});
       main.querySelectorAll('[data-prev]').forEach(button=>button.onclick=()=>{page=(page-1+pages)%pages;draw();});main.querySelectorAll('[data-next]').forEach(button=>button.onclick=()=>{page=(page+1)%pages;draw();});notifySize();
     };draw();setFoot('');
+    if(pdr && pages>1 && !window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+      window.setInterval(()=>{
+        if(document.hidden||main.matches(':hover')||main.contains(document.activeElement))return;
+        page=(page+1)%pages;draw();
+      },10000);
+    }
   }
 
   async function rivalrySpotlight(){

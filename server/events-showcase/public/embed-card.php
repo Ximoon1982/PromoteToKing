@@ -4,10 +4,11 @@ header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: same-origin');
 header('Cache-Control: no-cache, max-age=30');
 $v3 = ($_GET['ui'] ?? '') === 'v3';
-$dashboard = $v3 && ($_GET['surface'] ?? '') === 'dashboard';
-$columns = $dashboard ? max(1, min(8, (int)($_GET['columns'] ?? 1))) : 2;
-$rows = $dashboard ? max(1, min(20, (int)($_GET['rows'] ?? 1))) : 1;
-$stateUrl = 'api.php?action=state' . ($v3 ? '&ui=v3' : '');
+$publicDashboard = !$v3 && ($_GET['surface'] ?? '') === 'public-dashboard' && ($_GET['section'] ?? '') === 'arenas';
+$dashboard = ($v3 && ($_GET['surface'] ?? '') === 'dashboard') || $publicDashboard;
+$columns = $publicDashboard ? 4 : ($dashboard ? max(1, min(8, (int)($_GET['columns'] ?? 1))) : 2);
+$rows = $publicDashboard ? 1 : ($dashboard ? max(1, min(20, (int)($_GET['rows'] ?? 1))) : 1);
+$stateUrl = $publicDashboard ? 'api.php?action=arenas' : 'api.php?action=state' . ($v3 ? '&ui=v3' : '');
 $cardLimit = $dashboard ? $columns * $rows : 4;
 $theme = strtolower(trim((string)($_GET['theme'] ?? 'auto')));
 if (!in_array($theme, ['auto', 'light', 'dark'], true)) $theme = 'auto';
@@ -42,7 +43,7 @@ html.pc-theme-light{color-scheme:light;--pc-card:rgba(255,255,255,.72);--pc-visu
 html.pc-competition-embed .pc-footer{display:none!important}
 </style>
 </head>
-<body<?=$dashboard ? ' data-dashboard-section="'.htmlspecialchars($section,ENT_QUOTES).'"' : ''?>>
+<body<?=$dashboard ? ' data-dashboard-section="'.htmlspecialchars($section,ENT_QUOTES).'"' : ''?><?=$publicDashboard?' data-pdr="1"':''?>>
 <?php if ($dashboard): ?>
 <style>
 body[data-dashboard-section] .pc-page{width:100%;padding:0;margin:0}
@@ -53,6 +54,13 @@ body[data-dashboard-section] .pc-card{width:130px;height:130px;aspect-ratio:1/1}
 body[data-dashboard-section] .pc-card .pc-visual{height:76px}
 body[data-dashboard-section] .pc-match-card .pc-visual:has(.pc-priority) .pc-badge{display:block;max-width:calc(100% - 60px)}
 body[data-dashboard-section] .pc-empty{grid-column:1/-1}
+<?php if($publicDashboard): ?>
+body[data-pdr] .pc-grid{width:100%;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:1px}
+body[data-pdr] .pc-card{width:auto;height:124px;aspect-ratio:auto;box-shadow:none}
+body[data-pdr] .pc-card .pc-visual{height:76px;padding:4px}
+body[data-pdr] .pc-info{padding:5px 3px}
+@media(max-width:420px){body[data-pdr] .pc-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+<?php endif; ?>
 </style>
 <?php endif; ?>
 <main class="pc-page"><div class="pc-widget">
@@ -63,6 +71,7 @@ body[data-dashboard-section] .pc-empty{grid-column:1/-1}
 </div></main>
 <script>
 (async()=>{"use strict";
+const publicDashboard=<?=$publicDashboard?'true':'false'?>;
 const cardLimit=<?=$cardLimit?>;
 const arenaLimit=<?=$dashboard ? $cardLimit : 2?>;
 const stateUrl=<?=json_encode($stateUrl, JSON_HEX_TAG)?>;
@@ -90,7 +99,7 @@ function renderArenas(){const now=Date.now(),visible=arenas.map(a=>({a,t:arenaTi
 function tickArenaClock(){const now=Date.now();let rerender=false;document.querySelectorAll(".pc-arena-card[data-arena-start]").forEach(card=>{const start=Number(card.dataset.arenaStart),end=Number(card.dataset.arenaEnd);if(!Number.isFinite(start)||!Number.isFinite(end)||now>=end){rerender=true;return}const phase=now<start-3600000?"upcoming":now<start?"registration":"ongoing";if(phase!==card.dataset.arenaPhase){rerender=true;return}if(phase==="upcoming")return;const live=card.querySelector("[data-arena-live]");if(!live)return;live.textContent=phase==="registration"?formatStartsIn(start-now):formatCountdown(end-now)});if(rerender)renderArenas()}
 async function hydrateFilter(category){if(hydratePromises.has(category))return hydratePromises.get(category);const task=(async()=>{const targets=matches.filter(m=>m.category===category).slice(0,cardLimit);if(!targets.length)return;const applyUpdate=updated=>{const id=String(updated?.matchId||"");if(!id)return;matches=matches.map(m=>String(m.matchId)===id?updated:m);renderDaily()};const enriched=await CORE.enrichMatches(targets,{onUpdate:applyUpdate}),byId=new Map(enriched.map(m=>[String(m.matchId),m]));matches=matches.map(m=>byId.get(String(m.matchId))||m);await hydrateMissingLogos(category)})();hydratePromises.set(category,task);try{return await task}finally{if(hydratePromises.get(category)===task)hydratePromises.delete(category)}}
 async function selectFilter(category){filter=category;renderDaily();void hydrateMissingLogos(category);await hydrateFilter(category);renderDaily()}
-async function load(){if(!CORE)throw Error("Events Showcase core unavailable.");const stateResponse=await fetch(stateUrl,{credentials:"same-origin",cache:"no-store"}),state=await stateResponse.json();if(!stateResponse.ok||state?.ok===false)throw Error(state?.error?.message||`HTTP ${stateResponse.status}`);arenas=Array.isArray(state.arenas)?state.arenas:[];renderArenas();hydratePromises=new Map();const localCatalog=CORE.normalizeCatalog(state.catalog||[]),byId=new Map(localCatalog.map(m=>[String(m.matchId),m]));matches=(state.items||[]).filter(i=>i?.enabled!==false).map(i=>{const m=byId.get(String(i.matchId));return m?{...m,urgent:i?.urgent===true}:null}).filter(Boolean);filter=dashboardCategory==='friendly'?'friendly':dashboardCategory==='league'?'league':chooseFilter(matches);renderDaily();void hydrateMissingLogos(filter);await hydrateFilter(filter);if(!dashboardCategory){let settled=chooseFilter(matches);if(settled!==filter){filter=settled;renderDaily();void hydrateMissingLogos(filter);await hydrateFilter(filter)}filter=chooseFilter(matches)}renderDaily()}
+async function load(){if(!CORE)throw Error("Events Showcase core unavailable.");const stateResponse=await fetch(stateUrl,{credentials:"same-origin",cache:"no-store"}),state=await stateResponse.json();if(!stateResponse.ok||state?.ok===false)throw Error(state?.error?.message||`HTTP ${stateResponse.status}`);arenas=Array.isArray(state.arenas)?state.arenas:[];renderArenas();if(publicDashboard)return;hydratePromises=new Map();const localCatalog=CORE.normalizeCatalog(state.catalog||[]),byId=new Map(localCatalog.map(m=>[String(m.matchId),m]));matches=(state.items||[]).filter(i=>i?.enabled!==false).map(i=>{const m=byId.get(String(i.matchId));return m?{...m,urgent:i?.urgent===true}:null}).filter(Boolean);filter=dashboardCategory==='friendly'?'friendly':dashboardCategory==='league'?'league':chooseFilter(matches);renderDaily();void hydrateMissingLogos(filter);await hydrateFilter(filter);if(!dashboardCategory){let settled=chooseFilter(matches);if(settled!==filter){filter=settled;renderDaily();void hydrateMissingLogos(filter);await hydrateFilter(filter)}filter=chooseFilter(matches)}renderDaily()}
 if(!dashboardCategory)document.querySelectorAll("[data-filter]").forEach(button=>button.addEventListener("click",()=>{void selectFilter(button.dataset.filter)}));
 window.addEventListener("message",event=>{if(event.data?.type==="p2k-events-showcase-refresh")void load().catch(()=>{})});
 window.setInterval(tickArenaClock,1000);

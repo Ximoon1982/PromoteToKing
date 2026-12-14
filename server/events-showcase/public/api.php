@@ -105,6 +105,12 @@ $action = trim((string)($_GET['action'] ?? 'state'));
 $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
 
 try {
+    // The fixed public dashboard does not need the Daily match catalog.
+    if ($action === 'arenas' && $method === 'GET') {
+        $state = $store->readOnly();
+        $arenas = array_values(array_filter($state['arenas'] ?? [], static fn(array $arena): bool => ($arena['active'] ?? false) === true));
+        json_response(200, ['ok'=>true,'arenas'=>$arenas]);
+    }
     if ($action === 'state' && $method === 'GET') {
         $state = $store->read();
         $ids = array_map(static fn(array $item): string => (string)($item['matchId'] ?? ''), array_values(array_filter($state['items'] ?? [], 'is_array')));

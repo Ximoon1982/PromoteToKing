@@ -5,7 +5,9 @@ window.P2K_DASHBOARD_MODULES = window.P2K_DASHBOARD_MODULES || {};
 window.P2K_DASHBOARD_MODULES.adminShell = Object.freeze({
 create(context) {
 const { state, byId, escapeHTML, number, setText, applyOAuthContext, setIntegratedFrameActivity, ensureIntegratedFrame, writeNavigationState, tools } = context;
-const v3 = new URLSearchParams(location.search).get("ui") === "v3";
+const requestedUi = new URLSearchParams(location.search).get("ui");
+const dashboardUi = ["v3","v4"].includes(requestedUi) ? requestedUi : "v2";
+const v3 = dashboardUi === "v4";
 const widgetDetail = v3 ? "widgets-v3" : "widgets";
 const ADMIN_DETAIL_DEFS = {
   competitions: {
@@ -38,7 +40,7 @@ const ADMIN_DETAIL_DEFS = {
     "club-reports": { title:"Club Reports Generator", tabs:[{key:"reports",label:"Periodic announcements",src:"assets/admin/club-reports.html?embedded=1&release=2.16.4-crg-5"}]},
     "personal-recap": {title:"Personal Year in Review",tabs:[{key:"recap",label:"Member recaps",src:"assets/admin/personal-recap.html?embedded=1&release=2.16.5-pyr3"}]},
     "video-widget-engine": { title:"Video Widget Engine", tabs:[{key:"queue",label:"Video Widget Engine",src:"assets/admin/video-widget-engine.html?embedded=1&release=2.16.3-vwe-7"}]},
-    [widgetDetail]: { title:v3 ? "UI v3 Widgets" : "Widgets", tabs:[
+    [widgetDetail]: { title:v3 ? "UI v4 Widgets" : "Widgets", tabs:[
       {key:"match-showcase",label:"Match Showcase",mode:"native",nativeKey:"match-showcase"},
       {key:"club-pulse",label:"Club Points",mode:"native",nativeKey:"p2k-widget-club-pulse"},
       {key:"recruitment-radar",label:"Recruitment Radar",mode:"native",nativeKey:"p2k-widget-recruitment-radar"},
@@ -79,7 +81,7 @@ function adminDetailDefinition(category=state.category, detail=state.adminDetail
 function adminShellHref(category, detail="", detailTab="", toolTab="") {
   const url=new URL("ui-v2.html",location.href);
   ["page","adminTool","adminContext","hall","insights","assistant","assistantFilter"].forEach(key=>url.searchParams.delete(key));
-  url.searchParams.set("ui",v3?"v3":"v2");url.searchParams.set("view","admin");url.searchParams.set("adminCategory",category||"competitions");
+  url.searchParams.set("ui",dashboardUi);url.searchParams.set("view","admin");url.searchParams.set("adminCategory",category||"competitions");
   if(detail)url.searchParams.set("adminDetail",detail);else url.searchParams.delete("adminDetail");
   if(detailTab)url.searchParams.set("adminDetailTab",detailTab);else url.searchParams.delete("adminDetailTab");
   if(detail&&toolTab)url.searchParams.set("adminToolTab",toolTab);else url.searchParams.delete("adminToolTab");
@@ -106,10 +108,10 @@ return `<article class="dashboard-admin-shell-card dashboard-admin-release-contr
 </article>`;
 }
 function adminWidgetsCard(){
-if(v3)return `<article class="dashboard-admin-shell-card" data-admin-shell-card="widgets-v3" data-admin-detail="widgets-v3" data-admin-detail-tab="match-showcase" data-admin-detail-category="team" role="link" tabindex="0" aria-label="Manage UI v3 Widgets">
-<header class="dashboard-admin-shell-card-head"><div><span class="dashboard-admin-shell-eyebrow">Team</span><h3>UI v3 Widgets</h3></div></header>
-<p>Manage widget settings and Match Showcase selections for Dashboard v3.</p>
-<footer class="dashboard-admin-shell-actions"><span class="dashboard-button">Manage UI v3 Widgets</span></footer></article>`;
+if(v3)return `<article class="dashboard-admin-shell-card" data-admin-shell-card="widgets-v3" data-admin-detail="widgets-v3" data-admin-detail-tab="match-showcase" data-admin-detail-category="team" role="link" tabindex="0" aria-label="Manage UI v4 Widgets">
+<header class="dashboard-admin-shell-card-head"><div><span class="dashboard-admin-shell-eyebrow">Team</span><h3>UI v4 Widgets</h3></div></header>
+<p>Manage widget settings and Match Showcase selections for Dashboard v4.</p>
+<footer class="dashboard-admin-shell-actions"><span class="dashboard-button">Manage UI v4 Widgets</span></footer></article>`;
 return `<article class="dashboard-admin-shell-card" data-admin-shell-card="widgets" data-admin-detail="widgets" data-admin-detail-tab="match-showcase" data-admin-detail-category="team" role="link" tabindex="0" aria-label="Manage widgets">
 <header class="dashboard-admin-shell-card-head"><div><span class="dashboard-admin-shell-eyebrow">Team</span><h3>Widgets</h3></div><span class="dashboard-admin-shell-status is-good">10 modules</span></header>
 <p>Configure the Match Showcase and ten live, embeddable club widgets. Each has a separate tab, preview and iframe HTML.</p>
