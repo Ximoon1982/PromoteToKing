@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+use P2K\EmailAlerts\{Registry,Simulation};
+use P2K\Widgets\RecruitmentRadarGreenReadService as Radar;
 // Reuse the canonical actual SQLite Green reader/registry regression fixture.
 // This is a synthetic reproduction of the seven priority matches' restriction
 // combinations, not recovered production rosters or a live-site test.
