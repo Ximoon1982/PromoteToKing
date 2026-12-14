@@ -56,7 +56,15 @@ final class Auth
         $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
         $read = in_array($method, ['GET','HEAD'], true);
         self::enforceSameOrigin(!$read);
-        if (PreviewIsolation::active() || $username === '' || !self::validAdminSession()) {
+        $cookie = $_COOKIE['P2KTPSESSID'] ?? '';
+        if (PreviewIsolation::active() || $username === '' || session_status() === PHP_SESSION_ACTIVE
+            || !is_string($cookie) || !preg_match('/^[A-Za-z0-9,-]{16,256}$/D',$cookie)) {
+            throw new ApiException('A secured administrator session is required.',401,'ADMIN_SESSION_REQUIRED');
+        }
+        // PHP does not always select the new cookie automatically after
+        // session_write_close() and a change of session namespace.
+        session_id($cookie);
+        if (!self::validAdminSession()) {
             throw new ApiException('A secured administrator session is required.',401,'ADMIN_SESSION_REQUIRED');
         }
         if (!hash_equals(strtolower($username),(string)($_SESSION[self::SESSION_USERNAME] ?? ''))) {

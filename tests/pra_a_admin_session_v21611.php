@@ -16,7 +16,7 @@ try{
  must(OAuthSession::authenticatedUsername(true)==='admin','OAuth identity lost');
  session_id('');$csrf=Auth::createAdminSession('admin');$admin=session_id();session_write_close();$_COOKIE['P2KTPSESSID']=$admin;
  must($oauth!==$admin,'session ID reused');
- function readOAuth():string{session_id('');$u=OAuthSession::authenticatedUsername(true);session_id('');return $u;}
+ function readOAuth():string{session_id((string)$_COOKIE['P2KOAUTH']);$u=OAuthSession::authenticatedUsername(true);session_id('');return $u;}
  must(readOAuth()==='admin','separate OAuth cookie lost');
  must(Auth::requireBrowserAdminForUser('admin')===$csrf,'direct no-referrer GET failed');
  must(session_id()===$admin,'incorrect admin cookie');session_write_close();
@@ -29,5 +29,7 @@ try{
  session_id('');$_SERVER['HTTP_X_P2K_CSRF']=$csrf;must(Auth::requireBrowserAdminForUser('admin')===$csrf,'valid POST rejected');session_write_close();
  session_id('');unset($_COOKIE['P2KTPSESSID']);$_SERVER['HTTP_X_P2K_ADMIN_TOKEN']='fixture-machine-token';$_SERVER['REQUEST_METHOD']='GET';reject(fn()=>Auth::requireBrowserAdminForUser('admin'),'ADMIN_SESSION_REQUIRED');if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
  must(readOAuth()==='admin','OAuth session damaged');
+ must(is_file($tmp.'/runtime/sessions/oauth/sess_'.$oauth),'OAuth file missing');
+ must(is_file($tmp.'/legacy/sess_'.$admin),'Admin file missing');
  echo "PASS real separate OAuth/admin cookies, direct referrerless read, embedded read, identity binding, cross-origin rejection, mandatory POST origin/CSRF, machine token rejection\n";
 }finally{if(session_status()===PHP_SESSION_ACTIVE)session_write_close();cleanup($tmp);}
