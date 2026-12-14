@@ -92,6 +92,7 @@ if(document.body.dataset.ui==='v3')API.searchParams.set('ui','v3');
   }
   const ratingKind=detail=>/960/.test(String(detail?.rules||'').toLowerCase())?'chess960':'classical';
   function demand(match,detail){
+    if(detail?.recruitmentNeed)return detail.recruitmentNeed;
     if(!detail?.verified)return {verified:false,priority:false,count:0,baseline:0};
     const sig=String(match.matchId);
     if(state.needs.has(sig))return state.needs.get(sig);
@@ -135,6 +136,7 @@ if(document.body.dataset.ui==='v3')API.searchParams.set('ui','v3');
   }
 
   function eligible(match,detail){
+    if(detail?.recruitmentNeed && state.username)return detail.recruitmentNeed.eligible===true;
     if(!state.username)return true;
     if(!state.profile||!detail?.verified)return false;
     if(detail.alreadyRegistered||detail.locked===true)return false;
@@ -169,7 +171,7 @@ if(document.body.dataset.ui==='v3')API.searchParams.set('ui','v3');
       const tc=timeControl(info?.timeControl||m.timeControl);
       const attr=range(info);
 
-      const needsText=info?.verified&&need.verified?(need.baseline>0?number(need.baseline)+' short':need.priority?'Lineup improvement needed':'No additional players needed'):'';
+      const needsText=info?.verified&&need.verified?(need.full&&need.strengthen?'Lineup improvement (full team)':need.baseline>0?number(need.baseline)+' short':need.priority?'Lineup improvement needed':'No additional players needed'):'';
       return '<div class="p2kw-entry p2kw-radar-entry"><div class="p2kw-entry-main">'+
         '<strong title="'+enc(m.name||name)+'">'+enc(name)+'</strong>'+
         '<div class="p2kw-radar-meta" title="'+enc(fmtDate(m.startTime)+' · '+(league(m)?'League':'Friendly')+' · '+attr+' · '+timeControl(info?.timeControl||m.timeControl))+'">'+

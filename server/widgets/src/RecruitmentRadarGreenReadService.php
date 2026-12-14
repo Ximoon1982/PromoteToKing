@@ -3,6 +3,7 @@ declare(strict_types=1);
 namespace P2K\Widgets;
 
 use PDO;
+require_once __DIR__.'/RecruitmentNeed.php';
 
 /**
  * DB-only Recruitment Radar. Green's existing CRON owns ALL Chess.com traffic.
@@ -77,14 +78,30 @@ final class RecruitmentRadarGreenReadService
     private static function isLeague(string $name):bool
     {
         if(function_exists('league_codes'))return \league_codes($name)!==[];
-        return (bool)preg_match('/(?:^|[^A-Z0-9])(?:1WL|TCMAC|KOTML|TMCL|WKCL|PCL|CW|WCGC)(?:[^A-Z0-9]|$)/i',$name);
+        return (bool)preg_match('/(?:^|[^A-Z0-9])(?:1WL|TCMAC|KOTML|TMCL|WKCL|PCL|CW)(?:[^A-Z0-9]|$)/i',$name);
     }
 
     public static function catalog(PDO $core,string $club,string $username='',?int $now=null):array
     {
         $username=self::username($username);
         $now=$now??time();
-        return self::assemble($core,$club,self::rows($core,$club,$now,$now+86400*self::MAX_WINDOW_DAYS),$username);
+        $result=self::assemble($core,$club,self::rows($core,$club,$now,$now+86400*self::MAX_WINDOW_DAYS),$username);
+        $player=$username!==''?self::player($core,$username):null;
+        $byId=[];foreach($result['matches'] as $m)$byId[(string)$m['matchId']]=$m;
+        foreach($result['details'] as &$d){
+            $variant=RecruitmentNeed::variant($d);
+            $rating=$player===null?null:($player[$variant==='chess960'?'chess960':'classical']??null);
+            $d['recruitmentNeed']=RecruitmentNeed::evaluate($byId[(string)$d['matchId']],$d,$rating===null?null:(float)$rating,$now,$player!==null);
+        }
+        unset($d);
+        return $result;
+    }
+
+    /** Internal PRA read only. Registration names are never returned by public routes. */
+    public static function privateCatalog(PDO $core,string $club,?int $now=null):array
+    {
+        $now=$now??time();
+        return self::assemble($core,$club,self::rows($core,$club,$now,$now+86400*self::MAX_WINDOW_DAYS),'',true);
     }
 
     /** Legacy route remains DB-only for already cached iframe scripts. */
@@ -99,7 +116,7 @@ final class RecruitmentRadarGreenReadService
         )['details']];
     }
 
-    private static function assemble(PDO $core,string $club,array $records,string $username):array
+    private static function assemble(PDO $core,string $club,array $records,string $username,bool $private=false):array
     {
         $matches=[];$details=[];$rawIds=[];
         foreach($records as $m){
@@ -148,6 +165,7 @@ final class RecruitmentRadarGreenReadService
                 $ours=(int)$row['is_p2k']===1;
                 if($ours){
                     $details[$id]['oursCount']++;
+                    if($private)$details[$id]['registeredNames'][]=strtolower((string)$row['username_key']);
                     if($username!==''&&strtolower((string)$row['username_key'])===strtolower($username)){
                         $details[$id]['alreadyRegistered']=true;
                     }
