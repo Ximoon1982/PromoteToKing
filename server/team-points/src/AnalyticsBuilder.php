@@ -939,7 +939,7 @@ final class AnalyticsBuilder
             CareerProgression::validateMca($events,$players);
             $mcaKeys=[];foreach(AchievementCatalog::all() as $item){$cat=(string)($item['category']??'');if($cat==='live-ranks'||str_starts_with($cat,'mca-'))$mcaKeys[]=(string)$item['key'];}
             $mcaState=[];$undatedUsers=[];
-            foreach($events as $e)if($e['at']===null)$undatedUsers[$e['username_key']]=true;
+            foreach($events as $e)if($e['at']===null&&(float)$e['score']!=0.0)$undatedUsers[$e['username_key']]=true;
             foreach($events as $r){
                 $u=(string)$r['username_key'];if($u==='')continue;
                 if(!isset($mcaState[$u]))$mcaState[$u]=['points'=>0.0,'arenas'=>0,'top10'=>0,'top3'=>0,'firsts'=>0,'best_streak'=>0,'max_wins'=>0,'uncertain'=>isset($undatedUsers[$u])];

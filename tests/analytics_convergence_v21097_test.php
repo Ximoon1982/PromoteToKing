@@ -20,6 +20,6 @@ $must(str_contains($cli,'SELECT GET_LOCK(?,0)'),'Analytics convergence must have
 $cron=$read('server/team-points/bin/install-analytics-convergence-cron.sh');
 $must(str_contains($cron,'/usr/bin/php8.5-cli'),'IONOS versioned PHP CLI must be considered.');
 $must(!str_contains($cron,'command -v php'),'Installer must not fall back to bare php.');
-$must(str_contains($cron,"* * * * * cd"),'Analytics convergence must run every minute.');
+$must(str_contains($cron,"printf '* * * * * %s")&&str_contains($cron,'team-points-analytics-active.sh'),'Analytics convergence must run every minute via the active-release launcher.');
 
 echo "PASS v2.15.0 dedicated mature analytics ownership contract\n";

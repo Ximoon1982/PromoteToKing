@@ -165,7 +165,7 @@
       g.addEventListener("pointerleave",e=>{if(e.pointerType!=="touch"&&document.activeElement!==g)hideNativeChartTip(host)});
       g.addEventListener("focus",atMarker);g.addEventListener("blur",()=>hideNativeChartTip(host));
       g.addEventListener("pointerdown",e=>e.stopPropagation());
-      const dismiss=()=>document.addEventListener("pointerdown",()=>hideNativeChartTip(host),{once:true});
+      const dismiss=()=>document.addEventListener("pointerdown",()=>hideNativeChartTip(host),{once:true,capture:true});
       g.addEventListener("click",e=>{e.stopPropagation();atMarker();dismiss()});
       g.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();atMarker();dismiss()}else if(e.key==="Escape"){e.preventDefault();hideNativeChartTip(host);}});
       svg.appendChild(g);
