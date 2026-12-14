@@ -1,0 +1,62 @@
+name: P2K 2.16.11 PRA-A qualification and installer
+on:
+  push:
+    branches: ['release/v2.16.11']
+    paths: ['tools/build-p2k-v21611-pra-a.py','.github/workflows/p2k-v21611-pra-a.yml','tests/pra_a_v21611.php','tests/pra_a_http_v21611.py','api/emailalerts/**','server/emailalerts/**','assets/css/emailalerts.css']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite,pdo_mysql,sodium
+          coverage: none
+      - name: Syntax, existing widget scope and renderer regressions
+        run: |
+          php -l server/widgets/public/embed.php
+          php -l server/events-showcase/public/embed-card.php
+          php -l server/events-showcase/public/api.php
+          php -l server/events-showcase/src/EventsShowcaseStore.php
+          for file in assets/js/pages/{ui-version-gate,dashboard-v2,dashboard-v3,dashboard-pdr}.js assets/js/admin/{admin-shell,tool-registry,admin-session-controller,widgets-v2153,events-showcase-v2122}.js assets/js/widgets/p2k-embed-v2153.js; do node --check "$file"; done
+          php -l server/team-points/public/opponent-icons.php
+          node --check assets/js/pages/find-match.js
+          node --check assets/js/dashboard/match-assistant.js
+          php -l server/emailalerts/src/Registry.php
+          php -l api/emailalerts/index.php
+          php tests/pra_a_v21611.php
+          python3 tests/pra_a_http_v21611.py
+          php tests/ui_v3_widget_isolation.php
+          node tests/widget_hall_of_fame_v2159.test.cjs
+          node tests/widget_progress_v2159.test.cjs
+      - name: Actual dashboard layout and widget interactions
+        run: |
+          python3 -m pip install playwright
+          if ! command -v google-chrome >/dev/null && ! command -v chromium >/dev/null; then python3 -m playwright install --with-deps chromium; fi
+          python3 tests/pdr_v21610_browser.py
+          python3 tests/pdr_scroll_recommendations_v21610.py
+          python3 tests/pdr_access_v21610.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.16.10-PDR4-installer
+          run-id: 49321442326
+          github-token: ${{ github.token }}
+          path: base
+      - name: Build cumulative package and check actual Release Control upload
+        run: |
+          python3 tools/build-p2k-v21611-pra-a.py base/P2K_2.16.10_PDR_RC_597c379e2772.zip
+          php tests/pyr6_release_zip.php dist/P2K_2.16.11_PRA_A_RC_*.zip
+          (cd dist && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.16.11-PRA-A-installer
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30

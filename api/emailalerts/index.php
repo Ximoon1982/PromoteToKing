@@ -58,7 +58,7 @@ try{
             Auth::enforceSameOrigin();
             OAuthSession::assertCsrf(is_string($_POST['csrf']??null)?$_POST['csrf']:'');
         }
-        OAuthSession::authenticatedUsername(true); // release OAuth lock and restore session runtime
+        if(!hash_equals($user,OAuthSession::authenticatedUsername(true)))notice('Your Chess.com session expired. Please sign in again.',401); // release OAuth lock and restore session runtime
         $adminCsrf='';
         if($admin){
             // Require existing secured P2K admin session AND the same real OAuth identity.
@@ -71,6 +71,7 @@ try{
         }
     }
     $webRoot=(string)(getenv('P2K_PUBLIC_ROOT')?:dirname(__DIR__,2));
+    if(!$preview&&getenv('P2K_PUBLIC_ROUTED')==='1'&&!getenv('P2K_PUBLIC_ROOT'))notice('Physical public root unavailable.',503);
     $diag=$preview?['sqlite'=>extension_loaded('pdo_sqlite'),'sodium'=>extension_loaded('sodium'),'storage_ready'=>false,'enrollment_enabled'=>false,'delivery_enabled'=>false]:Registry::diagnostics($webRoot);
     $store=$diag['storage_ready']?Registry::open($webRoot):null;
     $message='';

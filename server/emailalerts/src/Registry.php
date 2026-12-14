@@ -148,7 +148,8 @@ final class Registry
         $freq=$input['frequency']??null;$cat=$input['category']??null;
         if(!in_array($freq,['daily','weekly','critical'],true)||!in_array($cat,['league','all','friendly'],true))throw new InvalidArgumentException('Select a frequency and match category.');
         $variants=$input['variants']??[];
-        if(!is_array($variants)||array_diff($variants,['standard','chess960'])||!$variants)throw new InvalidArgumentException('Select at least one valid variant.');
+        if(!is_array($variants)||!$variants||count($variants)>2)throw new InvalidArgumentException('Select at least one valid variant.');
+        foreach($variants as $v)if(!in_array($v,['standard','chess960'],true))throw new InvalidArgumentException('Select at least one valid variant.');
         $variants=array_values(array_intersect(['standard','chess960'],$variants));
         $all=($input['all_times']??null)==='1'||($input['all_times']??null)===true;
         $controls=$input['time_controls']??[];
@@ -239,10 +240,10 @@ final class Registry
         $page=max(1,min(100000,$page));$size=max(1,min(100,$size));
         $search=strtolower(trim($search));
         if($search!==''&&!preg_match('/^[a-z0-9_-]{1,80}$/D',$search))throw new InvalidArgumentException('Search by Chess.com username.');
-        $where="club=? AND instr(username,?)>0";
-        $q=$this->db->prepare('SELECT COUNT(*) FROM subscriptions WHERE '.$where);$q->execute([self::CLUB,$search]);$total=(int)$q->fetchColumn();
+        $where="club=? AND (?='' OR instr(username,?)>0)";
+        $q=$this->db->prepare('SELECT COUNT(*) FROM subscriptions WHERE '.$where);$q->execute([self::CLUB,$search,$search]);$total=(int)$q->fetchColumn();
         $q=$this->db->prepare('SELECT '.self::SAFE.' FROM subscriptions WHERE '.$where.' ORDER BY username LIMIT ? OFFSET ?');
-        $q->bindValue(1,self::CLUB);$q->bindValue(2,$search);$q->bindValue(3,$size,PDO::PARAM_INT);$q->bindValue(4,($page-1)*$size,PDO::PARAM_INT);$q->execute();
+        $q->bindValue(1,self::CLUB);$q->bindValue(2,$search);$q->bindValue(3,$search);$q->bindValue(4,$size,PDO::PARAM_INT);$q->bindValue(5,($page-1)*$size,PDO::PARAM_INT);$q->execute();
         return ['rows'=>array_map([self::class,'project'],$q->fetchAll()),'total'=>$total,'page'=>$page,'size'=>$size];
     }
     public function counts():array
