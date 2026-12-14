@@ -73,6 +73,8 @@ final class Simulation
         if(($d['locked']??null)===null)$issues[]='Registration lock status unknown';
         if(($d['minimumPlayers']??null)===null)$issues[]='Minimum team size not established';
         if(($d['maximumPlayers']??null)===null)$issues[]='Maximum team size not established';
+        if((int)($d['maximumPlayers']??0)>0&&(int)($d['minimumPlayers']??0)>(int)$d['maximumPlayers'])$issues[]='Conflicting team size restrictions';
+        if((int)($d['maxRating']??0)>0&&(int)($d['minRating']??0)>(int)$d['maxRating'])$issues[]='Conflicting match rating restrictions';
         if(count($d['oursRatings']??[])!==(int)($d['oursCount']??0)||count($d['opponentRatings']??[])!==(int)($d['opponentCount']??0))$issues[]='Some registered player ratings missing';
         if(!$variant)$issues[]='Chess variant unknown';
         if(!$seconds)$issues[]='Daily time control unknown';

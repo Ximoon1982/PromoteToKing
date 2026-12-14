@@ -50,7 +50,9 @@ class GreenConfig{
     CREATE TABLE p2k_g_matches(match_id INT,web_url TEXT,name TEXT,opponent_name TEXT,opponent_url TEXT,start_epoch INT,rules TEXT,time_control TEXT,max_rating INT,max_rating_state TEXT,last_verified_at TEXT,board_count INT,min_rating INT,min_team_players INT,max_team_players INT,registration_locked INT,club_verified INT,verified_club_slug TEXT,is_void INT,time_class TEXT,index_time_class TEXT,status TEXT,index_bucket TEXT);
     CREATE TABLE p2k_g_match_players(match_id INT,username_key TEXT,is_p2k INT,start_rating INT);
     INSERT INTO p2k_g_matches VALUES(900,'https://www.chess.com/club/matches/900','TCMAC full league','Opponent','',strftime('%s','now')+3600,'chess','86400',1800,'capped',datetime('now'),2,0,2,2,0,1,'promote-to-king',0,'daily','daily','registered','registered');
-    INSERT INTO p2k_g_match_players VALUES(900,'p1',1,1300),(900,'p2',1,1400),(900,'q1',0,1500),(900,'q2',0,1600);");
+    INSERT INTO p2k_g_match_players VALUES(900,'p1',1,1300),(900,'p2',1,1400),(900,'q1',0,1500),(900,'q2',0,1600);
+    INSERT INTO p2k_g_matches VALUES(901,'https://www.chess.com/club/matches/901','TCMAC optional facts unknown','Opponent','',strftime('%s','now')+7200,'chess','86400',1800,'capped',datetime('now'),2,0,NULL,NULL,0,1,'promote-to-king',0,'daily','daily','registered','registered');
+    INSERT INTO p2k_g_match_players VALUES(901,'p1',1,1300),(901,'p2',1,1400),(901,'q1',0,1500),(901,'q2',0,1600);");
   if(($_SERVER['HTTP_X_FIXTURE_RENAMED']??'')==='1')$p->exec("UPDATE p2k_g_players SET username_key='renamed' WHERE chess_player_id='101';INSERT INTO p2k_g_player_aliases VALUES('101','renamed','2020-01-01 00:00:00')");
   if(($_SERVER['HTTP_X_FIXTURE_STALE']??'')==='1')$p->exec("UPDATE p2k_g_state SET last_roster_fetch='2020-01-01 00:00:00'");
   if(($_SERVER['HTTP_X_FIXTURE_LEFT']??'')==='1')$p->exec("UPDATE p2k_g_players SET current_member=0 WHERE username_key='alpha'");
@@ -119,6 +121,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req("alpha",stale=True)[0]==503
         status,body=req("admin","admin","?pra_admin=1&user=%40pid%3A101",{**admin,"action":"simulate","record_key":"@pid:101"})
         assert status==200 and "TCMAC full league" in body and "Lineup improvement (full team)" in body,(status,body[:400])
+        assert "TCMAC optional facts unknown" in body and "Radar candidates awaiting verification" in body and "Minimum team size not established" in body
+        assert "Exclusion reasons and complete Radar comparison" in body and "Radar priority (same snapshot)" in body
+        assert "1 qualifying match(es); 1 Radar candidate(s) awaiting verification" in body
+        assert data["email"] not in body
         status,body=req("renamed",renamed=True)
         assert status==200 and "Replace saved email address" in body and "Pending verification" in body
         assert "renamed — subscription history" in req("admin","admin","?pra_admin=1&user=%40pid%3A101")[1]

@@ -35,7 +35,7 @@ try{
  ok(Identity::sessionId(['oauth_claims'=>['user_id'=>123]])==='123','session ID');
  fails(fn()=>Identity::sessionId(['oauth_claims'=>['user_id'=>123],'oauth_profile'=>['player_id'=>124]]));
  $m=['category'=>'league','startTime'=>time()+3600];
- $d=['verified'=>true,'locked'=>false,'minRating'=>0,'maxRating'=>1800,'maximumPlayers'=>2,'minimumPlayers'=>2,'oursCount'=>2,'oursRatings'=>[1400,1300],'opponentRatings'=>[1600,1500]];
+ $d=['verified'=>true,'locked'=>false,'rules'=>'chess','minRating'=>0,'maxRating'=>1800,'maximumPlayers'=>2,'minimumPlayers'=>2,'oursCount'=>2,'oursRatings'=>[1400,1300],'opponentRatings'=>[1600,1500]];
  $n=RecruitmentNeed::evaluate($m,$d,1750,time(),true);ok($n['priority']&&$n['full']&&$n['strengthen']&&$n['gain']>0,'full league improvement');
  ok(!RecruitmentNeed::evaluate($m,$d,1200,time(),true)['priority'],'lower reserve recommended');
  ok(!RecruitmentNeed::evaluate($m,$d,1900,time(),true)['eligible'],'rating cap');

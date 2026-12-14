@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Cumulative PRA-A4 membership correction from the exact qualified 2.16.11 installer."""
+"""Cumulative PRA-B2 competitive relevance and diagnostic correction from the exact qualified 2.16.11 installer."""
 import hashlib,json,subprocess,sys,zipfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-BASE="f5bb85c8874782d706ba4f911f7891527722131e"
-BASE_SHA="ec5bad8ee09d6207c0ebf05dd96af6133f9102a0c9652d9bec50cee3ca416c14"
-OVERLAY=("api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","assets/js/widgets/p2k-recruitment-radar-v2159.js","server/widgets/public/embed.php","assets/js/pages/emailalerts-timezone.js",)
+BASE="831e9fec4ad4866c9dbc80514e2e048cb1d84823"
+BASE_SHA="1425fd7f247ec3eaed980606e93e0bf9ba7de88cde7de040646f6a365490971e"
+OVERLAY=("api/emailalerts/index.php","server/emailalerts/src/Simulation.php","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/GreenRepository.php","assets/js/widgets/p2k-recruitment-radar-v2159.js","server/widgets/public/embed.php","assets/css/emailalerts.css",)
 def sha(b):return hashlib.sha256(b).hexdigest()
 def main():
     source=Path(sys.argv[1])
@@ -30,7 +30,7 @@ def main():
             (paths if manifest=="CANDIDATE_PAYLOAD.sha256" else recovery).add(path)
     assert not set(OVERLAY)&recovery
     for p in OVERLAY:files["payload/"+p]=(ROOT/p).read_bytes();paths.add(p)
-    key=f"p2k-2.16.11-{head[:12]}-{sha((head+'|pra-b').encode())[:16]}"
+    key=f"p2k-2.16.11-{head[:12]}-{sha((head+'|pra-b2').encode())[:16]}"
     ui=files["payload/ui-v2.html"];assert old["cache_key"].encode() in ui
     ui=ui.replace(old["cache_key"].encode(),key.encode())
     import re
@@ -54,11 +54,11 @@ def main():
     files["payload/VERSION"]=b"2.16.11\n"
     manifest="".join(sha(files["payload/"+p])+"  ./"+p+"\n" for p in sorted(paths)).encode()
     files["CANDIDATE_PAYLOAD.sha256"]=manifest
-    meta={**old,"version":"2.16.11","source_head":head,"cache_key":key,"build_id":"p2k-pra-b-"+head[:12],"qualification_workflow":"p2k-v21611-pra-a.yml","payload_manifest_sha256":sha(manifest),"accepted_public_builds":[{"version":"2.16.11","source_head":BASE}]+old["accepted_public_builds"]}
+    meta={**old,"version":"2.16.11","source_head":head,"cache_key":key,"build_id":"p2k-pra-b2-"+head[:12],"qualification_workflow":"p2k-v21611-pra-a.yml","payload_manifest_sha256":sha(manifest),"accepted_public_builds":[{"version":"2.16.11","source_head":BASE}]+old["accepted_public_builds"]}
     files["CANDIDATE_RELEASE.json"]=(json.dumps(meta,indent=2)+"\n").encode()
-    files["README.txt"]+=b"\n"+(ROOT/"docs/v21611-pra-b.md").read_bytes()
+    files["README.txt"]+=b"\n"+(ROOT/"docs/v21611-pra-b2.md").read_bytes()
     out=ROOT/"dist";out.mkdir(exist_ok=True)
-    label="P2K_2.16.11_PRA_B_RC";archive=out/(label+"_"+head[:12]+".zip")
+    label="P2K_2.16.11_PRA_B2_RC";archive=out/(label+"_"+head[:12]+".zip")
     with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED,compresslevel=9) as z:
         for path,data in sorted(files.items()):z.writestr(label+"/"+path,data)
     with zipfile.ZipFile(archive) as z:assert z.testzip() is None

@@ -141,7 +141,7 @@ final class RecruitmentRadarGreenReadService
                 'maxRating'=>$m['max_rating']===null?null:(int)$m['max_rating'],
                 'maxRatingState'=>$maxState,
                 'minRatingKnown'=>true, // Chess.com omits minimum when the floor is 0.
-                'maxRatingKnown'=>in_array($maxState,['capped','open'],true)||($m['max_rating']!==null&&(int)$m['max_rating']>0),
+                'maxRatingKnown'=>$maxState==='open'?((int)($m['max_rating']??0)<=0):((int)($m['max_rating']??0)>0),
                 'minimumPlayers'=>$m['min_team_players']===null?null:(int)$m['min_team_players'],
                 'maximumPlayers'=>$m['max_team_players']===null?null:(int)$m['max_team_players'],
                 'locked'=>$m['registration_locked']===null?null:((int)$m['registration_locked']===1),
