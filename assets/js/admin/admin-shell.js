@@ -26,6 +26,7 @@ const ADMIN_DETAIL_DEFS = {
     depth: { title:"Team Depth", tabs:[{key:"depth",label:"Team depth",src:"ClubIntelligence.html?embedded=1&tab=depth&release=2.10.6.14"}]},
     chronology: { title:"Member chronology", tabs:[{key:"chronology",label:"Chronology",src:"TeamPointsAdmin.html?embedded=1&tab=members&release=2.10.6.14"}]},
     aliases: { title:"Aliases & name changes", tabs:[{key:"aliases",label:"Aliases & name changes",src:"ClubIntelligence.html?embedded=1&tab=aliases&release=2.10.6.14"}]},
+    "email-alerts": { title:"Personal Recruitment Alerts", tabs:[{key:"subscribers",label:"Subscribers and settings",src:"api/emailalerts/index.php?admin=1"}]},
     recruitment: { title:"Recruitment", tabs:[{key:"recruitment",label:"Recruitment",src:"RecruitmentAdmin.html?view=admin&adminCategory=members&adminDetail=recruitment&embedded=1&release=2.11.0-r6"}]}
   },
   team: {
@@ -168,6 +169,7 @@ members: [
   adminShellCard({key:"depth",category:"members",eyebrow:"Members",title:"Team Depth",description:"Current rating-band depth, activity and availability coverage.",metrics:[{label:"Current members",id:"adminShellDepthMembers"},{label:"Active ≤30d",id:"adminShellDepthActive"},{label:"Rating coverage",id:"adminShellDepthRatings"}],source:"Club Intelligence · Green Core/Analytics",links:[{label:"Open team depth",tab:"depth"}]}),
   adminShellCard({key:"chronology",category:"members",eyebrow:"Members",title:"Chronology",description:"Join, leave and name-change chronology from the authoritative Green member lifecycle.",metrics:[{label:"Observed members",id:"adminShellChronMembers"},{label:"Lifecycle events",id:"adminShellChronEvents"},{label:"Pending checks",id:"adminShellChronPending"}],source:"Green member lifecycle",links:[{label:"Open chronology",tab:"chronology"}]}),
   adminShellCard({key:"aliases",category:"members",eyebrow:"Members",title:"Aliases & name changes",description:"Canonical identity mappings, possible renames and review state.",metrics:[{label:"Known names",id:"adminShellAliasMappings"},{label:"Review queue",id:"adminShellAliasReview"},{label:"Confirmed",id:"adminShellAliasConfirmed"}],source:"MIAC identity graph",links:[{label:"Open aliases",tab:"aliases"}]}),
+  adminShellCard({key:"email-alerts",category:"members",eyebrow:"Members",title:"Personal Recruitment Alerts",description:"Manage pilot enrollment, subscriber preferences and subscription history. Email addresses are never displayed.",source:"Private PRA registry · Delivery disabled",links:[{label:"Open Recruitment Alerts",tab:"subscribers"}]}),
   adminShellCard({key:"recruitment",category:"members",eyebrow:"Members",title:"Recruitment",description:"Maintain the candidate pool and evaluate prospective members against Daily activity, reliability and membership criteria.",metrics:[{label:"Candidates",id:"adminRecruitmentCandidates"},{label:"Checked",id:"adminRecruitmentChecked"},{label:"Selected",id:"adminRecruitmentSelected"}],source:"Green Core + Chess.com OAuth",links:[{label:"Open Recruitment",tab:"recruitment"}]})
 ],
 team: [

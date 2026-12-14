@@ -1,0 +1,178 @@
+<?php
+declare(strict_types=1);
+require_once dirname(__DIR__,2).'/server/team-points/src/bootstrap.php';
+require_once dirname(__DIR__,2).'/server/emailalerts/src/Registry.php';
+use P2K\EmailAlerts\Registry;
+use P2K\TeamPoints\{ApiException,Auth,OAuthSession,PreviewIsolation,Database};
+header('Content-Type: text/html; charset=utf-8');
+header('Cache-Control: no-store, private, max-age=0');
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: same-origin');
+header("Content-Security-Policy: default-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'self'; base-uri 'none'");
+ini_set('display_errors','0');
+function h(mixed $v):string{return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
+function url(array $q=[]):string{return '/api/emailalerts/'.($q?'?'.http_build_query($q,'','&',PHP_QUERY_RFC3986):'');}
+function pageStart(string $title):void{
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.11-pra-a1"></head><body><main><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
+}
+function finish():never{echo '</main></body></html>';exit;}
+function notice(string $message,int $status=200):never{http_response_code($status);pageStart('Personal Recruitment Alerts');echo '<p class="notice">'.h($message).'</p><p><a href="/">Return to dashboard</a></p>';finish();}
+function member(string $user):bool{
+    $q=Database::core()->prepare('SELECT current_member FROM p2k_g_players WHERE username_key=? LIMIT 1');
+    $q->execute([$user]);return (int)$q->fetchColumn()===1;
+}
+function formToken(string $csrf,string $adminCsrf=''):void{
+    echo '<input type="hidden" name="csrf" value="'.h($csrf).'">';
+    if($adminCsrf!=='')echo '<input type="hidden" name="admin_csrf" value="'.h($adminCsrf).'">';
+}
+function labelStatus(string $s):string{return match($s){'pending_verification'=>'Pending verification','unsubscribed'=>'Unsubscribed','active'=>'Active',default=>$s};}
+function prefText(array $p):string{
+    return ucfirst($p['frequency']).($p['critical']&&$p['frequency']!=='critical'?' + critical calls':'').' · '.match($p['category']){'league'=>'League only','friendly'=>'Friendly only',default=>'League and friendly'}.' · '.implode(' / ',array_map(static fn($v)=>$v==='chess960'?'Chess960':'Standard',$p['variants'])).' · '.($p['all_times']?'All time controls':implode(', ',$p['time_controls']).' d/m').' · '.($p['timezone']?:'UTC');
+}
+function radio(string $name,string $value,string $label,string $current):void{
+    echo '<label class="choice"><input type="radio" name="'.h($name).'" value="'.h($value).'"'.($value===$current?' checked':'').'> '.h($label).'</label>';
+}
+function check(string $name,string $value,string $label,bool $checked):void{
+    echo '<label class="choice"><input type="checkbox" name="'.h($name).'" value="'.h($value).'"'.($checked?' checked':'').'> '.h($label).'</label>';
+}
+$admin=($_GET['admin']??'')==='1';$post=($_SERVER['REQUEST_METHOD']??'GET')==='POST';$preview=PreviewIsolation::active();
+if(!in_array($_SERVER['REQUEST_METHOD']??'GET',['GET','POST'],true))notice('Method not allowed.',405);
+try{
+    if($preview){
+        if($post)notice('Candidate preview is read-only. No subscription changes or storage initialization are allowed.',403);
+        $user=Registry::username(PreviewIsolation::username());
+        if($admin&&!PreviewIsolation::adminReadAuthorized())notice('Administrator authorization required.',403);
+        $csrf='';$adminCsrf='';
+    }else{
+        // Real server-side OAuth only; never trust display-name or simulated OAuth.
+        $user=OAuthSession::authenticatedUsername(false);
+        if($user===''){
+            if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+            http_response_code(401);pageStart('Personal Recruitment Alerts');
+            echo '<p>Sign in with Chess.com to access your subscription.</p><a class="button" href="/server/team-points/public/oauth.php?action=login&amp;return='.h(rawurlencode(url($admin?['admin'=>'1']:[]))).'">Sign in with Chess.com</a>';
+            finish();
+        }
+        $user=Registry::username($user);
+        $csrf=(string)($_SESSION['oauth_csrf']??'');
+        if($post){
+            Auth::enforceSameOrigin();
+            OAuthSession::assertCsrf(is_string($_POST['csrf']??null)?$_POST['csrf']:'');
+        }
+        OAuthSession::authenticatedUsername(true); // release OAuth lock and restore session runtime
+        $adminCsrf='';
+        if($admin){
+            // Require existing secured P2K admin session AND the same real OAuth identity.
+            // Legacy machine tokens must not grant access to this registry.
+            if($post)$_SERVER['HTTP_X_P2K_CSRF']=is_string($_POST['admin_csrf']??null)?$_POST['admin_csrf']:'';
+            Auth::requireAdmin();
+            if(session_status()!==PHP_SESSION_ACTIVE||!hash_equals($user,(string)($_SESSION['p2k_tp_admin_username']??'')))notice('Open Administration using your authenticated Chess.com administrator account.',403);
+            $adminCsrf=(string)($_SESSION['p2k_tp_csrf']??'');
+            session_write_close();
+        }
+    }
+    $webRoot=(string)(getenv('P2K_PUBLIC_ROOT')?:dirname(__DIR__,2));
+    $diag=$preview?['sqlite'=>extension_loaded('pdo_sqlite'),'sodium'=>extension_loaded('sodium'),'storage_ready'=>false,'enrollment_enabled'=>false,'delivery_enabled'=>false]:Registry::diagnostics($webRoot);
+    $store=$diag['storage_ready']?Registry::open($webRoot):null;
+    $message='';
+    if($post){
+        try{
+            $action=$_POST['action']??'';
+            if($admin){
+                if($action==='initialize'){$store=Registry::initialize($webRoot);$message='Private storage initialized. Enrollment remains paused.';}
+                elseif($action==='enrollment'&&$store){$store->setEnrollment(($_POST['enabled']??'')==='1',$user);$message='Enrollment settings saved.';}
+                else throw new InvalidArgumentException('Unknown administrative action or storage unavailable.');
+                $diag=Registry::diagnostics($webRoot);
+            }else{
+                if(!$store)throw new InvalidArgumentException('Subscriptions are not open yet.');
+                if($action==='unsubscribe'){$store->unsubscribe($user);$message='You have unsubscribed. Your stored email address has been removed.';}
+                elseif($action==='save'){
+                    if(!member($user))throw new InvalidArgumentException('Current Promote to King membership is required.');
+                    $store->save($user,$_POST);$message='Preferences saved. Your subscription is pending email verification; no emails are being sent in this release.';
+                }else throw new InvalidArgumentException('Unknown subscription action.');
+            }
+        }catch(InvalidArgumentException $e){http_response_code(400);$message=$e->getMessage();}
+        catch(\Throwable){http_response_code(503);$message='Unable to complete this operation. Check the private storage and Green database diagnostics; no email was sent.';}
+    }
+    if($admin){
+        pageStart('Recruitment Alerts — Administration');
+        echo '<p><a href="'.h(url()).'">Member subscription page</a> · <a href="/?ui=v3&amp;page=administration">Return to Administration</a></p>';
+        if($preview)echo '<p class="notice">Candidate preview: isolated read-only display. Production registry and key are not accessed.</p>';
+        if($message!=='')echo '<p class="notice" role="status">'.h($message).'</p>';
+        echo '<section><h2>Service status</h2><dl><dt>Private storage</dt><dd>'.($diag['storage_ready']?'Ready':'Not initialized').'</dd><dt>PDO SQLite</dt><dd>'.($diag['sqlite']?'Available':'Unavailable').'</dd><dt>Sodium encryption</dt><dd>'.($diag['sodium']?'Available':'Unavailable').'</dd><dt>Enrollment</dt><dd>'.($diag['enrollment_enabled']?'Open':'Paused').'</dd><dt>Email delivery</dt><dd>Disabled — PRA-A has no mail transport</dd></dl>';
+        if(!$preview){
+            if(!$store){
+                echo '<p>Initialize private storage outside the public web root. The encryption key is generated on the host and never shown.</p>';
+                if(isset($diag['storage_error']))echo '<p class="notice">Storage or key unavailable. Do not delete or regenerate existing keys; check permissions and PHP extensions.</p>';
+                echo '<form method="post" action="'.h(url(['admin'=>'1'])).'">';formToken($csrf,$adminCsrf);
+                echo '<button name="action" value="initialize">Initialize private storage</button></form>';
+            }else{
+                echo '<form method="post" action="'.h(url(['admin'=>'1'])).'">';formToken($csrf,$adminCsrf);
+                echo '<input type="hidden" name="enabled" value="'.($diag['enrollment_enabled']?'0':'1').'"><button name="action" value="enrollment">'.($diag['enrollment_enabled']?'Pause enrollment':'Open pilot enrollment').'</button></form><p>Opening enrollment saves consent and preferences only. Verification and delivery are not implemented yet.</p>';
+            }
+        }
+        echo '</section><section><h2>Subscriber registry</h2><p>No email addresses, ciphertext, keys or address hashes are exposed by this interface.</p>';
+        if(!$store){echo '<p>No registry data available.</p></section>';finish();}
+        $counts=$store->counts();
+        echo '<div class="stats"><div><strong>'.h($counts['pending_verification']).'</strong>Pending verification</div><div><strong>'.h($counts['active']).'</strong>Active</div><div><strong>'.h($counts['unsubscribed']).'</strong>Unsubscribed</div></div>';
+        $search=is_string($_GET['q']??null)?$_GET['q']:'';$page=max(1,(int)($_GET['page']??1));
+        $listing=$store->list($search,$page);
+        echo '<form class="search" method="get" action="/api/emailalerts/"><input type="hidden" name="admin" value="1"><label>Chess.com username <input name="q" value="'.h($search).'" maxlength="80"></label><button>Search</button></form><p>'.h($listing['total']).' matching subscribers</p><div class="scroll"><table><thead><tr><th>Username</th><th>Status</th><th>Preferences</th><th>Updated (UTC)</th></tr></thead><tbody>';
+        foreach($listing['rows'] as $row)echo '<tr><td><a href="'.h(url(['admin'=>'1','q'=>$search,'page'=>$page,'user'=>$row['username']])).'">'.h($row['username']).'</a></td><td>'.h(labelStatus($row['status'])).'</td><td>'.h(prefText($row['preferences'])).'</td><td>'.h($row['updated_at']).'</td></tr>';
+        echo '</tbody></table></div><nav>';
+        if($page>1)echo '<a href="'.h(url(['admin'=>'1','q'=>$search,'page'=>$page-1])).'">Previous</a> ';
+        if($page*$listing['size']<$listing['total'])echo '<a href="'.h(url(['admin'=>'1','q'=>$search,'page'=>$page+1])).'">Next</a>';
+        echo '</nav></section>';
+        if(is_string($_GET['user']??null)&&$_GET['user']!==''){
+            $row=$store->own($_GET['user']);
+            if($row){
+                echo '<section><h2>'.h($row['username']).' — subscription history</h2><p>'.h(prefText($row['preferences'])).'</p><p>Consent: '.h($row['consent_version']).' · '.h($row['consented_at']).' UTC</p>';
+                $hp=max(1,(int)($_GET['history_page']??1));$events=$store->history($row['username'],$hp);
+                foreach($events as $event){
+                    echo '<article class="event"><strong>'.h(str_replace('_',' ',$event['kind'])).'</strong><p>'.h($event['at']).' · '.h($event['actor']).'</p>';
+                    foreach(['before'=>'Before','after'=>'After'] as $key=>$label){$v=$event[$key];if($v)echo '<p><b>'.h($label).':</b> '.h(labelStatus($v['status'])).' · '.h(prefText($v['preferences'])).'</p>';}
+                    echo '</article>';
+                }
+                if($hp>1)echo '<a href="'.h(url(['admin'=>'1','user'=>$row['username'],'history_page'=>$hp-1])).'">Newer events</a> ';
+                if(count($events)===50)echo '<a href="'.h(url(['admin'=>'1','user'=>$row['username'],'history_page'=>$hp+1])).'">Older events</a>';
+                echo '</section>';
+            }
+        }
+        finish();
+    }
+    $own=$store?$store->own($user):null;
+    $p=$own['preferences']??Registry::defaults();
+    pageStart('Personal Recruitment Alerts');
+    echo '<p>Signed in as <strong>'.h($user).'</strong> · <a href="/">Return to dashboard</a></p>';
+    echo '<p class="notice">Pilot preparation. Save your preferences now when enrollment is open. No confirmation or recruitment emails are sent by this release; all subscriptions remain pending verification.</p>';
+    if($preview)echo '<p class="notice">Candidate preview: no access to the production registry and no writes.</p>';
+    if($message!=='')echo '<p class="notice" role="status">'.h($message).'</p>';
+    if($own)echo '<p>Status: <strong>'.h(labelStatus($own['status'])).'</strong></p>';
+    $canSave=false;
+    if(!$preview&&$diag['enrollment_enabled']){
+        try{$canSave=member($user);if(!$canSave)echo '<p>Subscription enrollment is available to current Promote to King members.</p>';}
+        catch(\Throwable){echo '<p>Membership verification is temporarily unavailable. Please retry later.</p>';}
+    }elseif(!$preview)echo '<p>Enrollment is currently paused.</p>';
+    echo '<form method="post" action="/api/emailalerts/" autocomplete="off">';formToken($csrf);
+    echo '<input type="hidden" name="revision" value="'.h($own['revision']??0).'"><fieldset'.($canSave?'':' disabled').'><legend>Notification preferences</legend><h2>Reporting frequency</h2>';
+    foreach(['daily'=>'Daily digest','weekly'=>'Weekly digest','critical'=>'Administrator-triggered critical calls only'] as $v=>$label)radio('frequency',$v,$label,$p['frequency']);
+    check('critical','1','Also receive administrator-triggered critical calls with daily or weekly digests',$p['critical']);
+    echo '<h2>Match categories</h2>';
+    foreach(['league'=>'League only','all'=>'League and friendly','friendly'=>'Friendly only'] as $v=>$label)radio('category',$v,$label,$p['category']);
+    echo '<h2>Chess variants</h2>';check('variants[]','standard','Standard',in_array('standard',$p['variants'],true));check('variants[]','chess960','Chess960',in_array('chess960',$p['variants'],true));
+    echo '<h2>Time controls</h2>';check('all_times','1','All Daily time controls',$p['all_times']);
+    echo '<div class="choices">';foreach(Registry::CONTROLS as $t)check('time_controls[]',(string)$t,$t.($t===1?' day':' days').'/move',in_array($t,$p['time_controls'],true));echo '</div><p class="muted">Uncheck all time controls to use only your selection.</p>';
+    echo '<h2>Time zone</h2><label>Preferred time zone<select name="timezone"><option value="">No preference — UTC</option>';
+    foreach(DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC) as $tz)echo '<option value="'.h($tz).'"'.($p['timezone']===$tz?' selected':'').'>'.h($tz).'</option>';
+    echo '</select></label><p class="muted">Match times in future emails will use this time zone, including daylight-saving changes.</p>';
+    echo '<h2>Email address</h2><label>'.(($own['email_set']??false)?'Replace saved email address (leave blank to keep it)':'Email address').'<input type="email" name="email" maxlength="254" autocomplete="off"'.(($own['email_set']??false)?'':' required').'></label>';
+    echo '<p class="privacy"><strong>Privacy:</strong> Your email address is stored using authenticated encryption and is never displayed to club administrators. Only the future delivery process needs to decrypt it. Authorized server operators and the mail provider may have technical access. Your username, preferences, consent and subscription change history are visible to authorized club administrators. You can unsubscribe at any time.</p>';
+    check('consent','1','I consent to storing my address and preferences for the requested recruitment emails.',false);
+    echo '<button name="action" value="save">Save subscription preferences</button></fieldset></form>';
+    if($own&&$own['status']!=='unsubscribed'&&!$preview){
+        echo '<section><h2>Unsubscribe</h2><p>Stop future recruitment notifications and remove your stored address. The non-email subscription history is retained.</p><form method="post" action="/api/emailalerts/">';formToken($csrf);
+        echo '<button class="secondary" name="action" value="unsubscribe">Unsubscribe and remove email</button></form></section>';
+    }
+    finish();
+}catch(ApiException $e){notice('A secured Chess.com session is required for this action. Return to the dashboard and sign in again.',$e->httpStatus);}
+catch(InvalidArgumentException $e){notice($e->getMessage(),400);}
+catch(\Throwable){notice('Recruitment Alerts are temporarily unavailable. No email was sent.',503);}
