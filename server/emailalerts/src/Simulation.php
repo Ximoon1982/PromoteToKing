@@ -69,12 +69,12 @@ final class Simulation
         if($ts===null||$ts>$now+60)$issues[]='Match verification time unavailable';
         elseif($ts<$now-self::MATCH_MAX_AGE)$issues[]='Match snapshot older than 24 hours';
         if(empty($d['verified'])||empty($d['rosterComplete']))$issues[]='Unverified or incomplete roster snapshot';
-        if(empty($d['maxRatingKnown']))$issues[]='Rating ceiling unknown';
+        // Optional restrictions use the established Radar defaults. Historical
+        // rating-cap provenance does not determine recruitment eligibility.
         if(($d['locked']??null)===null)$issues[]='Registration lock status unknown';
-        if(($d['minimumPlayers']??null)===null)$issues[]='Minimum team size not established';
-        if(($d['maximumPlayers']??null)===null)$issues[]='Maximum team size not established';
-        if((int)($d['maximumPlayers']??0)>0&&(int)($d['minimumPlayers']??0)>(int)$d['maximumPlayers'])$issues[]='Conflicting team size restrictions';
-        if((int)($d['maxRating']??0)>0&&(int)($d['minRating']??0)>(int)$d['maxRating'])$issues[]='Conflicting match rating restrictions';
+        $limits=RecruitmentNeed::limits($d);
+        if($limits['maximumPlayers']>0&&$limits['minimumPlayers']>$limits['maximumPlayers'])$issues[]='Conflicting team size restrictions';
+        if($limits['maxRating']>0&&$limits['minRating']>$limits['maxRating'])$issues[]='Conflicting match rating restrictions';
         if(count($d['oursRatings']??[])!==(int)($d['oursCount']??0)||count($d['opponentRatings']??[])!==(int)($d['opponentCount']??0))$issues[]='Some registered player ratings missing';
         if(!$variant)$issues[]='Chess variant unknown';
         if(!$seconds)$issues[]='Daily time control unknown';
@@ -113,6 +113,7 @@ final class Simulation
             $radarPriority=$need['priority'];
             if($radarPriority)$counts['radar_priority']++;
             $variant=RecruitmentNeed::variant($d);
+            $limits=RecruitmentNeed::limits($d);
             $seconds=RecruitmentNeed::seconds($d['timeControl']??null);
             $ts=self::timestamp($d['lastVerifiedAt']??null);
             $age=$ts===null?null:max(0,$now-$ts);
@@ -150,8 +151,11 @@ final class Simulation
                 'matchId'=>$m['matchId'],'name'=>$m['name'],'url'=>$m['url'],'localTime'=>$entry['localTime'],
                 'category'=>$m['category'],'variant'=>$variant??'Unknown','timeControl'=>$seconds===null?'Unknown':($seconds/86400).' d/m',
                 'rating'=>$variant===null?null:($identity[$variant==='chess960'?'chess960':'classical']??null),
-                'ratingRange'=>(int)($d['minRating']??0).'–'.(empty($d['maxRatingKnown'])?'unknown':((int)($d['maxRating']??0)>0?(string)$d['maxRating']:'open')),
-                'minimumPlayers'=>$d['minimumPlayers']??null,'maximumPlayers'=>$d['maximumPlayers']??null,
+                'ratingRange'=>$limits['minRating'].'–'.($limits['maxRating']>0?(string)$limits['maxRating']:'open'),
+                'minimumPlayers'=>$limits['minimumPlayers'],'maximumPlayers'=>$limits['maximumPlayers'],
+                'defaultOpenRating'=>$limits['maxRating']===0&&empty($d['maxRatingKnown']),
+                'defaultMinimumPlayers'=>($d['minimumPlayers']??null)===null,
+                'defaultUnlimitedPlayers'=>($d['maximumPlayers']??null)===null,
                 'oursCount'=>(int)($d['oursCount']??0),'opponentCount'=>(int)($d['opponentCount']??0),
                 'radarPriority'=>$radarPriority,'state'=>$state,'reasons'=>$reasons,'radarReason'=>$reason,
                 'lastVerifiedAt'=>$ts===null?'Unknown':gmdate('Y-m-d H:i:s',$ts).' UTC','ageSeconds'=>$age,'refreshOverdue'=>$overdue,

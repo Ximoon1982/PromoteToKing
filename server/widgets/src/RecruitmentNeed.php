@@ -117,15 +117,28 @@ final class RecruitmentNeed
         }
         return $out;
     }
+    /** Recruitment defaults, independent of historical statistical provenance.
+     * Zero means no restriction. An absent upper limit is not missing evidence
+     * for recruitment. Preserve every positive explicit restriction.
+     */
+    public static function limits(array $d):array
+    {
+        $limits=[];
+        foreach(['minRating','maxRating','minimumPlayers','maximumPlayers'] as $key){
+            $limits[$key]=max(0,(int)($d[$key]??0));
+        }
+        return $limits;
+    }
     public static function evaluate(array $m,array $d,?float $rating,int $now,bool $personal=false):array
     {
         $out=['verified'=>false,'priority'=>false,'eligible'=>false,'count'=>0,'baseline'=>0,'score'=>0,'below'=>false,'strengthen'=>false,'full'=>false,'gain'=>0.0,'reason'=>'Unverified match','reasonCode'=>'unverified_match','shortageFit'=>false,'fitMode'=>'none','projectedOpponent'=>0];
         if(empty($d['verified']))return $out;
         $out['verified']=true;
         if(($d['locked']??null)===true)return array_replace($out,['reason'=>'Registration locked','reasonCode'=>'registration_locked']);
-        $min=max(0,(int)($d['minRating']??0));$cap=(int)($d['maxRating']??0);
-        $maximum=(int)($d['maximumPlayers']??0);$maximum=$maximum>0?$maximum:PHP_INT_MAX;
-        $minimum=max(0,(int)($d['minimumPlayers']??0));
+        $limits=self::limits($d);
+        $min=$limits['minRating'];$cap=$limits['maxRating'];
+        $maximum=$limits['maximumPlayers']?:PHP_INT_MAX;
+        $minimum=$limits['minimumPlayers'];
         $filter=static function($values)use($min,$cap){
             $out=[];foreach(is_array($values)?$values:[] as $r)if(is_numeric($r)&&is_finite((float)$r)&&$r>0&&$r>=$min&&(!$cap||$r<=$cap))$out[]=(float)$r;
             rsort($out,SORT_NUMERIC);return $out;

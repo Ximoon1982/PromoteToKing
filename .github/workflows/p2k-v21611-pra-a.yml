@@ -1,8 +1,8 @@
-name: P2K 2.16.11 PRA-B2 qualification and installer
+name: P2K 2.16.11 PRA-B3 qualification and installer
 on:
   push:
     branches: ['release/v2.16.11']
-    paths: ['tools/build-p2k-v21611-pra-a.py','.github/workflows/p2k-v21611-pra-a.yml','tests/pra_a_v21611.php','tests/pra_a_http_v21611.py','api/emailalerts/**','server/emailalerts/**','assets/css/emailalerts.css','assets/js/pages/emailalerts-frame.js','tests/pra_a_scroll_v21611.py','tests/pra_a_admin_session_v21611.php','server/team-points/src/Auth.php','assets/js/admin/admin-shell.js','assets/js/pages/emailalerts-reconnect.js','tests/pra_b_v21611.php','tests/pra_b2_v21611.php','server/widgets/src/RecruitmentNeed.php','server/widgets/src/RecruitmentRadarGreenReadService.php','server/team-points-green/src/GreenRepository.php','assets/js/widgets/p2k-recruitment-radar-v2159.js','server/widgets/public/embed.php']
+    paths: ['tools/build-p2k-v21611-pra-a.py','.github/workflows/p2k-v21611-pra-a.yml','tests/pra_a_v21611.php','tests/pra_a_http_v21611.py','api/emailalerts/**','server/emailalerts/**','assets/css/emailalerts.css','assets/js/pages/emailalerts-frame.js','tests/pra_a_scroll_v21611.py','tests/pra_a_admin_session_v21611.php','server/team-points/src/Auth.php','assets/js/admin/admin-shell.js','assets/js/pages/emailalerts-reconnect.js','tests/pra_b_v21611.php','tests/pra_b2_v21611.php','tests/pra_b3_v21611.php','server/widgets/src/RecruitmentNeed.php','server/widgets/src/RecruitmentRadarGreenReadService.php','server/team-points-green/src/GreenRepository.php','assets/js/widgets/p2k-recruitment-radar-v2159.js','server/widgets/public/embed.php']
 permissions:
   contents: read
   actions: read
@@ -41,7 +41,7 @@ jobs:
           php -l server/team-points-green/src/GreenRepository.php
           php -l server/widgets/src/RecruitmentNeed.php
           php -l server/emailalerts/src/Simulation.php
-          php tests/pra_b2_v21611.php
+          php tests/pra_b3_v21611.php
           php tests/test_v2159_recruitment_radar.php
           php tests/test_v2159_green_radar_rivalry.php
           node tests/widget_recruitment_radar_v2159.test.cjs
@@ -61,18 +61,18 @@ jobs:
           python3 tests/pra_a_scroll_v21611.py
       - uses: actions/download-artifact@v4
         with:
-          name: P2K-2.16.11-PRA-B-installer
-          run-id: 49417674921
+          name: P2K-2.16.11-PRA-B2-installer
+          run-id: 49422371343
           github-token: ${{ github.token }}
           path: base
       - name: Build cumulative package and check actual Release Control upload
         run: |
-          python3 tools/build-p2k-v21611-pra-a.py base/P2K_2.16.11_PRA_B_RC_831e9fec4ad4.zip
-          php tests/pyr6_release_zip.php dist/P2K_2.16.11_PRA_B2_RC_*.zip
+          python3 tools/build-p2k-v21611-pra-a.py base/P2K_2.16.11_PRA_B2_RC_b6298cb1c405.zip
+          php tests/pyr6_release_zip.php dist/P2K_2.16.11_PRA_B3_RC_*.zip
           (cd dist && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: P2K-2.16.11-PRA-B2-installer
+          name: P2K-2.16.11-PRA-B3-installer
           path: dist/*
           if-no-files-found: error
           retention-days: 30

@@ -121,9 +121,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req("alpha",stale=True)[0]==503
         status,body=req("admin","admin","?pra_admin=1&user=%40pid%3A101",{**admin,"action":"simulate","record_key":"@pid:101"})
         assert status==200 and "TCMAC full league" in body and "Lineup improvement (full team)" in body,(status,body[:400])
-        assert "TCMAC optional facts unknown" in body and "Radar candidates awaiting verification" in body and "Minimum team size not established" in body
+        assert "TCMAC optional facts unknown" in body and "Unlimited (default)" in body and "None (default)" in body
+        assert "Minimum team size not established" not in body and "Maximum team size not established" not in body
         assert "Exclusion reasons and complete Radar comparison" in body and "Radar priority (same snapshot)" in body
-        assert "1 qualifying match(es); 1 Radar candidate(s) awaiting verification" in body
+        assert "2 qualifying match(es); 0 Radar candidate(s) awaiting verification" in body
         assert data["email"] not in body
         status,body=req("renamed",renamed=True)
         assert status==200 and "Replace saved email address" in body and "Pending verification" in body

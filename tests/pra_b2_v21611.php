@@ -93,14 +93,14 @@ $p=array_replace(Registry::defaults(),['category'=>'league','variants'=>['standa
 $row=['player_id'=>'123','status'=>'pending_verification','email_set'=>true,'preferences'=>$p];
 $run=Simulation::run($row,$db,$now);
 $diag=[];foreach($run['diagnostics'] as $item)$diag[(int)$item['matchId']]=$item;
-$expected=[101=>'qualifying',102=>'provisional',103=>'provisional',104=>'excluded',105=>'excluded',106=>'excluded',107=>'excluded',108=>'excluded',109=>'excluded',110=>'excluded',111=>'excluded',112=>'provisional',113=>'provisional',114=>'withheld',117=>'qualifying',118=>'withheld',119=>'provisional'];
+$expected=[101=>'qualifying',102=>'qualifying',103=>'provisional',104=>'excluded',105=>'excluded',106=>'excluded',107=>'excluded',108=>'excluded',109=>'excluded',110=>'excluded',111=>'excluded',112=>'provisional',113=>'provisional',114=>'withheld',117=>'qualifying',118=>'withheld',119=>'qualifying'];
 foreach($expected as $id=>$state)mustB2(($diag[$id]['state']??null)===$state,'state '.$id.' expected '.$state.' got '.json_encode($diag[$id]??null));
 mustB2(!isset($diag[115],$diag[116])&&count($diag)===count($expected),'exact exclusive start and inclusive seven-day cutoff');
 mustB2(in_array('Already registered under a historical or conflicting alias',$diag[106]['reasons'],true)&&$diag[106]['radarPriority'],'alias difference explicitly justified');
-mustB2(in_array('Minimum team size not established',$diag[102]['reasons'],true)&&in_array('Maximum team size not established',$diag[102]['reasons'],true),'unresolved optional limits separate');
+mustB2($diag[102]['minimumPlayers']===0&&$diag[102]['maximumPlayers']===0&&$diag[102]['defaultMinimumPlayers']&&$diag[102]['defaultUnlimitedPlayers'],'missing optional team limits default to none/unlimited');
 mustB2(in_array('Match snapshot older than 24 hours',$diag[103]['reasons'],true)&&$diag[103]['refreshOverdue'],'staleness explicit');
 mustB2(in_array('Registration locked',$diag[104]['reasons'],true),'locked not classified as missing facts');
-mustB2(in_array('Rating ceiling unknown',$diag[119]['reasons'],true),'inconsistent capped observation deferred');
+mustB2($diag[119]['ratingRange']==='0–open'&&$diag[119]['defaultOpenRating'],'absent ceiling defaults open regardless of statistical provenance');
 $public=Radar::catalog($db,Registry::CLUB,'alpha',$now);
 $priority=[];foreach($public['details'] as $detail){
  mustB2(!isset($detail['registeredNames']),'public catalogue never reveals registration names');
@@ -111,7 +111,7 @@ sort($priority);sort($fromDiag);
 mustB2($priority===$fromDiag&&count($priority)===$run['counts']['radar_priority'],'exact public Radar priority parity on same snapshot');
 $c=$run['counts'];
 mustB2($c['total']===$c['qualifying']+$c['provisional']+$c['withheld']+$c['excluded'],'exclusive totals');
-mustB2($c['qualifying']===2&&$c['provisional']===5&&$c['withheld']===2&&$c['excluded']===8,'expected mixed-case accounting');
+mustB2($c['qualifying']===4&&$c['provisional']===3&&$c['withheld']===2&&$c['excluded']===8,'expected mixed-case accounting');
 mustB2($run['context']['freshnessTargetSeconds']===1200&&$run['context']['untilUtc']===gmdate(DATE_ATOM,$now+7*86400),'actual Green target and cutoff');
 $db->prepare('UPDATE p2k_g_players SET stats_checked_at=?')->execute([gmdate('Y-m-d H:i:s',$now-259201)]);
 $stale=Simulation::run($row,$db,$now);

@@ -153,7 +153,7 @@ try{
         echo '<p><a href="'.h(url()).'">Member subscription page</a> · <a href="/?ui=v3&amp;page=administration">Return to Administration</a></p>';
         if($preview)echo '<p class="notice">Candidate preview: isolated read-only display. Production registry and key are not accessed.</p>';
         if($message!=='')echo '<p class="notice" role="status">'.h($message).'</p>';
-        echo '<section><h2>Service status</h2><dl><dt>Private storage</dt><dd>'.($diag['storage_ready']?'Ready':'Not initialized').'</dd><dt>PDO SQLite</dt><dd>'.($diag['sqlite']?'Available':'Unavailable').'</dd><dt>Sodium encryption</dt><dd>'.($diag['sodium']?'Available':'Unavailable').'</dd><dt>Enrollment</dt><dd>'.($diag['enrollment_enabled']?'Open':'Paused').'</dd><dt>Email delivery</dt><dd>Disabled — PRA-B2 simulation only</dd></dl>';
+        echo '<section><h2>Service status</h2><dl><dt>Private storage</dt><dd>'.($diag['storage_ready']?'Ready':'Not initialized').'</dd><dt>PDO SQLite</dt><dd>'.($diag['sqlite']?'Available':'Unavailable').'</dd><dt>Sodium encryption</dt><dd>'.($diag['sodium']?'Available':'Unavailable').'</dd><dt>Enrollment</dt><dd>'.($diag['enrollment_enabled']?'Open':'Paused').'</dd><dt>Email delivery</dt><dd>Disabled — PRA-B3 simulation only</dd></dl>';
         if(!$preview){
             if(!$store){
                 echo '<p>Initialize private storage outside the public web root. The encryption key is generated on the host and never shown.</p>';
@@ -201,18 +201,21 @@ try{
                     if($simulation['matches'])echo '<h4>Qualifying matches</h4>';
                     foreach($simulation['matches'] as $m)echo '<article class="event"><strong><a href="'.h($m['url']).'">'.h($m['name']).'</a></strong><p>'.h($m['opponentName']).' · '.h($m['localTime']).'</p><p>'.h($m['reason']).'</p></article>';
                     if($simulation['provisional']){
-                        echo '<h4>Radar candidates awaiting verification</h4><p class="muted">These are competitive matches under the same Radar model, but cannot yet qualify for a future email. No unknown restrictions are assumed safe.</p>';
+                        echo '<h4>Radar candidates awaiting verification</h4><p class="muted">These are competitive matches under the same Radar model, but cannot yet qualify for a future email. Absent optional rating and team-size restrictions use the same defaults as the Radar. Only genuine data-quality blockers remain.</p>';
                         foreach($simulation['provisional'] as $m)echo '<article class="event"><strong><a href="'.h($m['url']).'">'.h($m['name']).'</a></strong><p>'.h($m['localTime']).' · '.h($m['reason']).'</p><p>Awaiting: '.h(implode('; ',$m['blockers'])).'</p></article>';
                     }
                     if($simulation['diagnostics']){
-                        echo '<details class="pra-diagnostics"><summary>Exclusion reasons and complete Radar comparison ('.h(count($simulation['diagnostics'])).' matches)</summary><p class="muted">Reason counts may overlap; the match totals above are mutually exclusive. Current-name Radar priority is calculated before preferences and historical-alias exclusion.</p><div class="scroll"><table><thead><tr><th>Reason</th><th>Matches</th></tr></thead><tbody>';
+                        echo '<details class="pra-diagnostics"><summary>Exclusion reasons and complete Radar comparison ('.h(count($simulation['diagnostics'])).' matches)</summary><p class="muted">Reason counts may overlap; the match totals above are mutually exclusive. Current-name Radar priority is calculated before preferences and historical-alias exclusion. Missing upper rating limits mean open rating; missing upper team sizes mean unlimited. Missing minimum restrictions mean no minimum. Defaulted values are identified below.</p><div class="scroll"><table><thead><tr><th>Reason</th><th>Matches</th></tr></thead><tbody>';
                         foreach($simulation['reasonCounts'] as $why=>$count)echo '<tr><td>'.h($why).'</td><td>'.h($count).'</td></tr>';
                         echo '</tbody></table></div><div class="scroll"><table class="pra-comparison"><thead><tr><th>Match / start</th><th>Radar priority</th><th>PRA result / reasons</th><th>Rating and lineup facts</th><th>Last verified</th></tr></thead><tbody>';
                         foreach($simulation['diagnostics'] as $m){
-                            $min=$m['minimumPlayers']===null?'Unknown':($m['minimumPlayers']===0?'None':$m['minimumPlayers']);
-                            $max=$m['maximumPlayers']===null?'Unknown':($m['maximumPlayers']===0?'Unlimited':$m['maximumPlayers']);
+                            $min=$m['minimumPlayers']===0?'None':$m['minimumPlayers'];
+                            $max=$m['maximumPlayers']===0?'Unlimited':$m['maximumPlayers'];
+                            if($m['defaultMinimumPlayers'])$min.=' (default)';
+                            if($m['defaultUnlimitedPlayers'])$max.=' (default)';
+                            $range=$m['ratingRange'].($m['defaultOpenRating']?' (default)':'');
                             $label=match($m['state']){'qualifying'=>'Qualifying','provisional'=>'Awaiting verification','withheld'=>'Unresolved data',default=>'Excluded'};
-                            echo '<tr><td><a href="'.h($m['url']).'">'.h($m['name']).'</a><br>'.h($m['localTime']).'<br>'.h($m['category']).' · '.h($m['variant']).' · '.h($m['timeControl']).'</td><td>'.($m['radarPriority']?'Yes':'No').'<br><small>'.h($m['radarReason']).'</small></td><td><strong>'.h($label).'</strong><br>'.h(implode('; ',$m['reasons'])).'</td><td>'.h($m['rating']??'Unknown').' / '.h($m['ratingRange']).'<br>'.h($m['oursCount']).' vs '.h($m['opponentCount']).' registered<br>Min '.h($min).' · Max '.h($max).'</td><td>'.h($m['lastVerifiedAt']).'<br>'.h($m['ageSeconds']===null?'Unknown':round($m['ageSeconds']/3600,1).' h old').($m['refreshOverdue']?' · beyond acquisition target':'').'</td></tr>';
+                            echo '<tr><td><a href="'.h($m['url']).'">'.h($m['name']).'</a><br>'.h($m['localTime']).'<br>'.h($m['category']).' · '.h($m['variant']).' · '.h($m['timeControl']).'</td><td>'.($m['radarPriority']?'Yes':'No').'<br><small>'.h($m['radarReason']).'</small></td><td><strong>'.h($label).'</strong><br>'.h(implode('; ',$m['reasons'])).'</td><td>'.h($m['rating']??'Unknown').' / '.h($range).'<br>'.h($m['oursCount']).' vs '.h($m['opponentCount']).' registered<br>Min '.h($min).' · Max '.h($max).'</td><td>'.h($m['lastVerifiedAt']).'<br>'.h($m['ageSeconds']===null?'Unknown':round($m['ageSeconds']/3600,1).' h old').($m['refreshOverdue']?' · beyond acquisition target':'').'</td></tr>';
                         }
                         echo '</tbody></table></div></details>';
                     }
