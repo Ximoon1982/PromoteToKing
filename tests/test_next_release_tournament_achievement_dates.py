@@ -12,8 +12,8 @@ def test_no_synthetic_tournament_award_date_fallback():
 
 def test_pending_tournament_date_is_not_replaced_by_first_recorded():
     repo=text("server/team-points/src/Repository.php")
-    assert "!in_array($precision,['tournament-pending','threshold-reconciled'],true)" in repo
-    dash=text("assets/js/pages/dashboard-v2.js")
+    assert "!in_array($precision,['tournament-pending','threshold-reconciled','mca-undated'],true)" in repo
+    dash=text("assets/js/dashboard/insights-controller.js")
     assert 'Date pending tournament refresh' in dash
     assert 'date pending tournament refresh' in dash
 
@@ -34,18 +34,21 @@ def test_real_finish_date_upgrades_pending_tournament_unlock():
 
 def test_logic_change_bypasses_fresh_filesystem_throttle_and_clears_legacy_rows():
     builder=text("server/team-points/src/AnalyticsBuilder.php")
-    assert "storedWatermark === $currentWatermark" in builder
+    assert "$storedWatermark===$currentWatermark" in builder
     assert "domain_key='achievements'" in builder
     assert "earned_at_precision='tournament-period'" in builder
     assert "SET earned_at=NULL, earned_at_precision='tournament-pending'" in builder
     # The old unconditional early return before watermark comparison must be gone.
     prefix=builder.split("public function refreshAchievementsIfDue",1)[1].split("public function refreshIfNeeded",1)[0]
-    first_return=prefix.find("time() - $last < $minimumSeconds")
-    watermark_check=prefix.find("storedWatermark === $currentWatermark")
-    assert watermark_check != -1 and watermark_check < first_return
+    # The normal freshness guard compares the watermark before the throttle.
+    # MAD's versioned repair must bypass both existing coalescing guards.
+    guard=prefix.index("if(!$madRepair&&!$queued&&$storedWatermark===$currentWatermark")
+    first_return=prefix.index("time()-$last<$minimumSeconds")
+    assert guard < first_return
+    assert "if(!$madRepair&&!$queued&&$storedWatermark!==''&&$storedWatermark!==$currentWatermark" in prefix
 
 def test_dashboard_tournament_event_dates_do_not_fall_back_to_start_date():
-    dash=text("assets/js/pages/dashboard-v2.js")
+    dash=text("assets/js/dashboard/insights-controller.js")
     section=dash.split("function tournamentAchievements",1)[1].split("function profileMetric",1)[0]
     assert "startDate" not in section
     assert "start_time" not in section
