@@ -1,0 +1,3 @@
+# PRA-A3 — administrator entry and session correction
+
+Use pra_admin=1 for all administrative routes; legacy admin=1 bookmarks remain accepted. The dashboard strips generic admin parameters deliberately and this behavior is unchanged. The PRA endpoint now explicitly resets the PHP session ID after the OAuth bridge, checks the separate secured admin session against real OAuth identity, allows missing Origin/Referer only for read-only access, rejects cross-origin requests, and requires both CSRF checks on POST. No machine-token fallback. Reconnect button uses existing verified OAuth/admin bootstrap, not a second authorization path. No storage, schema, delivery, cron or routing changes. Preview remains isolated and read-only.

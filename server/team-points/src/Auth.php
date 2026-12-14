@@ -45,6 +45,31 @@ final class Auth
         }
     }
 
+    /**
+     * PRA browser-only access: caller has already verified the real OAuth identity
+     * and closed its separate session. Read-only navigation may omit a referrer;
+     * mutations still require same-origin and the administrator CSRF token.
+     * Machine tokens and preview fallback cannot authorize this interface.
+     */
+    public static function requireBrowserAdminForUser(string $username): string
+    {
+        $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+        $read = in_array($method, ['GET','HEAD'], true);
+        self::enforceSameOrigin(!$read);
+        if (PreviewIsolation::active() || $username === '' || !self::validAdminSession()) {
+            throw new ApiException('A secured administrator session is required.',401,'ADMIN_SESSION_REQUIRED');
+        }
+        if (!hash_equals(strtolower($username),(string)($_SESSION[self::SESSION_USERNAME] ?? ''))) {
+            throw new ApiException('The administrator session does not match your OAuth identity.',403,'ADMIN_AUTH_FAILED');
+        }
+        $csrf = (string)($_SESSION[self::SESSION_CSRF] ?? '');
+        if (!$read && !hash_equals($csrf,self::header('X-P2K-CSRF'))) {
+            throw new ApiException('The secured administrator session could not validate this request.',403,'CSRF_VALIDATION_FAILED');
+        }
+        self::refreshAdminSession();
+        return $csrf;
+    }
+
     public static function requireCron(string $provided): void
     {
         $expected = (string)(\p2k_tp_config()['app']['cron_token'] ?? '');

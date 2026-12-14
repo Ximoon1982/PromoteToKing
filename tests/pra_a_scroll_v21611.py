@@ -13,7 +13,7 @@ parent="""<!doctype html><meta name="viewport" content="width=device-width,initi
 <link rel="stylesheet" href="/assets/css/site.css">
 <link rel="stylesheet" href="/assets/css/dashboard-v2.css">
 <style>body{margin:0} .p2k-administration-page{width:100%;max-width:1180px;margin:auto}</style>
-<main class="p2k-administration-page"><div class="dashboard-admin-detail-frame-wrap"><iframe id="adminShellDetailFrame" class="dashboard-integrated-frame dashboard-admin-detail-frame" src="/api/emailalerts/?admin=1&amp;user=member00"></iframe></div></main>
+<main class="p2k-administration-page"><div class="dashboard-admin-detail-frame-wrap"><iframe id="adminShellDetailFrame" class="dashboard-integrated-frame dashboard-admin-detail-frame" src="/api/emailalerts/?pra_admin=1&amp;user=member00"></iframe></div></main>
 <script src="/assets/js/dashboard/dashboard-bootstrap.js"></script>
 <script>window.P2K_REAL_OAUTH_READY=Promise.resolve(null);P2K_DASHBOARD_MODULES.dashboardBootstrap.create(new Proxy({state:{view:"admin"},byId:id=>document.getElementById(id)||document.createElement("button")},{get:(target,key)=>target[key]||(()=>{})}));</script>"""
 with tempfile.TemporaryDirectory() as tmp:
@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 f.get_by_text("53 matching subscribers").wait_for()
                 page.wait_for_function("(old)=>document.querySelector('iframe').clientHeight<old/2",arg=tall)
                 fully_sized(page)
-                page.locator("iframe").evaluate("f=>f.src='/api/emailalerts/?admin=1&user=member00'")
+                page.locator("iframe").evaluate("f=>f.src='/api/emailalerts/?pra_admin=1&user=member00'")
                 fully_sized(page)
                 page.wait_for_function("(old)=>document.querySelector('iframe').clientHeight>old/2",arg=tall)
                 # Reflow when viewport width changes.

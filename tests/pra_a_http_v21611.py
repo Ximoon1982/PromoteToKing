@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 bootstrap=r'''<?php
 namespace P2K\TeamPoints;
-class ApiException extends \Exception{public function __construct(public int $httpStatus=403){}}
+class ApiException extends \Exception{public function __construct(public int $httpStatus=403,public string $errorCode='ADMIN_AUTH_FAILED'){}}
 class PreviewIsolation{
  static function active():bool{return ($_SERVER['HTTP_X_FIXTURE_PREVIEW']??'')==='1';}
  static function username():string{return 'admin';}
@@ -21,11 +21,12 @@ class OAuthSession{
 }
 class Auth{
  static function enforceSameOrigin():void{if(($_SERVER['HTTP_ORIGIN']??'')!=='http://fixture')throw new ApiException;}
- static function requireAdmin():void{
+ static function requireBrowserAdminForUser(string $user):string{
   $admin=$_SERVER['HTTP_X_FIXTURE_ADMIN']??'';
-  if($admin==='')throw new ApiException;
+  if($admin==='')throw new ApiException(401,'ADMIN_SESSION_REQUIRED');
+  if($admin!==$user)throw new ApiException;
   if(($_SERVER['REQUEST_METHOD']??'')==='POST'&&($_SERVER['HTTP_X_P2K_CSRF']??'')!=='fixture-admin-csrf')throw new ApiException;
-  session_start();$_SESSION=['p2k_tp_admin_username'=>$admin,'p2k_tp_csrf'=>'fixture-admin-csrf'];
+  session_start();$_SESSION=['p2k_tp_admin_username'=>$admin,'p2k_tp_csrf'=>'fixture-admin-csrf'];return 'fixture-admin-csrf';
  }
 }
 class Database{
@@ -57,7 +58,9 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "Save subscription preferences" not in req()[1]
         assert req(query="?name=admin&oauth=1")[0]==401
         assert req("alpha","admin","?admin=1")[0]==403
-        assert req("alpha",query="?admin=1")[0]==403
+        assert req("alpha",query="?admin=1")[0]==401
+        assert "Reconnect administrator session" in req("alpha",query="?pra_admin=1")[1]
+        assert req("admin","admin","?pra_admin=1")[0]==200
         assert req("admin","admin","?admin=1",preview=True)[0]==200
         assert not list(Path(tmp).glob(".p2k-emailalerts-*"))
         admin={"csrf":"fixture-csrf","admin_csrf":"fixture-admin-csrf"}

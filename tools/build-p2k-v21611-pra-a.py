@@ -3,9 +3,9 @@
 import hashlib,json,subprocess,sys,zipfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-BASE="462bf2646189e5372abe7372e1de3b77ac5083a5"
-BASE_SHA="59ed57b62b72af55f04570fc4171f904c14ee693a669d9d83eac6c59f8a35bf0"
-OVERLAY=("api/emailalerts/index.php","assets/css/emailalerts.css","assets/js/pages/emailalerts-frame.js",)
+BASE="a455743e1c55ab5a9848fd0e2eb0a88248facbaf"
+BASE_SHA="2e1b481e5b7e1fbb8df43e88b2d15a83c0efe096f6ed65f2122d22ffd26d11f2"
+OVERLAY=("api/emailalerts/index.php","assets/js/admin/admin-shell.js","server/team-points/src/Auth.php","assets/js/pages/emailalerts-reconnect.js",)
 def sha(b):return hashlib.sha256(b).hexdigest()
 def main():
     source=Path(sys.argv[1])
@@ -56,7 +56,7 @@ def main():
     files["CANDIDATE_PAYLOAD.sha256"]=manifest
     meta={**old,"version":"2.16.11","source_head":head,"cache_key":key,"build_id":"p2k-pra-a-"+head[:12],"qualification_workflow":"p2k-v21611-pra-a.yml","payload_manifest_sha256":sha(manifest),"accepted_public_builds":[{"version":"2.16.11","source_head":BASE}]+old["accepted_public_builds"]}
     files["CANDIDATE_RELEASE.json"]=(json.dumps(meta,indent=2)+"\n").encode()
-    files["README.txt"]+=b"\n"+(ROOT/"docs/v21611-pra-a-scroll.md").read_bytes()
+    files["README.txt"]+=b"\n"+(ROOT/"docs/v21611-pra-a-admin.md").read_bytes()
     out=ROOT/"dist";out.mkdir(exist_ok=True)
     label="P2K_2.16.11_PRA_A_RC";archive=out/(label+"_"+head[:12]+".zip")
     with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED,compresslevel=9) as z:

@@ -35,7 +35,7 @@ function radio(string $name,string $value,string $label,string $current):void{
 function check(string $name,string $value,string $label,bool $checked):void{
     echo '<label class="choice"><input type="checkbox" name="'.h($name).'" value="'.h($value).'"'.($checked?' checked':'').'> '.h($label).'</label>';
 }
-$admin=($_GET['admin']??'')==='1';$post=($_SERVER['REQUEST_METHOD']??'GET')==='POST';$preview=PreviewIsolation::active();
+$admin=($_GET['pra_admin']??'')==='1'||($_GET['admin']??'')==='1';$post=($_SERVER['REQUEST_METHOD']??'GET')==='POST';$preview=PreviewIsolation::active();
 if(!in_array($_SERVER['REQUEST_METHOD']??'GET',['GET','POST'],true))notice('Method not allowed.',405);
 try{
     if($preview){
@@ -49,7 +49,7 @@ try{
         if($user===''){
             if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
             http_response_code(401);pageStart('Personal Recruitment Alerts');
-            echo '<p>Sign in with Chess.com to access your subscription.</p><a class="button" href="/server/team-points/public/oauth.php?action=login&amp;return='.h(rawurlencode(url($admin?['admin'=>'1']:[]))).'">Sign in with Chess.com</a>';
+            echo '<p>Sign in with Chess.com to access your subscription.</p><a class="button" href="/server/team-points/public/oauth.php?action=login&amp;return='.h(rawurlencode(url($admin?['pra_admin'=>'1']:[]))).'">Sign in with Chess.com</a>';
             finish();
         }
         $user=Registry::username($user);
@@ -64,10 +64,21 @@ try{
             // Require existing secured P2K admin session AND the same real OAuth identity.
             // Legacy machine tokens must not grant access to this registry.
             if($post)$_SERVER['HTTP_X_P2K_CSRF']=is_string($_POST['admin_csrf']??null)?$_POST['admin_csrf']:'';
-            Auth::requireAdmin();
-            if(session_status()!==PHP_SESSION_ACTIVE||!hash_equals($user,(string)($_SESSION['p2k_tp_admin_username']??'')))notice('Open Administration using your authenticated Chess.com administrator account.',403);
-            $adminCsrf=(string)($_SESSION['p2k_tp_csrf']??'');
-            session_write_close();
+            // The previous OAuth session ID must not be reused to open P2KTPSESSID.
+            // A direct link can lack Origin/Referer; only a read is allowed in that case.
+            session_id('');
+            try{$adminCsrf=Auth::requireBrowserAdminForUser($user);}
+            catch(ApiException $e){
+                if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+                if($post||!in_array($e->errorCode,['ADMIN_SESSION_REQUIRED','ORIGIN_NOT_ALLOWED'],true))throw $e;
+                http_response_code($e->httpStatus);
+                pageStart('Recruitment Alerts — Administration');
+                echo '<p class="notice">A separate secured administrator session is required. Reconnect using your current Chess.com login.</p>';
+                echo '<p><button id="praReconnect" type="button">Reconnect administrator session</button></p><p id="praReconnectStatus" role="status"></p><script defer src="/assets/js/pages/emailalerts-reconnect.js?v=2.16.11-pra-a3"></script>';
+                echo '<p><a target="_top" href="/ui-v2.html?ui=v3&amp;view=admin&amp;adminCategory=members&amp;adminDetail=email-alerts">Return to Administration</a></p>';
+                finish();
+            }
+            if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         }
     }
     $webRoot=(string)(getenv('P2K_PUBLIC_ROOT')?:dirname(__DIR__,2));
@@ -104,10 +115,10 @@ try{
             if(!$store){
                 echo '<p>Initialize private storage outside the public web root. The encryption key is generated on the host and never shown.</p>';
                 if(isset($diag['storage_error']))echo '<p class="notice">Storage or key unavailable. Do not delete or regenerate existing keys; check permissions and PHP extensions.</p>';
-                echo '<form method="post" action="'.h(url(['admin'=>'1'])).'">';formToken($csrf,$adminCsrf);
+                echo '<form method="post" action="'.h(url(['pra_admin'=>'1'])).'">';formToken($csrf,$adminCsrf);
                 echo '<button name="action" value="initialize">Initialize private storage</button></form>';
             }else{
-                echo '<form method="post" action="'.h(url(['admin'=>'1'])).'">';formToken($csrf,$adminCsrf);
+                echo '<form method="post" action="'.h(url(['pra_admin'=>'1'])).'">';formToken($csrf,$adminCsrf);
                 echo '<input type="hidden" name="enabled" value="'.($diag['enrollment_enabled']?'0':'1').'"><button name="action" value="enrollment">'.($diag['enrollment_enabled']?'Pause enrollment':'Open pilot enrollment').'</button></form><p>Opening enrollment saves consent and preferences only. Verification and delivery are not implemented yet.</p>';
             }
         }
@@ -117,11 +128,11 @@ try{
         echo '<div class="stats"><div><strong>'.h($counts['pending_verification']).'</strong>Pending verification</div><div><strong>'.h($counts['active']).'</strong>Active</div><div><strong>'.h($counts['unsubscribed']).'</strong>Unsubscribed</div></div>';
         $search=is_string($_GET['q']??null)?$_GET['q']:'';$page=max(1,(int)($_GET['page']??1));
         $listing=$store->list($search,$page);
-        echo '<form class="search" method="get" action="/api/emailalerts/"><input type="hidden" name="admin" value="1"><label>Chess.com username <input name="q" value="'.h($search).'" maxlength="80"></label><button>Search</button></form><p>'.h($listing['total']).' matching subscribers</p><div class="scroll"><table><thead><tr><th>Username</th><th>Status</th><th>Preferences</th><th>Updated (UTC)</th></tr></thead><tbody>';
-        foreach($listing['rows'] as $row)echo '<tr><td><a href="'.h(url(['admin'=>'1','q'=>$search,'page'=>$page,'user'=>$row['username']])).'">'.h($row['username']).'</a></td><td>'.h(labelStatus($row['status'])).'</td><td>'.h(prefText($row['preferences'])).'</td><td>'.h($row['updated_at']).'</td></tr>';
+        echo '<form class="search" method="get" action="/api/emailalerts/"><input type="hidden" name="pra_admin" value="1"><label>Chess.com username <input name="q" value="'.h($search).'" maxlength="80"></label><button>Search</button></form><p>'.h($listing['total']).' matching subscribers</p><div class="scroll"><table><thead><tr><th>Username</th><th>Status</th><th>Preferences</th><th>Updated (UTC)</th></tr></thead><tbody>';
+        foreach($listing['rows'] as $row)echo '<tr><td><a href="'.h(url(['pra_admin'=>'1','q'=>$search,'page'=>$page,'user'=>$row['username']])).'">'.h($row['username']).'</a></td><td>'.h(labelStatus($row['status'])).'</td><td>'.h(prefText($row['preferences'])).'</td><td>'.h($row['updated_at']).'</td></tr>';
         echo '</tbody></table></div><nav>';
-        if($page>1)echo '<a href="'.h(url(['admin'=>'1','q'=>$search,'page'=>$page-1])).'">Previous</a> ';
-        if($page*$listing['size']<$listing['total'])echo '<a href="'.h(url(['admin'=>'1','q'=>$search,'page'=>$page+1])).'">Next</a>';
+        if($page>1)echo '<a href="'.h(url(['pra_admin'=>'1','q'=>$search,'page'=>$page-1])).'">Previous</a> ';
+        if($page*$listing['size']<$listing['total'])echo '<a href="'.h(url(['pra_admin'=>'1','q'=>$search,'page'=>$page+1])).'">Next</a>';
         echo '</nav></section>';
         if(is_string($_GET['user']??null)&&$_GET['user']!==''){
             $row=$store->own($_GET['user']);
@@ -133,8 +144,8 @@ try{
                     foreach(['before'=>'Before','after'=>'After'] as $key=>$label){$v=$event[$key];if($v)echo '<p><b>'.h($label).':</b> '.h(labelStatus($v['status'])).' · '.h(prefText($v['preferences'])).'</p>';}
                     echo '</article>';
                 }
-                if($hp>1)echo '<a href="'.h(url(['admin'=>'1','user'=>$row['username'],'history_page'=>$hp-1])).'">Newer events</a> ';
-                if(count($events)===50)echo '<a href="'.h(url(['admin'=>'1','user'=>$row['username'],'history_page'=>$hp+1])).'">Older events</a>';
+                if($hp>1)echo '<a href="'.h(url(['pra_admin'=>'1','user'=>$row['username'],'history_page'=>$hp-1])).'">Newer events</a> ';
+                if(count($events)===50)echo '<a href="'.h(url(['pra_admin'=>'1','user'=>$row['username'],'history_page'=>$hp+1])).'">Older events</a>';
                 echo '</section>';
             }
         }
@@ -174,6 +185,12 @@ try{
         echo '<button class="secondary" name="action" value="unsubscribe">Unsubscribe and remove email</button></form></section>';
     }
     finish();
-}catch(ApiException $e){notice('A secured Chess.com session is required for this action. Return to the dashboard and sign in again.',$e->httpStatus);}
+}catch(ApiException $e){notice(match($e->errorCode){
+    'ORIGIN_REQUIRED','ORIGIN_NOT_ALLOWED'=>'The request origin could not be validated. Open the page from the dashboard.',
+    'CSRF_VALIDATION_FAILED','OAUTH_CSRF'=>'The session verification expired. Reload the page before saving.',
+    'ADMIN_AUTH_FAILED'=>'The authenticated Chess.com account is not authorized to administer this registry.',
+    'ADMIN_SESSION_REQUIRED'=>'A secured administrator session is required. Open Administration and reconnect.',
+    default=>'A secured Chess.com session is required for this action. Return to the dashboard and sign in again.'
+},$e->httpStatus);}
 catch(InvalidArgumentException $e){notice($e->getMessage(),400);}
 catch(\Throwable){notice('Recruitment Alerts are temporarily unavailable. No email was sent.',503);}
