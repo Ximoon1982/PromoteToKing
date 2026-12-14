@@ -41,6 +41,7 @@
     }
     function sync(){
       const member=authenticated();
+      document.documentElement.dataset.p2kDashboardAccess=member?"member":"guest";
       if(!fixed&&member){
         shell?.remove();shell=null;board=null;cards.clear();
         grid.classList.remove("pdr-primary");

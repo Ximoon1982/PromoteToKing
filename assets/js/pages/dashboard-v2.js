@@ -460,9 +460,9 @@ for(const button of document.querySelectorAll('[data-public-page="hall"],[data-p
   button.hidden=!authenticated;
   button.disabled=!authenticated;
 }
-if(!authenticated && ["hall","insights"].includes(state.publicPage))state.publicPage="dashboard";
+if(!authenticated && ["hall","insights","administration"].includes(state.publicPage))state.publicPage="dashboard";
 const memberView = memberViewRequested();
-const adminVisible = state.admin && !memberView;
+const adminVisible = authenticated && state.admin && !memberView;
 const showAdmin = adminVisible && state.view === "admin";
 const showDashboard = !showAdmin && (state.publicPage === "dashboard" || (!state.adminResolved && state.publicPage === "administration"));
 const showHall = authenticated && !showAdmin && state.publicPage === "hall";
@@ -513,7 +513,7 @@ if (page === "tournaments") { page = "hall"; hallSubtab = "tournaments"; }
 if(!dashboardAuthenticated()&&["hall","insights"].includes(page)){
   page="dashboard";updateHistory=true;replaceHistory=true;
 }
-const adminVisible = state.admin && !memberViewRequested();
+const adminVisible = dashboardAuthenticated() && state.admin && !memberViewRequested();
 state.publicPage = ["dashboard", "hall", "insights", "administration"].includes(page) && (page !== "administration" || adminVisible || !state.adminResolved) ? page : "dashboard";
 if (state.publicPage === "insights" && ["team", "members", "matches", "arenas", "opponents"].includes(insightsSubtab)) state.insightsSubtab = insightsSubtab;
 if (state.publicPage === "hall" && ["daily", "live", "tournaments", "achievements"].includes(hallSubtab)) state.hallSubtab = hallSubtab;
@@ -622,6 +622,7 @@ const { integratedFrames, setIntegratedFrameActivity, ensureIntegratedFrame } = 
     const session=dashboardAuthenticated()?window.P2K_AUTH.getSession():null;
     const wasAuthenticated=Boolean(state.session?.username);
     if(!session){
+      state.view="public";
       if(state.assistantOpen)closeMatchAssistant({updateHistory:false});
       state.assistantOpen=false;state.pendingAssistantFilter="";
       if(wasAuthenticated){
@@ -629,12 +630,17 @@ const { integratedFrames, setIntegratedFrameActivity, ensureIntegratedFrame } = 
           const frame=byId(id);
           if(frame?.hasAttribute("src")){
             // Replace the browsing context, preserving the lazy source attribute.
+            if(frame._p2kLoadTimer)clearTimeout(frame._p2kLoadTimer);
             const fresh=frame.cloneNode(false);fresh.removeAttribute("src");
-            delete fresh.dataset.loaded;delete fresh.dataset.ready;
+            delete fresh.dataset.p2kActivityBound;delete fresh.dataset.p2kLoaded;delete fresh.dataset.p2kRetried;
             frame.replaceWith(fresh);
           }
         }
-        for(const close of [closeInsightsModal,closePlayerGames,closeDashboardMatchList])close();
+        for(const [id,close] of [["insightsDetailModal",closeInsightsModal],["playerGamesModal",closePlayerGames],["dashboardMatchListModal",closeDashboardMatchList]]){
+          const modal=byId(id);if(modal&&!modal.hidden)close();
+        }
+        state.playerPoints=null;state.playerLive=null;state.playerActivity=null;
+        if(byId("personalJoinDate"))byId("personalJoinDate").hidden=true;
         state.hallData=null;state.hallSearch="";state.hallRank="";state.liveRank="";
       }
     }

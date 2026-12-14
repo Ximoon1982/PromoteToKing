@@ -1263,3 +1263,6 @@
 html:not([data-p2k-dashboard-access="member"]) #dashboardPublicTabs{grid-template-columns:1fr}
 html:not([data-p2k-dashboard-access="member"]) #dashboardPublicTabs :is([data-public-page="hall"],[data-public-page="insights"]){display:none!important}
 html:not([data-p2k-dashboard-access="member"]) #publicDashboardPanel .dashboard-team-card{display:none!important}
+
+html:not([data-p2k-dashboard-access="member"]) #openUnifiedProfile,
+html:not([data-p2k-dashboard-access="member"]) #personalJoinDate{display:none!important}

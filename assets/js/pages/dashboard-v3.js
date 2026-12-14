@@ -204,6 +204,7 @@ function mount() {
  }
 
  function render() {
+  if(window.P2K_AUTH?.mode!=="real-oauth"||!window.P2K_AUTH?.getSession?.()?.username)return;
   const grid = $("p2k-v3-grid");
   const parking = $("p2k-v3-parking");
   const focus = document.activeElement;

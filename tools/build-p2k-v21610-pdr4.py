@@ -37,6 +37,7 @@ def main():
         needle=b'<button data-public-page="'+page+b'" type="button">'
         assert ui.count(needle)==1
         ui=ui.replace(needle,needle[:-1]+b" hidden disabled>")
+    ui=ui.replace(b'id="findMoreMatchesLink" type="button">',b'id="findMoreMatchesLink" type="button" disabled>')
     import re
     for asset in (b"assets/js/pages/ui-version-gate.js",b"assets/js/pages/dashboard-v2.js",b"assets/js/admin/admin-shell.js",b"assets/js/admin/admin-session-controller.js",b"assets/js/admin/tool-registry.js",b"assets/js/dashboard/insights-controller.js",b"assets/js/dashboard/match-assistant.js",b"assets/css/dashboard-v2.css",b"config/site-branding.js",b"assets/js/site-config.js",b"assets/js/dashboard/dashboard-bootstrap.js"):
         ui,n=re.subn(re.escape(asset)+rb'(?:\?v=[^"\'\s<>]*)?',lambda m:asset+b'?v='+key.encode(),ui)
