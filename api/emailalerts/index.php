@@ -17,7 +17,7 @@ ini_set('display_errors','0');
 function h(mixed $v):string{return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
 function url(array $q=[]):string{return '/api/emailalerts/'.($q?'?'.http_build_query($q,'','&',PHP_QUERY_RFC3986):'');}
 function pageStart(string $title):void{
-    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.11-pra-a2"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script></head><body><main><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.11-pra-b2"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script></head><body><main><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
 }
 function finish():never{echo '</main></body></html>';exit;}
 function notice(string $message,int $status=200):never{http_response_code($status);pageStart('Personal Recruitment Alerts');echo '<p class="notice">'.h($message).'</p><p><a href="/">Return to dashboard</a></p>';finish();}
@@ -153,7 +153,7 @@ try{
         echo '<p><a href="'.h(url()).'">Member subscription page</a> · <a href="/?ui=v3&amp;page=administration">Return to Administration</a></p>';
         if($preview)echo '<p class="notice">Candidate preview: isolated read-only display. Production registry and key are not accessed.</p>';
         if($message!=='')echo '<p class="notice" role="status">'.h($message).'</p>';
-        echo '<section><h2>Service status</h2><dl><dt>Private storage</dt><dd>'.($diag['storage_ready']?'Ready':'Not initialized').'</dd><dt>PDO SQLite</dt><dd>'.($diag['sqlite']?'Available':'Unavailable').'</dd><dt>Sodium encryption</dt><dd>'.($diag['sodium']?'Available':'Unavailable').'</dd><dt>Enrollment</dt><dd>'.($diag['enrollment_enabled']?'Open':'Paused').'</dd><dt>Email delivery</dt><dd>Disabled — PRA-B simulation only</dd></dl>';
+        echo '<section><h2>Service status</h2><dl><dt>Private storage</dt><dd>'.($diag['storage_ready']?'Ready':'Not initialized').'</dd><dt>PDO SQLite</dt><dd>'.($diag['sqlite']?'Available':'Unavailable').'</dd><dt>Sodium encryption</dt><dd>'.($diag['sodium']?'Available':'Unavailable').'</dd><dt>Enrollment</dt><dd>'.($diag['enrollment_enabled']?'Open':'Paused').'</dd><dt>Email delivery</dt><dd>Disabled — PRA-B2 simulation only</dd></dl>';
         if(!$preview){
             if(!$store){
                 echo '<p>Initialize private storage outside the public web root. The encryption key is generated on the host and never shown.</p>';
@@ -190,7 +190,32 @@ try{
                 }
                 if($simulation!==null&&($_POST['record_key']??'')===$row['record_key']){
                     echo '<h3>Seven-day dry run</h3><p>'.h($simulation['reason']).'</p>';
+                    if($simulation['context']){
+                        $ctx=$simulation['context'];$cnt=$simulation['counts'];
+                        echo '<p><strong>'.h($ctx['username']).'</strong> · Daily '.h($ctx['classical']).' · Chess960 '.h($ctx['chess960']).' · Ratings checked '.h($ctx['ratingCheckedAt']).'</p>';
+                        echo '<p class="muted">Window: '.h($ctx['from']).' → '.h($ctx['until']).'<br>UTC: '.h($ctx['fromUtc']).' → '.h($ctx['untilUtc']).'<br>'.h(prefText($ctx['preferences'])).'</p>';
+                        echo '<div class="stats pra-simulation-stats">';
+                        foreach(['total'=>'Upcoming matches','radar_priority'=>'Radar priority (same snapshot)','qualifying'=>'PRA qualifying','provisional'=>'Radar candidates awaiting verification','withheld'=>'Other unresolved matches','excluded'=>'Excluded'] as $key=>$label)echo '<div><strong>'.h($cnt[$key]).'</strong>'.h($label).'</div>';
+                        echo '</div><p class="muted">Green acquisition target: '.h($ctx['freshnessTargetSeconds']===null?'Unavailable':round($ctx['freshnessTargetSeconds']/60,1).' min').' · '.h($cnt['refresh_overdue']).' observations beyond that target. The pilot still requires match verification within 24 hours and ratings within 72 hours. No new acquisition is triggered.</p>';
+                    }
+                    if($simulation['matches'])echo '<h4>Qualifying matches</h4>';
                     foreach($simulation['matches'] as $m)echo '<article class="event"><strong><a href="'.h($m['url']).'">'.h($m['name']).'</a></strong><p>'.h($m['opponentName']).' · '.h($m['localTime']).'</p><p>'.h($m['reason']).'</p></article>';
+                    if($simulation['provisional']){
+                        echo '<h4>Radar candidates awaiting verification</h4><p class="muted">These are competitive matches under the same Radar model, but cannot yet qualify for a future email. No unknown restrictions are assumed safe.</p>';
+                        foreach($simulation['provisional'] as $m)echo '<article class="event"><strong><a href="'.h($m['url']).'">'.h($m['name']).'</a></strong><p>'.h($m['localTime']).' · '.h($m['reason']).'</p><p>Awaiting: '.h(implode('; ',$m['blockers'])).'</p></article>';
+                    }
+                    if($simulation['diagnostics']){
+                        echo '<details class="pra-diagnostics"><summary>Exclusion reasons and complete Radar comparison ('.h(count($simulation['diagnostics'])).' matches)</summary><p class="muted">Reason counts may overlap; the match totals above are mutually exclusive. Current-name Radar priority is calculated before preferences and historical-alias exclusion.</p><div class="scroll"><table><thead><tr><th>Reason</th><th>Matches</th></tr></thead><tbody>';
+                        foreach($simulation['reasonCounts'] as $why=>$count)echo '<tr><td>'.h($why).'</td><td>'.h($count).'</td></tr>';
+                        echo '</tbody></table></div><div class="scroll"><table class="pra-comparison"><thead><tr><th>Match / start</th><th>Radar priority</th><th>PRA result / reasons</th><th>Rating and lineup facts</th><th>Last verified</th></tr></thead><tbody>';
+                        foreach($simulation['diagnostics'] as $m){
+                            $min=$m['minimumPlayers']===null?'Unknown':($m['minimumPlayers']===0?'None':$m['minimumPlayers']);
+                            $max=$m['maximumPlayers']===null?'Unknown':($m['maximumPlayers']===0?'Unlimited':$m['maximumPlayers']);
+                            $label=match($m['state']){'qualifying'=>'Qualifying','provisional'=>'Awaiting verification','withheld'=>'Unresolved data',default=>'Excluded'};
+                            echo '<tr><td><a href="'.h($m['url']).'">'.h($m['name']).'</a><br>'.h($m['localTime']).'<br>'.h($m['category']).' · '.h($m['variant']).' · '.h($m['timeControl']).'</td><td>'.($m['radarPriority']?'Yes':'No').'<br><small>'.h($m['radarReason']).'</small></td><td><strong>'.h($label).'</strong><br>'.h(implode('; ',$m['reasons'])).'</td><td>'.h($m['rating']??'Unknown').' / '.h($m['ratingRange']).'<br>'.h($m['oursCount']).' vs '.h($m['opponentCount']).' registered<br>Min '.h($min).' · Max '.h($max).'</td><td>'.h($m['lastVerifiedAt']).'<br>'.h($m['ageSeconds']===null?'Unknown':round($m['ageSeconds']/3600,1).' h old').($m['refreshOverdue']?' · beyond acquisition target':'').'</td></tr>';
+                        }
+                        echo '</tbody></table></div></details>';
+                    }
                 }
                 $hp=max(1,(int)($_GET['history_page']??1));$events=$store->history($row['record_key'],$hp);
                 foreach($events as $event){

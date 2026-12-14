@@ -40,48 +40,132 @@ final class Simulation
         }
         return $out;
     }
+    /** Data quality is not recruitment relevance. Keep each blocker explicit.
+     * The Green worker's configured target describes acquisition health; the
+     * pilot's 24h outer safety ceiling must not be silently relaxed.
+     */
+    public static function freshnessTarget(PDO $db):?int
+    {
+        try{
+            $q=$db->prepare('SELECT gffl_enabled,gffl_target_freshness_seconds FROM p2k_g_state WHERE club_slug=?');
+            $q->execute([Registry::CLUB]);$row=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$row)return null;
+            return (int)$row['gffl_enabled']===1?max(60,min(3600,(int)($row['gffl_target_freshness_seconds']??1200))):300;
+        }catch(\PDOException $e){
+            // During an isolated test or old schema preview the target may
+            // not be present. Never substitute a different data source.
+            if(!preg_match('/unknown column|no such column/i',$e->getMessage()))throw $e;
+            return null;
+        }
+    }
+    private static function timestamp(mixed $v):?int
+    {
+        if(!is_string($v)||trim($v)==='')return null;
+        $ts=strtotime($v.' UTC');return $ts===false?null:$ts;
+    }
+    private static function issues(array $d,array $need,?int $ts,int $now,bool $statsFresh,?int $seconds,?string $variant):array
+    {
+        $issues=[];
+        if($ts===null||$ts>$now+60)$issues[]='Match verification time unavailable';
+        elseif($ts<$now-self::MATCH_MAX_AGE)$issues[]='Match snapshot older than 24 hours';
+        if(empty($d['verified'])||empty($d['rosterComplete']))$issues[]='Unverified or incomplete roster snapshot';
+        if(empty($d['maxRatingKnown']))$issues[]='Rating ceiling unknown';
+        if(($d['locked']??null)===null)$issues[]='Registration lock status unknown';
+        if(($d['minimumPlayers']??null)===null)$issues[]='Minimum team size not established';
+        if(($d['maximumPlayers']??null)===null)$issues[]='Maximum team size not established';
+        if(count($d['oursRatings']??[])!==(int)($d['oursCount']??0)||count($d['opponentRatings']??[])!==(int)($d['opponentCount']??0))$issues[]='Some registered player ratings missing';
+        if(!$variant)$issues[]='Chess variant unknown';
+        if(!$seconds)$issues[]='Daily time control unknown';
+        if(!$statsFresh)$issues[]='Player ratings older than 72 hours or unverified';
+        if($need['reasonCode']==='rating_unavailable')$issues[]='Player rating unavailable for this variant';
+        if($need['reasonCode']==='opponent_evidence_unavailable')$issues[]='No opposing rating evidence';
+        if($need['reasonCode']==='model_size_limit')$issues[]='Lineup exceeds bounded model';
+        return array_values(array_unique($issues));
+    }
     public static function run(array $row,PDO $db,?int $now=null):array
     {
         $now=$now??time();
-        $empty=static fn($reason)=>['reason'=>$reason,'matches'=>[]];
+        $empty=static fn($reason)=>['reason'=>$reason,'matches'=>[],'provisional'=>[],'diagnostics'=>[],'counts'=>null,'context'=>null,'reasonCounts'=>[]];
         if($row['player_id']===null||$row['status']==='unsubscribed'||!$row['email_set'])return $empty('No eligible subscription identity.');
         $identity=Identity::resolve($db,$row['player_id'],null,$now);
         if(!$identity['roster_fresh']||!$identity['current_member'])return $empty('Membership cannot be confirmed from a fresh roster.');
         if($row['status']==='suspended_membership')return $empty('Reconcile membership before simulation.');
-        $stats=strtotime((string)$identity['stats_checked_at'].' UTC');
-        if(!$stats||$stats>$now+60||$stats<$now-self::RATING_MAX_AGE)return $empty('Current rating data unavailable or stale.');
+        $stats=self::timestamp($identity['stats_checked_at']);
+        $statsFresh=$stats!==null&&$stats<=$now+60&&$stats>=$now-self::RATING_MAX_AGE;
         $p=$row['preferences'];
-        // A critical-only subscriber has no scheduled digest. Critical alerts
-        // require administrator match selection in the later campaign phase.
-        if($p['frequency']==='critical')return $empty('Critical-only subscription: no automatic digest.');
+        $freshnessTarget=self::freshnessTarget($db);
         $catalog=Radar::privateCatalog($db,Registry::CLUB,$now);
         $details=[];foreach($catalog['details'] as $d)$details[(string)$d['matchId']]=$d;
-        $matches=[];$withheld=0;
+        $matches=[];$provisional=[];$diagnostics=[];$reasonCounts=[];
+        $counts=['total'=>count($catalog['matches']),'radar_priority'=>0,'qualifying'=>0,'provisional'=>0,'withheld'=>0,'excluded'=>0,'refresh_overdue'=>0];
+        $timezone=new DateTimeZone($p['timezone']?:'UTC');
+        $local=static fn(int $t)=>(new DateTimeImmutable('@'.$t))->setTimezone($timezone)->format('D, j M Y H:i:s T');
+        $controls=array_map(fn($days)=>$days*86400,$p['time_controls']);
         foreach($catalog['matches'] as $m){
             $d=$details[(string)$m['matchId']]??[];
-            if($p['category']!=='all'&&$p['category']!==$m['category'])continue;
+            $names=$d['registeredNames']??[];
+            // Reproduce the current-name personalized public Radar from this
+            // very same snapshot before adding stronger alias checks/preferences.
+            $d['alreadyRegistered']=in_array($identity['username'],$names,true);
+            $need=RecruitmentNeed::forPlayer($m,$d,$identity,$now);
+            $radarPriority=$need['priority'];
+            if($radarPriority)$counts['radar_priority']++;
             $variant=RecruitmentNeed::variant($d);
-            if($variant===null||!in_array($variant,$p['variants'],true))continue;
             $seconds=RecruitmentNeed::seconds($d['timeControl']??null);
-            if(!$seconds||(!$p['all_times']&&!in_array($seconds,array_map(fn($days)=>$days*86400,$p['time_controls']),true)))continue;
-            $ts=strtotime((string)($d['lastVerifiedAt']??'').' UTC');
-            // Unlike public browsing, an email must not infer missing lock or
-            // lineup constraints. Null maximum is unknown in Green ingestion.
-            if(!$ts||$ts>$now+60||$ts<$now-self::MATCH_MAX_AGE||empty($d['rosterComplete'])||
-                empty($d['maxRatingKnown'])||($d['locked']??null)!==false||($d['minimumPlayers']??null)===null||($d['maximumPlayers']??null)===null||
-                count($d['oursRatings']??[])!==(int)($d['oursCount']??0)||count($d['opponentRatings']??[])!==(int)($d['opponentCount']??0)){
-                $withheld++;continue;
+            $ts=self::timestamp($d['lastVerifiedAt']??null);
+            $age=$ts===null?null:max(0,$now-$ts);
+            $overdue=$age!==null&&$freshnessTarget!==null&&$age>$freshnessTarget;
+            if($overdue)$counts['refresh_overdue']++;
+            $issues=self::issues($d,$need,$ts,$now,$statsFresh,$seconds,$variant);
+            $hard=[];
+            if($p['frequency']==='critical')$hard[]='Critical-only subscription: no automatic digest';
+            if($p['category']!=='all'&&$p['category']!==$m['category'])$hard[]='Match category not selected';
+            if($variant!==null&&!in_array($variant,$p['variants'],true))$hard[]='Chess variant not selected';
+            if($seconds!==null&&!$p['all_times']&&!in_array($seconds,$controls,true))$hard[]='Time control not selected';
+            if($d['alreadyRegistered'])$hard[]='Already registered';
+            elseif(array_intersect(array_keys($identity['aliases']),$names)!==[])$hard[]='Already registered under a historical or conflicting alias';
+            if(($d['locked']??null)===true)$hard[]='Registration locked';
+            if($need['reasonCode']==='rating_outside_range'&&$statsFresh)$hard[]='Outside match rating range';
+            $reason=$need['reason'];
+            if($need['shortageFit']){
+                $reason.=' · '.$need['baseline'].' additional eligible players needed · '.($need['fitMode']==='portfolio'?'Competitive portfolio fit':'Competitive additional board');
+                if($need['projectedOpponent']>0)$reason.=' · '.$need['projectedOpponent'].' modeled opposing board(s) to assess the mandatory minimum';
             }
-            $d['alreadyRegistered']=array_intersect(array_keys($identity['aliases']),$d['registeredNames']??[])!==[];
-            $rating=$identity[$variant==='chess960'?'chess960':'classical'];
-            $need=RecruitmentNeed::evaluate($m,$d,(float)$rating,$now,true);
-            if(!$need['priority'])continue;
-            $local=(new DateTimeImmutable('@'.$m['startTime']))->setTimezone(new DateTimeZone($p['timezone']?:'UTC'))->format('D, j M Y H:i T');
-            $reason=$need['reason'].($need['baseline']>0&&!$need['full']?' · '.$need['baseline'].' additional eligible players needed':'');
             if($need['strengthen'])$reason.=' · projected score share +'.number_format($need['gain']*100,1).' pp';
-            $matches[]=$m+['localTime'=>$local,'reason'=>$reason,'priorityScore'=>$need['score']];
+            // Explicit preferences/registration blockers take precedence;
+            // otherwise unresolved evidence is not a negative fit decision.
+            if($hard){$state='excluded';$reasons=array_merge($hard,$issues);}
+            elseif($issues){
+                $state=$radarPriority?'provisional':'withheld';$reasons=$issues;
+            }elseif($radarPriority){$state='qualifying';$reasons=[$reason];}
+            else{$state='excluded';$reasons=[$need['reason']];}
+            $counts[$state]++;
+            if($state!=='qualifying')foreach(array_unique($reasons) as $why)$reasonCounts[$why]=($reasonCounts[$why]??0)+1;
+            $entry=$m+['localTime'=>$local((int)$m['startTime']),'reason'=>$reason,'priorityScore'=>$need['score']];
+            if($state==='qualifying')$matches[]=$entry;
+            elseif($state==='provisional')$provisional[]=$entry+['blockers'=>$reasons];
+            $diagnostics[]=[
+                'matchId'=>$m['matchId'],'name'=>$m['name'],'url'=>$m['url'],'localTime'=>$entry['localTime'],
+                'category'=>$m['category'],'variant'=>$variant??'Unknown','timeControl'=>$seconds===null?'Unknown':($seconds/86400).' d/m',
+                'rating'=>$variant===null?null:($identity[$variant==='chess960'?'chess960':'classical']??null),
+                'ratingRange'=>(int)($d['minRating']??0).'–'.(empty($d['maxRatingKnown'])?'unknown':((int)($d['maxRating']??0)>0?(string)$d['maxRating']:'open')),
+                'minimumPlayers'=>$d['minimumPlayers']??null,'maximumPlayers'=>$d['maximumPlayers']??null,
+                'oursCount'=>(int)($d['oursCount']??0),'opponentCount'=>(int)($d['opponentCount']??0),
+                'radarPriority'=>$radarPriority,'state'=>$state,'reasons'=>$reasons,'radarReason'=>$reason,
+                'lastVerifiedAt'=>$ts===null?'Unknown':gmdate('Y-m-d H:i:s',$ts).' UTC','ageSeconds'=>$age,'refreshOverdue'=>$overdue,
+            ];
         }
-        usort($matches,fn($a,$b)=>$b['priorityScore']<=>$a['priorityScore']?:$a['startTime']<=>$b['startTime']);
-        return ['reason'=>count($matches).' qualifying match(es); '.$withheld.' withheld for insufficient or stale match facts. Simulation only — pending verification is not authorization to send.','matches'=>$matches];
+        $sort=static fn($a,$b)=>$b['priorityScore']<=>$a['priorityScore']?:$a['startTime']<=>$b['startTime'];
+        usort($matches,$sort);usort($provisional,$sort);
+        usort($diagnostics,static fn($a,$b)=>(int)$b['radarPriority']<=>(int)$a['radarPriority']);
+        arsort($reasonCounts);
+        $until=$now+86400*Radar::MAX_WINDOW_DAYS;
+        return [
+            'reason'=>$counts['qualifying'].' qualifying match(es); '.$counts['provisional'].' Radar candidate(s) awaiting verification; '.$counts['withheld'].' other match(es) with unresolved data; '.$counts['excluded'].' excluded. Simulation only — pending verification is not authorization to send.',
+            'matches'=>$matches,'provisional'=>$provisional,'diagnostics'=>$diagnostics,'counts'=>$counts,'reasonCounts'=>$reasonCounts,
+            'context'=>['username'=>$identity['username'],'classical'=>$identity['classical'],'chess960'=>$identity['chess960'],'ratingCheckedAt'=>$stats===null?'Unknown':gmdate('Y-m-d H:i:s',$stats).' UTC',
+                'from'=>$local($now),'until'=>$local($until),'fromUtc'=>gmdate(DATE_ATOM,$now),'untilUtc'=>gmdate(DATE_ATOM,$until),
+                'freshnessTargetSeconds'=>$freshnessTarget,'matchMaxAgeSeconds'=>self::MATCH_MAX_AGE,'preferences'=>$p],
+        ];
     }
 }
