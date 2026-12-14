@@ -20,8 +20,13 @@ def test_targeted_rebuild_filters_heavy_sources_and_mca_cleanup():
     block = text[start:]
     assert "?array $targetUsers = null" in block
     assert "$coreTargetClause" in block
-    assert "$mcaTargetClause" in block
+    # MAD replaces delete-before-replay with scoped canonical evidence and
+    # post-replay pruning inside a transaction.
+    assert "CareerProgression::mcaEvents($this->analytics,$clubSlug,$targetKeys)" in block
+    assert "CareerProgression::validateMca($events,$players)" in block
     assert "$analyticsTargetClause" in block
-    assert "DELETE FROM p2k_an_achievement_unlocks WHERE club_slug=?{$analyticsTargetClause} AND achievement_key IN ($placeholders)" in block
+    assert "DELETE FROM p2k_an_achievement_unlocks WHERE club_slug=? AND username_key=? AND achievement_key=?" in block
+    assert "$this->analytics->beginTransaction()" in block
+    assert "$this->analytics->rollBack()" in block
     assert "$q->execute($coreArgs)" in block
     assert "$q->execute($analyticsArgs)" in block

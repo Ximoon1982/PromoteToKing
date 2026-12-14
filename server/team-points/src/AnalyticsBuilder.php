@@ -82,6 +82,8 @@ final class AnalyticsBuilder
             $fq=$this->analytics->prepare("SELECT CONCAT(COUNT(*),'|',COALESCE(MAX(event_date_updated_at),'1970-01-01 00:00:00'),'|',COALESCE(MAX(effective_event_date),'1970-01-01')) FROM p2k_lr_files WHERE club_slug=?");
             $fq->execute([$clubSlug]);
             $parts[]='mca-dates:'.(string)$fq->fetchColumn();
+            $aq=$this->analytics->prepare("SELECT CONCAT(COUNT(*),'|',COALESCE(BIT_XOR(CRC32(CONCAT_WS('|',ac.arena_id,ac.event_date,ac.date_precision))),0)) FROM p2k_lr_arena_acquisition ac JOIN p2k_lr_files f ON f.club_slug=ac.club_slug AND f.arena_id=ac.arena_id WHERE ac.club_slug=? AND f.status='processed' AND ac.event_date IS NOT NULL AND ac.date_precision IN ('known','index-visible-time','index-visible-date','index-machine','arena-machine')");
+            $aq->execute([$clubSlug]);$parts[]='mca-acquired-dates:'.(string)$aq->fetchColumn();
         } catch (\Throwable) {
             $parts[] = 'live:unavailable';
         }
@@ -241,8 +243,9 @@ final class AnalyticsBuilder
                 FROM p2k_lr_source_rows s
                 JOIN p2k_lr_files f ON f.club_slug=s.club_slug AND f.id=s.file_id
                 LEFT JOIN p2k_lr_attributions a ON a.club_slug=s.club_slug AND a.file_id=s.file_id AND a.source_row_no=s.source_row_no AND a.conflict=0
-                WHERE s.club_slug=? AND (COALESCE(f.event_date_updated_at,'1970-01-01 00:00:00')>? OR COALESCE(f.processed_at,'1970-01-01 00:00:00')>?)");
-            $q->execute([$clubSlug,$since,$since]);
+                LEFT JOIN p2k_lr_arena_acquisition ac ON ac.club_slug=f.club_slug AND ac.arena_id=f.arena_id
+                WHERE s.club_slug=? AND (COALESCE(f.event_date_updated_at,'1970-01-01 00:00:00')>? OR COALESCE(f.processed_at,'1970-01-01 00:00:00')>? OR (ac.event_date IS NOT NULL AND ac.date_precision IN ('known','index-visible-time','index-visible-date','index-machine','arena-machine') AND ac.updated_at>?))");
+            $q->execute([$clubSlug,$since,$since,$since]);
             foreach($q->fetchAll(PDO::FETCH_COLUMN)?:[] as $u)$add($u);
         }catch(\Throwable){}
 
@@ -280,7 +283,7 @@ final class AnalyticsBuilder
         if(!$madRepair&&!$queued&&$storedWatermark===$currentWatermark&&$last>0&&time()-$last<$minimumSeconds){
             return ['ran'=>false,'last_epoch'=>$last,'watermark'=>$currentWatermark];
         }
-        if(!$queued&&$storedWatermark!==''&&$storedWatermark!==$currentWatermark&&$last>0&&time()-$last<$minimumSeconds){
+        if(!$madRepair&&!$queued&&$storedWatermark!==''&&$storedWatermark!==$currentWatermark&&$last>0&&time()-$last<$minimumSeconds){
             return ['ran'=>false,'last_epoch'=>$last,'refresh_deferred'=>true,'reason'=>'source_coalescing','coalesce_seconds'=>$minimumSeconds];
         }
 
@@ -624,7 +627,6 @@ final class AnalyticsBuilder
         $targetSet = $targetKeys === [] ? null : array_fill_keys($targetKeys, true);
         $targetMarks = $targetKeys === [] ? '' : implode(',', array_fill(0, count($targetKeys), '?'));
         $coreTargetClause = $targetKeys === [] ? '' : " AND COALESCE(im.canonical_username_key,u.username_key) IN ($targetMarks)";
-        $mcaTargetClause = $targetKeys === [] ? '' : " AND COALESCE(a.canonical_username_key,s.raw_username_key) IN ($targetMarks)";
         $analyticsTargetClause = $targetKeys === [] ? '' : " AND username_key IN ($targetMarks)";
         $coreArgs = array_merge([$clubSlug], $targetKeys);
         $analyticsArgs = array_merge([$clubSlug], $targetKeys);
