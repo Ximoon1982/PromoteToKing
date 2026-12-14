@@ -1135,6 +1135,28 @@ final class GreenRepository
     public function boardCountPending(): int { return (int)$this->core->query("SELECT COUNT(*) FROM p2k_g_boards b JOIN p2k_g_matches m ON m.match_id=b.match_id WHERE b.needs_refresh=1 AND m.club_verified=1 AND m.time_class='daily' AND m.is_void=0 AND m.status IN ('registered','in_progress','finished')")->fetchColumn(); }
     public function unknownMatchCount(): int { return (int)$this->core->query("SELECT COUNT(*) FROM p2k_g_matches WHERE status='unknown' OR (trusted_legacy=0 AND ((index_bucket='in_progress' AND status='registered') OR (index_bucket='finished' AND status IN ('registered','in_progress')) OR (index_time_class IS NOT NULL AND index_time_class<>'' AND COALESCE(time_class,'')<>index_time_class)))")->fetchColumn(); }
 
+    /** Existing Match Assistant semantics, only for a complete settings observation.
+     * Zero is no optional limit, NULL is unknown. Historical NULLs are not
+     * retroactively interpreted as unrestricted; normal acquisition converges.
+     */
+    public static function observedRecruitmentTeamLimit(array $payload,array $keys):?int
+    {
+        $settings=$payload['settings']??null;
+        if(!is_array($settings)||strtolower(trim((string)($settings['time_class']??$payload['time_class']??'')))!=='daily'
+            ||trim((string)($settings['rules']??''))==='')return null;
+        $values=[];
+        foreach([$settings,$payload] as $source)foreach($keys as $key){
+            if(!array_key_exists($key,$source))continue;
+            $v=$source[$key];
+            if($v===null||$v==='')$n=0;
+            elseif((is_int($v)||is_string($v)||is_float($v))&&is_numeric($v)&&is_finite((float)$v)&&$v>=0&&$v<=65535&&(float)(int)$v===(float)$v)$n=(int)$v;
+            else return null;
+            $values[$n]=true;
+        }
+        if(count($values)>1)return null;
+        return $values?(int)array_key_first($values):0;
+    }
+
     public function storeMatch(int $id,array $payload,int $httpStatus=200): array
     {
         $oldQ=$this->core->prepare('SELECT payload_hash,trusted_legacy,status,time_class,board_count,p2k_score,opponent_score,result,competition_points,is_void,scoring_eligible,exclusion_reason,fact_source,max_rating,max_rating_state,club_verified,index_time_class,index_bucket FROM p2k_g_matches WHERE match_id=?');
@@ -1187,8 +1209,11 @@ final class GreenRepository
             return null;
         };
         $minRating=$readOptional(['min_rating','minimum_rating']);
-        $minPlayers=$readOptional(['min_team_players','minimum_players']);
-        $maxPlayers=$readOptional(['max_team_players','maximum_players']);
+        // For a verified registered Daily match with a real settings object,
+        // zero records a legitimately omitted/unset optional limit. NULL is
+        // reserved for insufficient/invalid/conflicting settings evidence.
+        $minPlayers=$rawStatus==='registered'?self::observedRecruitmentTeamLimit($payload,['min_team_players','minimum_players']):$readOptional(['min_team_players','minimum_players']);
+        $maxPlayers=$rawStatus==='registered'?self::observedRecruitmentTeamLimit($payload,['max_team_players','maximum_players']):$readOptional(['max_team_players','maximum_players']);
         $registrationLocked=null;
         foreach(['locked','is_locked','registration_locked'] as $flag){
             if(array_key_exists($flag,$club)){

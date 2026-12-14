@@ -110,7 +110,7 @@ body[data-surface="public-dashboard"][data-widget="hall-of-fame"] .p2kw-hof-list
 <script src="../../../assets/js/widgets/p2k-competition-v2159.js?v=p2k-2159-competition-3<?=$v3 ? '-ui-v3-1' : ''?>" defer></script>
 <?php elseif($widget==='recruitment-radar'): ?>
 <script src="../../../assets/js/shared/recruitment-lineup-core.js?v=p2k-2159-rivalry-green-1" defer></script>
-<script src="../../../assets/js/widgets/p2k-recruitment-radar-v2159.js?v=p2k-2.16.11-pra-b-1<?=$v3 ? '-ui-v3-1' : ''?>" defer></script>
+<script src="../../../assets/js/widgets/p2k-recruitment-radar-v2159.js?v=p2k-2.16.11-pra-b2-1<?=$v3 ? '-ui-v3-1' : ''?>" defer></script>
 <?php elseif($widget==='rivalry-spotlight'): ?>
 <script src="../../../assets/js/widgets/p2k-rivalry-v2159.js?v=p2k-2159-rival-linked-2<?=$v3 ? '-ui-v3-1' : ''?>" defer></script>
 <?php elseif(in_array($widget,['player-spotlight','tournament-winners','hall-of-fame'],true)): ?>

@@ -89,9 +89,7 @@ final class RecruitmentRadarGreenReadService
         $player=$username!==''?self::player($core,$username):null;
         $byId=[];foreach($result['matches'] as $m)$byId[(string)$m['matchId']]=$m;
         foreach($result['details'] as &$d){
-            $variant=RecruitmentNeed::variant($d);
-            $rating=$player===null?null:($player[$variant==='chess960'?'chess960':'classical']??null);
-            $d['recruitmentNeed']=RecruitmentNeed::evaluate($byId[(string)$d['matchId']],$d,$rating===null?null:(float)$rating,$now,$player!==null);
+            $d['recruitmentNeed']=RecruitmentNeed::forPlayer($byId[(string)$d['matchId']],$d,$player,$now);
         }
         unset($d);
         return $result;

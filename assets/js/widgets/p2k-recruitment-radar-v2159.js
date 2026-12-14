@@ -171,7 +171,7 @@ if(document.body.dataset.ui==='v3')API.searchParams.set('ui','v3');
       const tc=timeControl(info?.timeControl||m.timeControl);
       const attr=range(info);
 
-      const needsText=info?.verified&&need.verified?(need.full&&need.strengthen?'Lineup improvement (full team)':need.baseline>0?number(need.baseline)+' short':need.priority?'Lineup improvement needed':'No additional players needed'):'';
+      const needsText=info?.verified&&need.verified?(need.full&&need.strengthen?'Lineup improvement (full team)':need.baseline>0?(need.priority?number(need.baseline)+' short':need.reasonCode==='not_competitive'?'Shortage — not a competitive fit':number(need.baseline)+' short'):need.priority?'Lineup improvement needed':'No additional players needed'):'';
       return '<div class="p2kw-entry p2kw-radar-entry"><div class="p2kw-entry-main">'+
         '<strong title="'+enc(m.name||name)+'">'+enc(name)+'</strong>'+
         '<div class="p2kw-radar-meta" title="'+enc(fmtDate(m.startTime)+' · '+(league(m)?'League':'Friendly')+' · '+attr+' · '+timeControl(info?.timeControl||m.timeControl))+'">'+
