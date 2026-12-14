@@ -2,7 +2,7 @@ name: P2K 2.16.7 MAD MPG RPM qualification and installer
 on:
   push:
     branches: ['release/v2.16.5']
-    paths: ['tools/build-p2k-v2167-career.py','.github/workflows/p2k-v2167-career.yml','tests/mad_mpg_v2167.php','tests/rpm_v2167_browser.py','server/team-points/src/CareerProgression.php','assets/js/pages/dashboard-insights-charts.js']
+    paths: ['tools/build-p2k-v2167-career.py','.github/workflows/p2k-v2167-career.yml','tests/mad_mpg_v2167.php','tests/rpm_v2167_browser.py','server/team-points/src/CareerProgression.php','assets/js/pages/dashboard-insights-charts.js','tests/test_next_release_tournament_achievement_dates.py','tests/test_v2151_incremental_achievement_maintenance.py','server/team-points/src/AnalyticsBuilder.php','server/team-points/src/Repository.php','assets/js/dashboard/insights-controller.js']
 permissions:
   contents: read
   actions: read
