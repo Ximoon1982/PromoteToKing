@@ -54,7 +54,7 @@ with sync_playwright() as pw:
             for graph,first,count in [(daily,"2024-12",17),(live,"2026-01",4)]:
                 line=graph.locator("path.p2k-chart-line").get_attribute("d")
                 assert " H" not in line and " V" not in line and line.count(" L")==count,line
-                assert first in graph.locator("svg").inner_text()
+                assert first in graph.locator("svg").text_content()
             assert daily.locator('.p2k-career-rank-marker').count()==1
             assert live.locator('.p2k-career-rank-marker').count()==2
             assert live.locator('svg image').count()==0 and daily.locator('svg image').count()==0
