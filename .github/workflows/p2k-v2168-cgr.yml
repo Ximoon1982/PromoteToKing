@@ -1,0 +1,79 @@
+name: P2K 2.16.8 CGR qualification and installer
+on:
+  push:
+    branches: ['release/v2.16.5']
+    paths: ['tools/build-p2k-v2168-cgr.py','.github/workflows/p2k-v2168-cgr.yml','tests/cgr_v2168.php','tests/cgr_v2168_browser.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: mad-isolated-test
+          MARIADB_ROOT_HOST: '%'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite,pdo_mysql
+          coverage: none
+      - name: PHP and JavaScript syntax and existing achievement contracts
+        run: |
+          php -l server/team-points/src/CareerProgression.php
+          php -l server/team-points/src/AnalyticsBuilder.php
+          php -l server/team-points/src/Repository.php
+          php -l server/team-points/public/player-profile.php
+          node --check assets/js/dashboard/insights-controller.js
+          node --check assets/js/pages/dashboard-insights.js
+          node --check assets/js/pages/dashboard-insights-charts.js
+          python3 -m pip install pytest playwright
+          python3 -m pytest -q tests/test_v2151_incremental_achievement_maintenance.py tests/test_v2151_achievement_target_scope.py tests/test_v2151_analytics_achievement_convergence.py tests/test_next_release_tournament_achievement_dates.py
+          php tests/analytics_convergence_v21097_test.php
+          php tests/personal_recap_v2165.php
+          php tests/pyr10_access.php
+          php tests/pyr11_visits.php
+          php tests/cgr_v2168.php
+      - name: Real MariaDB achievement repair and historical progression
+        env:
+          MAD_DB_PASSWORD: mad-isolated-test
+        run: php tests/mad_mpg_v2167.php /tmp/career-fixture.json
+      - name: Actual unified profile desktop and mobile interactions
+        run: |
+          if command -v google-chrome >/dev/null; then
+            VWE_CHROMIUM_EXECUTABLE="$(command -v google-chrome)" python3 tests/cgr_v2168_browser.py /tmp/career-fixture.json
+          else
+            python3 -m playwright install --with-deps chromium
+            python3 tests/cgr_v2168_browser.py /tmp/career-fixture.json
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.16.7-MAD-MPG-RPM-installer
+          run-id: 49248183551
+          github-token: ${{ github.token }}
+          path: base
+      - name: Build cumulative package and check actual Release Control upload
+        run: |
+          python3 tools/build-p2k-v2168-cgr.py base/P2K_2.16.7_MAD_MPG_RPM_RC_7ada3655f3b2.zip
+          php tests/pyr6_release_zip.php dist/P2K_2.16.8_CGR_RC_*.zip
+          (cd dist && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.16.8-CGR-installer
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30

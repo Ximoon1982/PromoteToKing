@@ -140,7 +140,7 @@
     const placed=[],radius=12,separation=radius*2+3;
     const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
     for(const m of ms){
-      const px=x(m.at),py=y(m.points);
+      const px=x(m.at),py=y(m,px);
       if(px===null||!Number.isFinite(px)||!Number.isFinite(py)||py<bounds.top-1||py>bounds.bottom+1)continue;
       const candidates=[];
       for(let dy=-9;dy<=9;dy++)for(let dx=-9;dx<=9;dx++){
@@ -173,8 +173,8 @@
   }
 
   function renderNativeBarLine(hostId, rows, options = {}) {
-    const {xKey="month",barKey="points",lineKey="cumulative_points",barLabel="Monthly points",lineLabel="Cumulative points",history=null,milestones=[],lineColor="#f6b73c",barColor="#4aa8d8"}=options;
-    const career=Array.isArray(history);
+    const {xKey="month",barKey="points",lineKey="cumulative_points",barLabel="Monthly points",lineLabel="Cumulative points",history=null,careerChart=false,milestones=[],lineColor="#f6b73c",barColor="#4aa8d8"}=options;
+    const career=careerChart||Array.isArray(history);
     if(career)for(const id of nativeChartZoom.keys())if(id.startsWith("playerCareer-")&&!byId(id))nativeChartZoom.delete(id);
     const host=byId(hostId);if(!host)return;host.replaceChildren();if(!Array.isArray(rows)||!rows.length)return nativeChartEmpty(host,"No database data is available.");
     let start=0,end=rows.length-1;const zoom=nativeChartZoom.get(hostId);if(zoom){start=zoom[0];end=zoom[1];}const visible=rows.slice(start,end+1),width=career?Math.max(260,Math.round(host.clientWidth||760)):760,height=career?340:300,margin={left:career&&width<480?42:56,right:career&&width<480?40:58,top:18,bottom:42},iw=width-margin.left-margin.right,ih=height-margin.top-margin.bottom,lineMax=Math.max(1,...visible.map(r=>Number(r[lineKey])||0)),barMax=Math.max(1,...visible.map(r=>Number(r[barKey])||0)),svg=nativeSVG("svg",{viewBox:`0 0 ${width} ${height}`,role:career?"group":"img","aria-label":career?"Career points and rank progression":lineLabel,preserveAspectRatio:"none"});host.appendChild(svg);if(career)svg.style.height=height+"px";
@@ -187,14 +187,20 @@
       return Number.isFinite(fraction)?margin.left+slot*(i+Math.max(0,Math.min(1,fraction))):null;
     };
     let pathData=visible.map((r,i)=>`${i?"L":"M"}${X(i)},${YLine(r[lineKey])}`).join(" ");
+    // Month-end anchors and linear interpolation; exact event data remains in marker tooltips.
+    const opening=Number(visible[0][lineKey])-Number(visible[0][barKey]);
+    const monthlyY=px=>{
+      const position=Math.max(0,Math.min(visible.length,(px-margin.left)/slot));
+      const i=Math.min(visible.length-1,Math.floor(position));
+      const a=i===0?opening:Number(visible[i-1][lineKey]),b=Number(visible[i][lineKey]);
+      return YLine(a+(b-a)*(position-i));
+    };
     if(career){
-      pathData=`M${margin.left},${YLine(Number(visible[0][lineKey])-Number(visible[0][barKey]))}`;
-      for(const row of history){const x=timeX(row.at);if(x!==null)pathData+=` H${x} V${YLine(row.points)}`;}
-      pathData+=` H${width-margin.right} V${YLine(visible[visible.length-1][lineKey])}`;
+      pathData=`M${margin.left},${YLine(opening)}`+visible.map((r,i)=>` L${margin.left+slot*(i+1)},${YLine(r[lineKey])}`).join("");
     }
     const path=nativeSVG("path",{d:pathData,stroke:lineColor,class:"p2k-chart-line"});svg.appendChild(path);
     const selection=nativeSVG("rect",{y:margin.top,height:ih,class:"p2k-chart-selection",visibility:"hidden"}),overlay=nativeSVG("rect",{x:margin.left,y:margin.top,width:iw,height:ih,fill:"transparent",style:"cursor:crosshair"});svg.append(selection,overlay);let drag=null;const li=px=>Math.max(0,Math.min(visible.length-1,Math.floor((px-margin.left)/iw*visible.length)));overlay.addEventListener("pointermove",event=>{if(event.pointerType==="touch"&&drag===null)return;const rect=svg.getBoundingClientRect(),px=(event.clientX-rect.left)/rect.width*width;if(drag!==null){selection.setAttribute("visibility","visible");selection.setAttribute("x",Math.min(drag,px));selection.setAttribute("width",Math.abs(px-drag));return;}const r=visible[li(px)];nativeChartTip(host,event,`<strong>${escapeHTML(String(r[xKey]))}</strong><br><span style="color:${barColor}">■</span> ${barLabel}: <b>${number(r[barKey])}</b><br><span style="color:${lineColor}">●</span> ${lineLabel}: <b>${number(r[lineKey])}</b>`);});overlay.addEventListener("pointerleave",()=>{if(drag===null)hideNativeChartTip(host)});overlay.addEventListener("pointerdown",event=>{if(event.pointerType==="touch")return;const rect=svg.getBoundingClientRect();drag=(event.clientX-rect.left)/rect.width*width;overlay.setPointerCapture(event.pointerId);});overlay.addEventListener("pointerup",event=>{const rect=svg.getBoundingClientRect(),finish=(event.clientX-rect.left)/rect.width*width,begin=drag;drag=null;selection.setAttribute("visibility","hidden");if(begin===null||Math.abs(finish-begin)<18)return;const a=li(Math.min(begin,finish)),b=li(Math.max(begin,finish));nativeChartZoom.set(hostId,[start+a,start+b]);renderNativeBarLine(hostId,rows,options);});overlay.addEventListener("dblclick",()=>{nativeChartZoom.delete(hostId);renderNativeBarLine(hostId,rows,options);});const ticks=Math.min(6,visible.length);for(let i=0;i<ticks;i+=1){const j=Math.round((visible.length-1)*i/Math.max(1,ticks-1)),t=nativeSVG("text",{x:X(j),y:height-13,"text-anchor":i===0?"start":i===ticks-1?"end":"middle",class:"p2k-chart-axis"});t.textContent=String(visible[j][xKey]);svg.appendChild(t);}const leftTitle=nativeSVG("text",{x:6,y:16,class:"p2k-chart-axis"});leftTitle.textContent="Cumulative";const rightTitle=nativeSVG("text",{x:width-6,y:16,"text-anchor":"end",class:"p2k-chart-axis"});rightTitle.textContent="Monthly";svg.append(leftTitle,rightTitle);overlay.addEventListener("click",event=>{const rect=svg.getBoundingClientRect(),px=(event.clientX-rect.left)/rect.width*width,r=visible[li(px)];nativeChartTip(host,event,`<strong>${escapeHTML(String(r[xKey]))}</strong><br><span style="color:${barColor}">■</span> ${barLabel}: <b>${number(r[barKey])}</b><br><span style="color:${lineColor}">●</span> ${lineLabel}: <b>${number(r[lineKey])}</b>`);});installPinchZoom(overlay,svg,hostId,rows,start,end,()=>renderNativeBarLine(hostId,rows,options));host._p2kResetZoom=()=>{nativeChartZoom.delete(hostId);renderNativeBarLine(hostId,rows,options);};
-    if(career)renderCareerRankMarkers(svg,host,milestones,timeX,YLine,{left:margin.left,right:width-margin.right,top:margin.top,bottom:height-margin.bottom},lineColor);
+    if(career)renderCareerRankMarkers(svg,host,milestones,timeX,(_m,px)=>monthlyY(px),{left:margin.left,right:width-margin.right,top:margin.top,bottom:height-margin.bottom},lineColor);
   }
 
   function renderOpponentTopChart(rows) {

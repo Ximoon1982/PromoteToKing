@@ -3785,8 +3785,16 @@ $a=$this->analytics();$page=max(1,$page);$pageSize=max(10,min(50,$pageSize));$de
             $profile['achievements']=array_values($earnedByKey);
         } catch (\Throwable) { $profile['achievements']=$fallbackAchievements; }
         if($includeMonthly){
+            $activityStart=null;
+            try{$activityStart=CareerProgression::dailyActivityStart($this->pdo,$clubSlug,$aliasKeys);}
+            catch (\Throwable $e){error_log('P2K daily activity start: '.$e->getMessage());}
+            // A stored month with games is activity even when it earned zero points.
+            // Ignore membership-only zero rows in the fallback projection.
+            $fallback=array_values(array_filter($profile['monthly'],static fn($r)=>(int)($r['games']??0)>0||(float)($r['points']??0)!=0.0));
+            $profile['monthly']=CareerProgression::displayMonths($fallback,$activityStart);
             try{
                 $profile['daily_career']=CareerProgression::build(CareerProgression::dailyEvents($this->pdo,$clubSlug,$aliasKeys),self::dailyRankDefinitions(),'daily',(float)$profile['points']);
+                $profile['daily_career']['monthly']=CareerProgression::displayMonths($profile['daily_career']['monthly'],$activityStart);
             }catch(\Throwable $e){$profile['daily_career']=null;error_log('P2K daily career: '.$e->getMessage());}
             if(is_array($profile['live']??null)){
                 try{
@@ -3794,6 +3802,7 @@ $a=$this->analytics();$page=max(1,$page);$pageSize=max(10,min(50,$pageSize));$de
                     $players=CareerProgression::mcaPlayers($this->analytics(),$clubSlug,[$usernameKey]);
                     CareerProgression::validateMca($events,$players);
                     $profile['live_career']=CareerProgression::build($events,LiveRanksService::thresholds(),'mca',(float)$profile['live']['points']);
+                    $profile['live_career']['monthly']=CareerProgression::displayMonths($profile['live_career']['monthly']);
                     // A missing persisted rank date can be shown immediately from
                     // reconciled read-only evidence, without writing on a public read.
                     if($profile['live_career']['reconciled']){

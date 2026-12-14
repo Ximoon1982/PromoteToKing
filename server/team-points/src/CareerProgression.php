@@ -35,6 +35,47 @@ final class CareerProgression
         usort($rows,static fn($a,$b)=>strcmp($a['username_key'],$b['username_key'])?:strcmp($a['at']??'9999-12-31',$b['at']??'9999-12-31')?:((int)$a['file_id']<=>(int)$b['file_id']));
         return $rows;
     }
+    /** Earliest confirmed started Daily board, not membership or registration. */
+    public static function dailyActivityStart(PDO $db,string $club,array $aliases):?string
+    {
+        if(!$aliases)return null;
+        $marks=implode(',',array_fill(0,count($aliases),'?'));
+        $q=$db->prepare("SELECT MIN(m.start_time) FROM p2k_tp_boards b
+            JOIN p2k_tp_members u ON u.member_id=b.member_id
+            JOIN p2k_tp_match_metadata m ON m.club_slug=u.club_slug AND m.match_id=b.match_id
+            WHERE u.club_slug=? AND u.username_key IN ($marks) AND m.is_void=0
+            AND m.status IN ('in_progress','finished') AND m.start_time<=UTC_TIMESTAMP()");
+        $q->execute(array_merge([$club],$aliases));
+        $d=substr((string)$q->fetchColumn(),0,10);
+        return self::validDate($d)?$d:null;
+    }
+
+    /** Profile-only monthly display range; never changes event or rank evidence. */
+    public static function displayMonths(array $rows,?string $activityStart=null,?string $today=null):array
+    {
+        $today=$today??gmdate('Y-m-d');
+        $start=$activityStart!==null&&self::validDate($activityStart)?substr($activityStart,0,7):null;
+        $by=[];
+        foreach($rows as $row){
+            $m=(string)($row['month']??'');
+            if(!self::validDate($m.'-01'))continue;
+            $by[$m]=$row;
+            if($start===null||$m<$start)$start=$m;
+        }
+        if($start===null)return [];
+        $end=substr($today,0,7);
+        foreach(array_keys($by) as $m)if($m>$end)$end=$m;
+        $cursor=new DateTimeImmutable($start.'-01',new DateTimeZone('UTC'));
+        $last=new DateTimeImmutable($end.'-01',new DateTimeZone('UTC'));
+        $out=[];$cum=0.0;
+        while($cursor<=$last){
+            $m=$cursor->format('Y-m');$row=$by[$m]??['month'=>$m,'points'=>0.0,'games'=>0,'wins'=>0,'draws'=>0,'losses'=>0];
+            $cum=round($cum+(float)$row['points'],2);$row['cumulative_points']=$cum;$out[]=$row;
+            $cursor=$cursor->modify('+1 month');
+        }
+        return $out;
+    }
+
     private static function validDate(string $s):bool
     {
         return preg_match('/^\d{4}-\d{2}-\d{2}$/D',$s)===1&&checkdate((int)substr($s,5,2),(int)substr($s,8,2),(int)substr($s,0,4));
