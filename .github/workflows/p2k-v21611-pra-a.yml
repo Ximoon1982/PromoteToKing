@@ -2,7 +2,7 @@ name: P2K 2.16.11 PRA-A qualification and installer
 on:
   push:
     branches: ['release/v2.16.11']
-    paths: ['tools/build-p2k-v21611-pra-a.py','.github/workflows/p2k-v21611-pra-a.yml','tests/pra_a_v21611.php','tests/pra_a_http_v21611.py','api/emailalerts/**','server/emailalerts/**','assets/css/emailalerts.css','assets/js/pages/emailalerts-frame.js','tests/pra_a_scroll_v21611.py']
+    paths: ['tools/build-p2k-v21611-pra-a.py','.github/workflows/p2k-v21611-pra-a.yml','tests/pra_a_v21611.php','tests/pra_a_http_v21611.py','api/emailalerts/**','server/emailalerts/**','assets/css/emailalerts.css','assets/js/pages/emailalerts-frame.js','tests/pra_a_scroll_v21611.py','tests/pra_a_admin_session_v21611.php','server/team-points/src/Auth.php','assets/js/admin/admin-shell.js','assets/js/pages/emailalerts-reconnect.js']
 permissions:
   contents: read
   actions: read

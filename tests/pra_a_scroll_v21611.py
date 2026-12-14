@@ -22,6 +22,23 @@ with tempfile.TemporaryDirectory() as tmp:
         dst=web/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     boot=web/"server/team-points/src/bootstrap.php";boot.parent.mkdir(parents=True);boot.write_text(bootstrap)
     (web/"index.html").write_text(parent)
+    # Exercise the actual admin shell route builder and the real OAuth URL sanitizer.
+    shell_js=web/"assets/js/admin/admin-shell.js"
+    shell_js.parent.mkdir(parents=True,exist_ok=True)
+    shutil.copyfile(ROOT/"assets/js/admin/admin-shell.js",shell_js)
+    dash=(ROOT/"assets/js/pages/dashboard-v2.js").read_text()
+    start=dash.index("function applyOAuthContext(target)")
+    end=dash.index("// Only a real OAuth identity",start)
+    oauth_helper=dash[start:end]
+    (web/"route.html").write_text("""<!doctype html><div id="adminShellDetail"><div id="adminShellDetailTabs"></div><a id="adminShellDetailStandalone"></a><div id="adminShellDetailFrameWrap"><iframe id="adminShellDetailFrame"></iframe></div><div id="adminShellNativeDetailHost"></div></div>
+    <script src="/assets/js/admin/admin-shell.js"></script><script>
+    const query=new URLSearchParams(location.search);
+    """+oauth_helper+"""
+    const state={admin:true,category:"members",adminDetail:"email-alerts",adminDetailTab:"subscribers",adminShellLoadedAt:1};
+    const byId=id=>document.getElementById(id);
+    const shell=P2K_DASHBOARD_MODULES.adminShell.create({state,byId,escapeHTML:s=>String(s),number:String,setText:()=>{},applyOAuthContext,setIntegratedFrameActivity:()=>{},ensureIntegratedFrame:()=>{},writeNavigationState:()=>{},tools:[]});
+    shell.renderAdminShellDetail();
+    </script>""")
     seed=r'''require $argv[1].'/server/emailalerts/src/Registry.php';
     $s=\P2K\EmailAlerts\Registry::initialize($argv[1]);$s->setEnrollment(true,'admin');
     $p=['frequency'=>'weekly','category'=>'league','variants'=>['standard'],'all_times'=>true,'timezone'=>'Europe/Luxembourg','consent'=>'1','email'=>'sample@example.invalid','revision'=>'0'];
@@ -39,6 +56,16 @@ with tempfile.TemporaryDirectory() as tmp:
         with sync_playwright() as pw:
             exe=shutil.which("google-chrome") or shutil.which("chromium")
             b=pw.chromium.launch(headless=True,args=["--no-sandbox"],**({"executable_path":exe} if exe else {}))
+            route=b.new_page(extra_http_headers={"X-Fixture-User":"admin","X-Fixture-Admin":"admin"})
+            route.goto(origin+"/route.html?ui=v3&admin=1&name=someoneelse")
+            f=route.frame_locator("iframe")
+            f.get_by_role("heading",name="Recruitment Alerts — Administration").wait_for()
+            target=route.locator("iframe").get_attribute("src")
+            assert "pra_admin=1" in target and "embedded=1" in target and "active=1" in target,target
+            assert "&admin=1" not in target,target
+            assert "pra_admin=1" in route.locator("#adminShellDetailStandalone").get_attribute("href")
+            route.close()
+            print("PASS real admin shell route and OAuth sanitizer preserve PRA administrative mode")
             def fully_sized(page):
                 page.wait_for_function("""()=>{const f=document.querySelector('iframe'),m=f?.contentDocument?.querySelector('main');return m&&f.clientHeight>=Math.ceil(m.getBoundingClientRect().height)&&f.clientHeight<=Math.max(900,Math.ceil(m.getBoundingClientRect().height)+8)}""")
             for width in (390,1180):
