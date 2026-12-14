@@ -1,4 +1,4 @@
-# P2K 2.16.10 — Pending PDR refinements (no release)
+# P2K 2.16.10 — PDR refinements (same version)
 
 PDR-11–14: allow native scroll chaining on the fixed dashboard's three widget
 containers; preserve the expanded Hall list's existing overscroll containment.
@@ -15,10 +15,9 @@ missing or failed images retain a small fallback. The competition tag uses
 Friendly, including legacy cached Open labels; Open rating remains unchanged.
 Selection, ranking, scores, explanations and full assistant are unchanged.
 Mobile pills use slightly tighter spacing to keep representative row heights
-from growing. The current version remains 2.16.10. Release packaging and
-promotion remain explicitly on hold.
+from growing. The current version remains 2.16.10. Installer delivery authorized; promotion remains explicitly on hold.
 
-Qualification plan: baseline-versus-current row geometry at 320–1452px;
+Qualification: baseline-versus-current row geometry at 320–1452px;
 cached and live recommendation messages; missing/duplicate/invalid and broken
 logos; read-only endpoint gateway guard; native wheel and touch gestures over
 the three widgets, independent expanded Hall list; all prior PDR regressions.
