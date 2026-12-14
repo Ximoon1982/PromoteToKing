@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Cumulative PDR overlay from the exact qualified 2.16.10 installer."""
+"""Cumulative PRA-A scrolling correction from the exact qualified 2.16.11 installer."""
 import hashlib,json,subprocess,sys,zipfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-BASE="597c379e2772646202550f101f4df577d8a3505e"
-BASE_SHA="3812fef5c99e55a49da9a9da440bc25c2c736472e28fe96f81bc642e1d1ef8cc"
-OVERLAY=("server/emailalerts/src/Registry.php","api/emailalerts/index.php","assets/css/emailalerts.css","assets/js/admin/admin-shell.js",)
+BASE="462bf2646189e5372abe7372e1de3b77ac5083a5"
+BASE_SHA="59ed57b62b72af55f04570fc4171f904c14ee693a669d9d83eac6c59f8a35bf0"
+OVERLAY=("api/emailalerts/index.php","assets/css/emailalerts.css","assets/js/pages/emailalerts-frame.js",)
 def sha(b):return hashlib.sha256(b).hexdigest()
 def main():
     source=Path(sys.argv[1])
@@ -19,7 +19,7 @@ def main():
         assert all(n.startswith(prefix) for n in z.namelist())
         files={n[len(prefix):]:z.read(n) for n in z.namelist() if not n.endswith("/")}
     old=json.loads(files["CANDIDATE_RELEASE.json"])
-    assert old["source_head"]==BASE and old["version"]=="2.16.10"
+    assert old["source_head"]==BASE and old["version"]=="2.16.11"
     assert sha(files["CANDIDATE_PAYLOAD.sha256"])==old["payload_manifest_sha256"]
     paths=set();recovery=set()
     for manifest in ("CANDIDATE_PAYLOAD.sha256","RECOVERY_PLANE.sha256"):
@@ -33,9 +33,6 @@ def main():
     key=f"p2k-2.16.11-{head[:12]}-{sha((head+'|pra-a').encode())[:16]}"
     ui=files["payload/ui-v2.html"];assert old["cache_key"].encode() in ui
     ui=ui.replace(old["cache_key"].encode(),key.encode())
-    needle=b'<div hidden id="personalMember">'
-    assert ui.count(needle)==1
-    ui=ui.replace(needle,needle+b'\n<p class="dashboard-personal-alerts"><a class="dashboard-rank-link" href="/api/emailalerts/">Email recruitment alerts \xe2\x86\x92</a></p>')
     import re
     for asset in (b"assets/js/pages/ui-version-gate.js",b"assets/js/pages/dashboard-v2.js",b"assets/js/admin/admin-shell.js",b"assets/js/admin/admin-session-controller.js",b"assets/js/admin/tool-registry.js",b"assets/js/dashboard/insights-controller.js",b"assets/js/dashboard/match-assistant.js",b"assets/css/dashboard-v2.css",b"config/site-branding.js",b"assets/js/site-config.js",b"assets/js/dashboard/dashboard-bootstrap.js"):
         ui,n=re.subn(re.escape(asset)+rb'(?:\?v=[^"\'\s<>]*)?',lambda m:asset+b'?v='+key.encode(),ui)
@@ -57,9 +54,9 @@ def main():
     files["payload/VERSION"]=b"2.16.11\n"
     manifest="".join(sha(files["payload/"+p])+"  ./"+p+"\n" for p in sorted(paths)).encode()
     files["CANDIDATE_PAYLOAD.sha256"]=manifest
-    meta={**old,"version":"2.16.11","source_head":head,"cache_key":key,"build_id":"p2k-pra-a-"+head[:12],"qualification_workflow":"p2k-v21611-pra-a.yml","payload_manifest_sha256":sha(manifest),"accepted_public_builds":[{"version":"2.16.10","source_head":BASE}]+old["accepted_public_builds"]}
+    meta={**old,"version":"2.16.11","source_head":head,"cache_key":key,"build_id":"p2k-pra-a-"+head[:12],"qualification_workflow":"p2k-v21611-pra-a.yml","payload_manifest_sha256":sha(manifest),"accepted_public_builds":[{"version":"2.16.11","source_head":BASE}]+old["accepted_public_builds"]}
     files["CANDIDATE_RELEASE.json"]=(json.dumps(meta,indent=2)+"\n").encode()
-    files["README.txt"]+=b"\n"+(ROOT/"docs/v21611-pra-a.md").read_bytes()
+    files["README.txt"]+=b"\n"+(ROOT/"docs/v21611-pra-a-scroll.md").read_bytes()
     out=ROOT/"dist";out.mkdir(exist_ok=True)
     label="P2K_2.16.11_PRA_A_RC";archive=out/(label+"_"+head[:12]+".zip")
     with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED,compresslevel=9) as z:

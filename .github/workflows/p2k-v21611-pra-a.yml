@@ -2,7 +2,7 @@ name: P2K 2.16.11 PRA-A qualification and installer
 on:
   push:
     branches: ['release/v2.16.11']
-    paths: ['tools/build-p2k-v21611-pra-a.py','.github/workflows/p2k-v21611-pra-a.yml','tests/pra_a_v21611.php','tests/pra_a_http_v21611.py','api/emailalerts/**','server/emailalerts/**','assets/css/emailalerts.css']
+    paths: ['tools/build-p2k-v21611-pra-a.py','.github/workflows/p2k-v21611-pra-a.yml','tests/pra_a_v21611.php','tests/pra_a_http_v21611.py','api/emailalerts/**','server/emailalerts/**','assets/css/emailalerts.css','assets/js/pages/emailalerts-frame.js','tests/pra_a_scroll_v21611.py']
 permissions:
   contents: read
   actions: read
@@ -31,6 +31,7 @@ jobs:
           node --check assets/js/dashboard/match-assistant.js
           php -l server/emailalerts/src/Registry.php
           php -l api/emailalerts/index.php
+          node --check assets/js/pages/emailalerts-frame.js
           php tests/pra_a_v21611.php
           python3 tests/pra_a_http_v21611.py
           php tests/ui_v3_widget_isolation.php
@@ -43,20 +44,21 @@ jobs:
           python3 tests/pdr_v21610_browser.py
           python3 tests/pdr_scroll_recommendations_v21610.py
           python3 tests/pdr_access_v21610.py
+          python3 tests/pra_a_scroll_v21611.py
       - uses: actions/download-artifact@v4
         with:
-          name: P2K-2.16.10-PDR4-installer
-          run-id: 49321442326
+          name: P2K-2.16.11-PRA-A-installer
+          run-id: 49411408216
           github-token: ${{ github.token }}
           path: base
       - name: Build cumulative package and check actual Release Control upload
         run: |
-          python3 tools/build-p2k-v21611-pra-a.py base/P2K_2.16.10_PDR_RC_597c379e2772.zip
+          python3 tools/build-p2k-v21611-pra-a.py base/P2K_2.16.11_PRA_A_RC_462bf2646189.zip
           php tests/pyr6_release_zip.php dist/P2K_2.16.11_PRA_A_RC_*.zip
           (cd dist && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: P2K-2.16.11-PRA-A-installer
+          name: P2K-2.16.11-PRA-A2-installer
           path: dist/*
           if-no-files-found: error
           retention-days: 30
