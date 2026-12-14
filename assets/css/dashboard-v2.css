@@ -1257,3 +1257,9 @@
   .dashboard-recommendation-line { column-gap: 4px; }
   .dashboard-recommendation .dashboard-tag { font-size: 9px; padding-inline: 3px; }
 }
+
+/* Guest-safe first paint; only a verified session reveals member navigation. */
+#dashboardPublicTabs button[hidden]{display:none!important}
+html:not([data-p2k-dashboard-access="member"]) #dashboardPublicTabs{grid-template-columns:1fr}
+html:not([data-p2k-dashboard-access="member"]) #dashboardPublicTabs :is([data-public-page="hall"],[data-public-page="insights"]){display:none!important}
+html:not([data-p2k-dashboard-access="member"]) #publicDashboardPanel .dashboard-team-card{display:none!important}

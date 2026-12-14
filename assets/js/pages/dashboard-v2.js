@@ -272,7 +272,10 @@ target.searchParams.delete("simulatedOAuth");
 const display=String(query.get("name")||"").trim();if(/^[A-Za-z0-9_-]{1,80}$/.test(display))target.searchParams.set("name",display);else target.searchParams.delete("name");target.searchParams.delete("admin");
 return target;
 }
-const viewed=()=>window.P2K_AUTH?.getDisplayUsername?.()||state.session?.username||"";
+// Only a real OAuth identity grants the member dashboard. Display-name and
+// simulated-OAuth query parameters do not constitute authentication.
+const dashboardAuthenticated=()=>window.P2K_AUTH?.mode==="real-oauth"&&Boolean(window.P2K_AUTH?.getSession?.()?.username);
+const viewed=()=>dashboardAuthenticated()?(window.P2K_AUTH?.getDisplayUsername?.()||state.session?.username||window.P2K_AUTH?.getSession?.()?.username||""):"";
 function preservedURL(route,{classic=false}={}) {
 const target=new URL(route,location.href);
 for(const [key,value] of query){if(key!=="ui"&&!target.searchParams.has(key))target.searchParams.append(key,value)}
@@ -283,7 +286,7 @@ return target;
 }
 function applyBranding() {
 const title = config.siteName || "Promote to King";
-const subtitle = config.siteDescription || "Play together. Improve together. Promote to King.";
+const subtitle = config.siteDescription || "More than a game, more than a club.";
 const logoPath = config.logoPath || "assets/images/p2k-logo.jpg";
 const logoAlt = config.logoAlt || "Promote to King club logo";
 const logoLink = byId("siteClubLink");
@@ -451,12 +454,19 @@ button.tabIndex = active ? 0 : -1;
 document.querySelectorAll("[data-hall-panel]").forEach(panel => { panel.hidden = panel.dataset.hallPanel !== state.hallSubtab; });
 }
 function renderView() {
+const authenticated=dashboardAuthenticated();
+document.documentElement.dataset.p2kDashboardAccess=authenticated?"member":"guest";
+for(const button of document.querySelectorAll('[data-public-page="hall"],[data-public-page="insights"]')){
+  button.hidden=!authenticated;
+  button.disabled=!authenticated;
+}
+if(!authenticated && ["hall","insights"].includes(state.publicPage))state.publicPage="dashboard";
 const memberView = memberViewRequested();
 const adminVisible = state.admin && !memberView;
 const showAdmin = adminVisible && state.view === "admin";
 const showDashboard = !showAdmin && (state.publicPage === "dashboard" || (!state.adminResolved && state.publicPage === "administration"));
-const showHall = !showAdmin && state.publicPage === "hall";
-const showInsights = !showAdmin && state.publicPage === "insights";
+const showHall = authenticated && !showAdmin && state.publicPage === "hall";
+const showInsights = authenticated && !showAdmin && state.publicPage === "insights";
 const showAdministration = !showAdmin && adminVisible && state.publicPage === "administration";
 byId("dashboardPublicTabs").hidden = showAdmin;
 byId("publicDashboardPanel").hidden = !showDashboard;
@@ -500,6 +510,9 @@ function showPublicPage(page, { member = "", reset = false, hallSubtab = "", ins
 state.view = "public";
 if (page === "team-insights") page = "insights";
 if (page === "tournaments") { page = "hall"; hallSubtab = "tournaments"; }
+if(!dashboardAuthenticated()&&["hall","insights"].includes(page)){
+  page="dashboard";updateHistory=true;replaceHistory=true;
+}
 const adminVisible = state.admin && !memberViewRequested();
 state.publicPage = ["dashboard", "hall", "insights", "administration"].includes(page) && (page !== "administration" || adminVisible || !state.adminResolved) ? page : "dashboard";
 if (state.publicPage === "insights" && ["team", "members", "matches", "arenas", "opponents"].includes(insightsSubtab)) state.insightsSubtab = insightsSubtab;
@@ -530,6 +543,7 @@ renderHallRanks(state.hallData);
 }
 }
 function selectInsightsSubtab(key, { updateHistory = true } = {}) {
+if(!dashboardAuthenticated())return;
 if (!["team", "members", "matches", "arenas", "opponents"].includes(key)) return;
 state.insightsSubtab = key;
 renderView();
@@ -540,6 +554,7 @@ if (key === "opponents") loadOpponentInsights();
 if (updateHistory) writeNavigationState();
 }
 function selectHallSubtab(key, { updateHistory = true } = {}) {
+if(!dashboardAuthenticated())return;
 if (!["daily", "live", "tournaments", "achievements"].includes(key)) return;
 state.hallSubtab = key;
 renderView();
@@ -587,7 +602,7 @@ const escapeHTML = value => String(value ?? "").replace(/[&<>"']/g, character =>
     matchRulesLabel, matchTimeControlLabel, challengeProgress
   });
 const { integratedFrames, setIntegratedFrameActivity, ensureIntegratedFrame } = window.P2K_DASHBOARD_MODULES.embeddedHost.create({ state, byId, applyOAuthContext });
-  const { currentSession, memberRecord, renderPersonalJoinDate, rankForPoints, setPersonalRankImage, loadPersonalizedHome, renderDailyPersonalCard, renderLivePersonalCard, shortArenaName, renderLiveTeamData, renderTeamMode, renderPersonalCard, selectPersonalMode, renderPlayerPoints, renderLivePlayer, playerMatchKey, uniquePlayerMatches, renderPlayerActivity, playerMatchResult, playerMatchTitle, renderPlayerGamesSection, openPlayerGames, closePlayerGames, applySession, loadPersonalData } = window.P2K_DASHBOARD_MODULES.personalHome.create({
+  const { currentSession, memberRecord, renderPersonalJoinDate, rankForPoints, setPersonalRankImage, loadPersonalizedHome, renderDailyPersonalCard, renderLivePersonalCard, shortArenaName, renderLiveTeamData, renderTeamMode, renderPersonalCard, selectPersonalMode, renderPlayerPoints, renderLivePlayer, playerMatchKey, uniquePlayerMatches, renderPlayerActivity, playerMatchResult, playerMatchTitle, renderPlayerGamesSection, openPlayerGames, closePlayerGames, applySession: applyPersonalSession, loadPersonalData } = window.P2K_DASHBOARD_MODULES.personalHome.create({
     state, byId, setText, number, escapeHTML, viewed, adminEntryUsername,
     showPublicPage, selectHallSubtab, openAchievementCatalog, loadPublicCachedJSON, loadJSON,
     writeNavigationState, verifyAdmin,
@@ -603,6 +618,29 @@ const { integratedFrames, setIntegratedFrameActivity, ensureIntegratedFrame } = 
     state, byId, viewed, preservedURL, config, escapeHTML, number, setText,
     writeNavigationState, adminDetailDefinition, renderAdminPriorityCard, renderTeamIndicators, formatDateOnly
   });
+  function applySession() {
+    const session=dashboardAuthenticated()?window.P2K_AUTH.getSession():null;
+    const wasAuthenticated=Boolean(state.session?.username);
+    if(!session){
+      if(state.assistantOpen)closeMatchAssistant({updateHistory:false});
+      state.assistantOpen=false;state.pendingAssistantFilter="";
+      if(wasAuthenticated){
+        for(const id of ["teamInsightsFrame","tournamentsFrame","achievementsFrame"]){
+          const frame=byId(id);
+          if(frame?.hasAttribute("src")){
+            // Replace the browsing context, preserving the lazy source attribute.
+            const fresh=frame.cloneNode(false);fresh.removeAttribute("src");
+            delete fresh.dataset.loaded;delete fresh.dataset.ready;
+            frame.replaceWith(fresh);
+          }
+        }
+        for(const close of [closeInsightsModal,closePlayerGames,closeDashboardMatchList])close();
+        state.hallData=null;state.hallSearch="";state.hallRank="";state.liveRank="";
+      }
+    }
+    const result=applyPersonalSession(session);
+    return result;
+  }
   let dashboardHallModulePromise = null;
   function dashboardHallContext() {
     return { state, byId, number, escapeHTML, openUnifiedPlayerProfile, setText, loadJSON, writeNavigationState, rankThumbnailAsset, originalRankAsset, adminEntryUsername, selectHallSubtab, openAchievementCatalog, loadPublicCachedJSON, showPublicPage };
@@ -624,12 +662,13 @@ const { integratedFrames, setIntegratedFrameActivity, ensureIntegratedFrame } = 
   function renderHallSummary(hall) { ensureDashboardHallModule().then(api => api.renderHallSummary(hall)).catch(error => console.warn(error)); }
   function renderHallRanks(hall) { ensureDashboardHallModule().then(api => api.renderHallRanks(hall)).catch(error => console.warn(error)); }
   function renderLiveRanksNative(payload) { ensureDashboardHallModule().then(api => api.renderLiveRanksNative(payload)).catch(error => console.warn(error)); }
-  async function loadLiveRanksNative(options = {}) { return (await ensureDashboardHallModule()).loadLiveRanksNative(options); }
+  async function loadLiveRanksNative(options = {}) { if(!dashboardAuthenticated())return;return (await ensureDashboardHallModule()).loadLiveRanksNative(options); }
   async function searchHallUnified(username) {
+    if(!dashboardAuthenticated())return;
     return (await ensureDashboardHallModule()).searchHallUnified(username);
   }
-  async function loadHall(options = {}) { return (await ensureDashboardHallModule()).loadHall(options); }
-  async function openHallOfFame(button) { return (await ensureDashboardHallModule()).openHallOfFame(button); }
+  async function loadHall(options = {}) { if(!dashboardAuthenticated())return;return (await ensureDashboardHallModule()).loadHall(options); }
+  async function openHallOfFame(button) { if(!dashboardAuthenticated())return;return (await ensureDashboardHallModule()).openHallOfFame(button); }
   function resetHallRanks() { ensureDashboardHallModule().then(api => api.resetHallRanks()).catch(error => console.warn(error)); }
 const { matchListLabel, renderDashboardMatchListRows, openDashboardMatchList, closeDashboardMatchList } = window.P2K_DASHBOARD_MODULES.matchListDialog.create({ state, byId, matchBoardCount, matchListTotals, number, setText, formatDateOnly });
 const dashboardBootstrap = window.P2K_DASHBOARD_MODULES.dashboardBootstrap.create({
@@ -663,6 +702,7 @@ const dashboardBootstrap = window.P2K_DASHBOARD_MODULES.dashboardBootstrap.creat
   applyBranding,
   applySession,
   currentSession,
+  dashboardAuthenticated,
   handleRecommendationMessage,
   getAchievementNavigation,
   openAchievementNav,

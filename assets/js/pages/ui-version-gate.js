@@ -9,7 +9,6 @@
   const onDashboard = page === "ui-v2.html";
   const allowed = ["v2", "v3", "v4"].includes(selected);
   if (!onDashboard && !allowed) return;
-  if (onDashboard && selected === "v2") return;
   if (onDashboard && allowed) {
     if (params.get("ui") !== selected) {
       const canonical = new URL(window.location.href);
@@ -19,15 +18,17 @@
     }
     const source = document.currentScript.src;
     const version = new URL(source).searchParams.get("v") || "2.16.9-pdr-1";
-    // V4 keeps the legacy v3 asset and storage identifiers, not a copied layout.
-    const asset = selected === "v4" ? "dashboard-v3" : "dashboard-pdr";
-    const link = document.createElement("link");
-    link.rel = "stylesheet";
-    link.href = new URL("../../css/" + asset + ".css?v=" + encodeURIComponent(version), source).href;
-    document.head.append(link);
-    const script = document.createElement("script");
-    script.src = new URL(asset + ".js?v=" + encodeURIComponent(version), source).href;
-    document.head.append(script);
+    // All shared shells use the public showcase for guests. Only authenticated
+    // v4 users activate the existing configurable grid and storage namespace.
+    for (const asset of selected === "v4" ? ["dashboard-pdr","dashboard-v3"] : ["dashboard-pdr"]) {
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = new URL("../../css/" + asset + ".css?v=" + encodeURIComponent(version), source).href;
+      document.head.append(link);
+      const script = document.createElement("script");
+      script.src = new URL(asset + ".js?v=" + encodeURIComponent(version), source).href;
+      document.head.append(script);
+    }
     return;
   }
   const target = new URL(onDashboard ? "index.html" : "ui-v2.html", window.location.href);

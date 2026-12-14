@@ -15,7 +15,7 @@
     tournaments: configRoutes.tournaments || "Tournaments.html"
   });
   const MAIN_TITLE = window.P2K_SITE_CONFIG?.siteName || "Promote to King";
-  const MAIN_SUBTITLE = window.P2K_SITE_CONFIG?.siteDescription || "Play together. Improve together. Promote to King.";
+  const MAIN_SUBTITLE = window.P2K_SITE_CONFIG?.siteDescription || "More than a game, more than a club.";
   const MAIN_LOGO = window.P2K_SITE_CONFIG?.logoPath || "assets/images/p2k-logo.jpg";
   const MAIN_LOGO_ALT = window.P2K_SITE_CONFIG?.logoAlt || "Promote to King club logo";
   const MAIN_CLUB_SLUG = window.P2K_SITE_CONFIG?.clubSlug || "promote-to-king";

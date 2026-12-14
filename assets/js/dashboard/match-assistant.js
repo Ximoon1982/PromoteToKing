@@ -109,6 +109,7 @@ const { state, byId, viewed, preservedURL, config, escapeHTML, number, setText, 
       recommendationError("Log in to load the Match Assistant's personalized top five results.");
       setText("recommendationsSubtitle", "Recommendations use your live Daily and Chess960 ratings and the Match Assistant's default filters.");
       renderTeamIndicators(null);
+      if(findMoreButton)findMoreButton.disabled=true;
       return;
     }
     byId("recommendationsLoading").hidden = false;
@@ -483,6 +484,7 @@ const { state, byId, viewed, preservedURL, config, escapeHTML, number, setText, 
     if (state.assistantOpen && state.publicPage === "dashboard") openMatchAssistant({ updateHistory: false });
   }
   function openMatchAssistant({ updateHistory = true } = {}) {
+    if(!viewed())return;
     const button=byId("findMoreMatchesLink");
     state.assistantOpen=true;
     state.recommendationReturnScroll={x:window.scrollX,y:window.scrollY};
@@ -497,6 +499,7 @@ const { state, byId, viewed, preservedURL, config, escapeHTML, number, setText, 
     if(updateHistory)writeNavigationState();
   }
   function openMatchAssistantWithFilter(filter, { updateHistory = true } = {}) {
+    if(!viewed())return;
     const normalized=["next7","priority"].includes(String(filter||""))?String(filter):"";
     state.pendingAssistantFilter = normalized;
     ensureDedicatedMatchAssistant(normalized);

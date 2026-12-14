@@ -29,7 +29,7 @@
     builtAt: "2026-09-16T12:42:40Z",
     schemaVersion: 6,
     siteName: existing.siteName || branding.title || "Promote to King",
-    siteDescription: existing.siteDescription || branding.subtitle || "Play together. Improve together. Promote to King.",
+    siteDescription: existing.siteDescription || branding.subtitle || "More than a game, more than a club.",
     logoPath: existing.logoPath || branding.logoPath || "assets/images/p2k-logo.jpg",
     logoAlt: existing.logoAlt || branding.logoAlt || "Promote to King club logo",
     clubSlug: configuredClubSlug,

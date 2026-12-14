@@ -5,7 +5,7 @@
  */
 window.CLUB_SITE_BRANDING = Object.freeze({
   title: "Promote to King",
-  subtitle: "Play together. Improve together. Promote to King.",
+  subtitle: "More than a game, more than a club.",
   logoPath: "assets/images/p2k-logo.jpg",
   logoAlt: "Promote to King club logo",
   clubSlug: "promote-to-king",

@@ -62,3 +62,23 @@ body > .site-shell.dashboard-v2-shell:has(#publicDashboardPanel:not([hidden]) .p
 @media(max-width:1120px){
   #publicDashboardPanel .dashboard-primary-grid.pdr-primary{grid-template-columns:minmax(0,1fr)}
 }
+
+/* Visitor showcase: use the space released by the two member-only cards. */
+#publicDashboardPanel .pdr-shell[data-access="guest"] .pdr-panel{
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  grid-template-areas:"trophy progress";
+  grid-template-rows:auto;
+}
+#publicDashboardPanel .pdr-shell[data-access="guest"] :is(.pdr-trophy,.pdr-progress){
+  min-height:max(350px,calc(50cqi + 24px));
+}
+@container(max-width:510px){
+  #publicDashboardPanel .pdr-shell[data-access="guest"] .pdr-panel{
+    grid-template-columns:minmax(0,1fr);
+    grid-template-areas:"trophy" "progress";
+    grid-template-rows:auto auto;
+  }
+  #publicDashboardPanel .pdr-shell[data-access="guest"] :is(.pdr-trophy,.pdr-progress){
+    min-height:max(350px,calc(100cqi + 24px));
+  }
+}

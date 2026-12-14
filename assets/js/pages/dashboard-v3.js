@@ -408,6 +408,23 @@ function mount() {
   .finally(async()=>{settingsLoaded=true;await loadUserLayout();$("p2k-v3-customize").disabled=false;render()});
 }
 
-if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mount, {once:true});
-else mount();
+// Guests use the shared fixed showcase and never load the private layout.
+let mounted=false;
+const start=()=>{
+ const member=window.P2K_AUTH?.mode==="real-oauth"&&Boolean(window.P2K_AUTH?.getSession?.()?.username);
+ if(member&&!mounted){mounted=true;mount();}
+ else if(!member&&mounted){
+  // The configurable grid moved the original personal DOM. On logout discard
+  // its browsing contexts immediately and reconstruct the guest shell cleanly.
+  const host=document.querySelector(".dashboard-v3");
+  if(host){host.hidden=true;host.querySelectorAll("iframe").forEach(frame=>frame.remove());}
+  location.reload();
+ }
+};
+const initialize=()=>{
+ window.addEventListener("p2k-auth-change",start);
+ Promise.resolve(window.P2K_REAL_OAUTH_READY).then(start,start);
+};
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",initialize,{once:true});
+else initialize();
 })();

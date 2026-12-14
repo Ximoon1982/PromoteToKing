@@ -1,0 +1,58 @@
+name: P2K 2.16.10 PDR visitor access qualification and installer
+on:
+  push:
+    branches: ['release/v2.16.5']
+    paths: ['tools/build-p2k-v21610-pdr4.py','.github/workflows/p2k-v21610-pdr4.yml','tests/pdr_access_v21610.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite,pdo_mysql
+          coverage: none
+      - name: Syntax, existing widget scope and renderer regressions
+        run: |
+          php -l server/widgets/public/embed.php
+          php -l server/events-showcase/public/embed-card.php
+          php -l server/events-showcase/public/api.php
+          php -l server/events-showcase/src/EventsShowcaseStore.php
+          for file in assets/js/pages/{ui-version-gate,dashboard-v2,dashboard-v3,dashboard-pdr}.js assets/js/admin/{admin-shell,tool-registry,admin-session-controller,widgets-v2153,events-showcase-v2122}.js assets/js/widgets/p2k-embed-v2153.js; do node --check "$file"; done
+          php -l server/team-points/public/opponent-icons.php
+          node --check assets/js/pages/find-match.js
+          node --check assets/js/dashboard/match-assistant.js
+          php tests/ui_v3_widget_isolation.php
+          node tests/widget_hall_of_fame_v2159.test.cjs
+          node tests/widget_progress_v2159.test.cjs
+      - name: Actual dashboard layout and widget interactions
+        run: |
+          python3 -m pip install playwright
+          if ! command -v google-chrome >/dev/null && ! command -v chromium >/dev/null; then python3 -m playwright install --with-deps chromium; fi
+          python3 tests/pdr_v21610_browser.py
+          python3 tests/pdr_scroll_recommendations_v21610.py
+          python3 tests/pdr_access_v21610.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.16.10-PDR3-installer
+          run-id: 49316178821
+          github-token: ${{ github.token }}
+          path: base
+      - name: Build cumulative package and check actual Release Control upload
+        run: |
+          python3 tools/build-p2k-v21610-pdr4.py base/P2K_2.16.10_PDR_RC_71d14ac0300c.zip
+          php tests/pyr6_release_zip.php dist/P2K_2.16.10_PDR_RC_*.zip
+          (cd dist && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.16.10-PDR4-installer
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30

@@ -33,6 +33,7 @@ const {
   applyBranding,
   applySession,
   currentSession,
+  dashboardAuthenticated,
   handleRecommendationMessage,
   getAchievementNavigation,
   openAchievementNav,
@@ -136,7 +137,7 @@ const acsr = window.P2K_ACSR;
 if (!acsr?.register) return;
 acsr.register("dashboard-team", {
 minIntervalMs: 15000, convergedIntervalMs: 90000, staleAfterMs: 45000,
-refresh: async () => { await loadTeamData(); return { converged: true, nextRefreshMs: 90000 }; }
+refresh: async () => { if(dashboardAuthenticated())await loadTeamData(); return { converged: true, nextRefreshMs: 90000 }; }
 });
 acsr.register("dashboard-personal", {
 minIntervalMs: 15000, convergedIntervalMs: 90000, staleAfterMs: 45000,
@@ -157,16 +158,25 @@ return { converged: true, nextRefreshMs: 120000 };
 }
 });
 }
-function initialize() {
+async function initialize() {
 applyBranding();
 bindControls();
-renderView();
-if (state.view === "public" && state.publicPage !== "administration") showPublicPage(state.publicPage, { hallSubtab: state.hallSubtab, insightsSubtab: state.insightsSubtab, updateHistory: false });
-writeNavigationState({ replace: true });
-loadTeamData();
+// Do not fetch a deep-linked member section or rewrite its URL before the
+// existing OAuth session has resolved. Static markup is guest-safe meanwhile.
+try { await window.P2K_REAL_OAUTH_READY; } catch (_) {}
 applySession(currentSession());
+if (state.view === "public" && state.publicPage !== "administration") showPublicPage(state.publicPage, { hallSubtab: state.hallSubtab, insightsSubtab: state.insightsSubtab, updateHistory: false });
+else renderView();
+writeNavigationState({ replace: true });
+if(dashboardAuthenticated())loadTeamData();
 configureAcsr();
-window.addEventListener("p2k-auth-change", event => applySession(event.detail || null));
+window.addEventListener("p2k-auth-change", () => {
+  const wasAuthenticated=Boolean(state.session?.username);
+  applySession(currentSession());
+  renderView();
+  if(!dashboardAuthenticated())writeNavigationState({replace:true});
+  else if(!wasAuthenticated)loadTeamData();
+});
 window.addEventListener("message", handleRecommendationMessage);
 window.addEventListener("keydown",event=>{const modal=byId("insightsDetailModal");if(!modal?.hidden&&getAchievementNavigation()&&(event.key==="ArrowLeft"||event.key==="ArrowRight")){const n=getAchievementNavigation().index+(event.key==="ArrowLeft"?-1:1);if(n>=0&&n<getAchievementNavigation().items.length){event.preventDefault();openAchievementNav(n,true)}}});
 window.addEventListener("popstate", () => {
@@ -188,7 +198,7 @@ state.teamStart = navigation.teamStart || "";
 state.teamEnd = navigation.teamEnd || "";
 state.personalMode = navigation.personalMode || "daily";
 if (viewed()) renderPersonalCard();
-const shouldOpenAssistant = Boolean(navigation.assistantOpen);
+const shouldOpenAssistant = dashboardAuthenticated() && Boolean(navigation.assistantOpen);
 state.pendingAssistantFilter = navigation.assistantFilter || "";
 if (shouldOpenAssistant && state.pendingAssistantFilter) {
   openMatchAssistantWithFilter(state.pendingAssistantFilter, { updateHistory: false });
