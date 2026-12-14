@@ -62,7 +62,7 @@ final class CareerProgression
     {
         if(!$aliases)return [];
         $marks=implode(',',array_fill(0,count($aliases),'?'));
-        $q=$db->prepare("SELECT g.game_end_utc at,g.points_x2/2.0 score,'game-end' precision
+        $q=$db->prepare("SELECT g.game_end_utc at,g.points_x2/2.0 score,'game-end' AS `precision`
             FROM p2k_tp_games g JOIN p2k_tp_boards b ON b.board_id=g.board_id
             JOIN p2k_tp_members u ON u.member_id=b.member_id
             JOIN p2k_tp_match_metadata m ON m.club_slug=u.club_slug AND m.match_id=b.match_id
