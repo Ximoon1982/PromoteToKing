@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/js/pages/emailalerts-timezone.js","assets/css/emailalerts.css","assets/js/pages/emailalerts-frame.js","assets/css/site.css","assets/css/dashboard-v2.css","assets/js/dashboard/dashboard-bootstrap.js","assets/images/p2k-logo.jpg"]:
         dst=web/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     boot=web/"server/team-points/src/bootstrap.php";boot.parent.mkdir(parents=True);boot.write_text(bootstrap)
-    green=web/"server/team-points-green/src/GreenConfig.php";green.parent.mkdir(parents=True);green.write_text(green_config)
+    green=web/"server/team-points-green/src/GreenConfig.php";green.parent.mkdir(parents=True,exist_ok=True);green.write_text(green_config)
     (web/"index.html").write_text(parent)
     # Exercise the actual admin shell route builder and the real OAuth URL sanitizer.
     shell_js=web/"assets/js/admin/admin-shell.js"
