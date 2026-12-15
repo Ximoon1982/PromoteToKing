@@ -51,7 +51,11 @@ final class DeliveryStore
         return $this->write(function()use($run,$actor,$now){
             $q=$this->db->prepare('SELECT kind,status,authorized_by,authorized_at FROM pra_runs WHERE id=?');$q->execute([$run]);$r=$q->fetch();
             $critical=($r['kind']??'')==='critical';
-            if(!$r||!($critical?($r['status']==='authorized'&&$r['authorized_by']!==null&&(int)$r['authorized_at']>$now-3600&&(int)$r['authorized_at']<=$now):($r['kind']==='digest'&&$r['status']==='completed')))throw new InvalidArgumentException('Choose a completed scheduled digest or a current authorized critical run.');
+            if(!$r)throw new InvalidArgumentException('Planning run #'.$run.' does not exist.');
+            if($critical){
+                if($r['status']!=='authorized'||$r['authorized_by']===null)throw new InvalidArgumentException('Critical run #'.$run.' is not authorized. Preview and authorize the audience first.');
+                if((int)$r['authorized_at']<=$now-3600||(int)$r['authorized_at']>$now)throw new InvalidArgumentException('Authorization for critical run #'.$run.' is no longer current. Create and authorize a fresh preview.');
+            }elseif($r['kind']!=='digest'||$r['status']!=='completed')throw new InvalidArgumentException('Run #'.$run.' is not a completed scheduled digest. Preview runs cannot be staged.');
             $q=$this->db->prepare("SELECT p.id,p.record_key,p.revision,p.created,p.due,p.matches FROM pra_plans p JOIN subscriptions s ON s.club=? AND s.username=p.record_key AND s.revision=p.revision WHERE p.run_id=? AND p.kind=? AND p.status='planned' AND p.matches<>'[]' AND p.due<=? AND p.due>? AND p.created<=? AND p.created>? AND s.status='active' AND s.onboarding=0 AND s.player_id IS NOT NULL AND s.email_cipher IS NOT NULL AND s.consent_version IS NOT NULL AND NOT EXISTS(SELECT 1 FROM pra_delivery_queue d WHERE d.plan_id=p.id) ORDER BY p.id LIMIT 50");
             $q->execute([Registry::CLUB,$run,$r['kind'],$now,$now-86400,$now,$now-86400]);$rows=$q->fetchAll();
             $insert=$this->db->prepare("INSERT OR IGNORE INTO pra_delivery_queue(plan_id,run_id,record_key,revision,kind,state,created,expires,updated,actor) VALUES(?,?,?,?,?,'held',?,?,?,?)");$n=0;

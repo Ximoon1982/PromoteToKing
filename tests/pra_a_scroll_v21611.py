@@ -21,7 +21,7 @@ parent="""<!doctype html><meta name="viewport" content="width=device-width,initi
 <script>window.P2K_REAL_OAUTH_READY=Promise.resolve(null);P2K_DASHBOARD_MODULES.dashboardBootstrap.create(new Proxy({state:{view:"admin"},byId:id=>document.getElementById(id)||document.createElement("button")},{get:(target,key)=>target[key]||(()=>{})}));</script>"""
 with tempfile.TemporaryDirectory() as tmp:
     web=Path(tmp)/"web";web.mkdir()
-    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/DeliveryStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","assets/js/pages/emailalerts-pagination.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/js/pages/emailalerts-timezone.js","assets/css/emailalerts.css","assets/js/pages/emailalerts-frame.js","assets/css/site.css","assets/css/dashboard-v2.css","assets/js/dashboard/dashboard-bootstrap.js","assets/images/p2k-logo.jpg"]:
+    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/DeliveryStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","assets/js/pages/emailalerts-pagination.js","assets/js/shared/match-lineup-model.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/js/pages/emailalerts-timezone.js","assets/css/emailalerts.css","assets/js/pages/emailalerts-frame.js","assets/css/site.css","assets/css/dashboard-v2.css","assets/js/dashboard/dashboard-bootstrap.js","assets/images/p2k-logo.jpg"]:
         dst=web/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     boot=web/"server/team-points/src/bootstrap.php";boot.parent.mkdir(parents=True);boot.write_text(bootstrap)
     green=web/"server/team-points-green/src/GreenConfig.php";green.parent.mkdir(parents=True,exist_ok=True);green.write_text(green_config)
@@ -94,16 +94,20 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert box and 0<=box["y"]<680,box
                 # Each durable pager is independent and preserves the selected subscriber.
                 registry=f.get_by_role("navigation",name="Subscriber registry pagination")
-                runs=f.get_by_role("navigation",name="Recent planning runs pagination")
                 events=f.get_by_role("navigation",name="Subscription events pagination")
                 assert f.locator("#pra-subscribers tbody tr").count()==10
                 assert f.locator("#pra-subscription-history .event").count()==10
-                runs.get_by_role("link",name="Next",exact=True).click()
-                runs.get_by_text("Showing 11–20 of 23",exact=False).wait_for()
-                f.get_by_role("heading",name="member00 — subscription history").wait_for()
                 registry.get_by_role("link",name="Next",exact=True).click()
                 registry.get_by_text("Showing 11–20 of 53",exact=False).wait_for()
+                # Tabs render independently; returning preserves the previous registry selection/page.
+                f.get_by_role("link",name="Digests",exact=True).click()
+                runs=f.get_by_role("navigation",name="Recent planning runs pagination")
+                runs.get_by_role("link",name="Next",exact=True).click()
                 runs.get_by_text("Showing 11–20 of 23",exact=False).wait_for()
+                assert f.locator("#pra-subscribers").count()==0
+                f.get_by_role("link",name="Subscribers",exact=True).click()
+                registry.get_by_text("Showing 11–20 of 53",exact=False).wait_for()
+                f.get_by_role("heading",name="member00 — subscription history").wait_for()
                 events.get_by_role("link",name="Next",exact=True).click()
                 events.get_by_text("Showing 11–13 of 13",exact=False).wait_for()
                 assert f.locator("#pra-subscription-history .event").count()==3
@@ -134,6 +138,49 @@ with tempfile.TemporaryDirectory() as tmp:
                 member.get_by_role("button",name="Unsubscribe and remove email").scroll_into_view_if_needed()
                 assert member.evaluate("() => document.documentElement.scrollWidth<=innerWidth+1")
                 member.close()
+            # Real critical workspace: search by slug, ID, category, analyzer order and persistent selections.
+            picker=b.new_page(viewport={"width":1180,"height":680},extra_http_headers={"X-Fixture-User":"admin","X-Fixture-Admin":"admin","X-Fixture-Picker":"1"})
+            picker.goto(origin+"/api/emailalerts/?pra_admin=1")
+            picker.get_by_role("link",name="Critical alerts",exact=True).click()
+            picker.get_by_role("heading",name="1. Select matches").wait_for()
+            table=picker.locator('tbody[data-pra-match-picker]')
+            shown=table.locator('tr:visible')
+            assert shown.count()==10
+            assert shown.first.locator('input').get_attribute('value')=='900'
+            assert shown.nth(1).locator('input').get_attribute('value')=='901'
+            for i in (0,1):
+                row=shown.nth(i)
+                expected=row.evaluate("""r=>{const d=JSON.parse(r.dataset.model),m=P2K_MATCH_LINEUP_MODEL,t=a=>({players:a.map(rating=>({rating}))});return (100*m.pairedLineup(t(d.ours),t(d.other),m.ratingBounds(d),m.maximumTeamPlayers(d)).probabilities.p2kWin).toFixed(1)+'%'}""")
+                assert row.locator('[data-pra-win]').inner_text()==expected
+            picker.get_by_label("Search matches").fill("philippine-test")
+            assert shown.count()==1 and shown.first.locator('input').get_attribute('value')=='900'
+            shown.first.locator('input').check()
+            picker.locator('textarea[name=campaign_message]').fill("Keep this campaign note")
+            picker.get_by_label("Search matches").fill("")
+            picker.get_by_label("Category",exact=True).select_option("friendly")
+            assert shown.count()==10 and shown.first.locator('input').get_attribute('value')=='901'
+            picker.get_by_role("navigation",name="Critical campaign matches pagination").get_by_role("button",name="Next").click()
+            assert shown.count()==3
+            picker.get_by_label("Search matches").fill("913")
+            assert shown.count()==1 and shown.first.locator('[data-pra-win]').inner_text()=="Unavailable"
+            shown.first.locator('input').check()
+            picker.get_by_label("Search matches").fill("")
+            picker.get_by_label("Category",exact=True).select_option("all")
+            picker.get_by_label("Sort by").select_option("win-high")
+            assert shown.first.locator('input').get_attribute('value')=='901'
+            picker.get_by_label("Show selected only").check()
+            assert shown.count()==2
+            assert set(picker.locator("form").evaluate("f=>new FormData(f).getAll('matches[]')"))=={"900","913"}
+            assert picker.locator('textarea[name=campaign_message]').input_value()=="Keep this campaign note"
+            picker.get_by_role("button",name="Preview eligible players").click()
+            picker.locator("#pra-run-details").wait_for()
+            assert "tab=critical" in picker.url and picker.locator('textarea[name=campaign_message]').count()==0
+            assert picker.get_by_text("Keep this campaign note",exact=False).count()>=1
+            picker.get_by_role("link",name="Technical diagnostics & installation").click()
+            picker.get_by_role("heading",name="Technical diagnostics & installation",exact=True).wait_for()
+            assert picker.locator("#pra-campaign-selection").count()==0
+            picker.close()
+            print("PASS E2 real critical workspace tabs, slug/ID search, category, analyzer parity, unknown ordering, paging and retained selections/message")
             # Transient campaign rows retain checked values across pages, including off-page selections.
             (web/"pagination-fixture.html").write_text('<link rel="stylesheet" href="/assets/css/emailalerts.css"><form><div class="scroll"><table><tbody data-pra-paginate="Critical campaign matches">'+''.join(f'<tr><td><label><input type="checkbox" name="matches[]" value="{i}">Match {i}</label></td></tr>' for i in range(1,24))+'</tbody></table></div><textarea name="campaign_message">Keep this note</textarea></form><script defer src="/assets/js/pages/emailalerts-pagination.js"></script>')
             pag=b.new_page()

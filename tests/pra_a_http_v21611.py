@@ -54,6 +54,11 @@ class GreenConfig{
     INSERT INTO p2k_g_matches VALUES(901,'https://www.chess.com/club/matches/901','TCMAC optional facts unknown','Opponent','',strftime('%s','now')+7200,'chess','86400',1800,'capped',datetime('now'),2,0,NULL,NULL,0,1,'promote-to-king',0,'daily','daily','registered','registered');
     INSERT INTO p2k_g_match_players VALUES(901,'p1',1,1300),(901,'p2',1,1400),(901,'q1',0,1500),(901,'q2',0,1600);
     ALTER TABLE p2k_g_matches ADD COLUMN registration_roster_hash TEXT;");
+  if(($_SERVER['HTTP_X_FIXTURE_PICKER']??'')==='1'){
+   $p->exec("UPDATE p2k_g_matches SET opponent_url='https://www.chess.com/club/philippine-test' WHERE match_id=900; UPDATE p2k_g_matches SET name='Friendly strong lineup',opponent_url='https://www.chess.com/club/strong-test' WHERE match_id=901; UPDATE p2k_g_match_players SET start_rating=1750 WHERE match_id=901 AND is_p2k=1");
+   $add=$p->prepare("INSERT INTO p2k_g_matches SELECT ?,?,?, 'Fixture club',?,start_epoch,rules,time_control,max_rating,max_rating_state,last_verified_at,board_count,min_rating,min_team_players,max_team_players,registration_locked,club_verified,verified_club_slug,is_void,time_class,index_time_class,status,index_bucket,NULL FROM p2k_g_matches WHERE match_id=901");
+   foreach(range(902,913) as $id)$add->execute([$id,'https://www.chess.com/club/matches/'.$id,'Friendly fixture '.$id,'https://www.chess.com/club/fixture-'.$id]);
+  }
   require_once __DIR__.'/RegistrationRoster.php';
   foreach([900,901] as $id){
    $q=$p->prepare('SELECT username_key,is_p2k,start_rating FROM p2k_g_match_players WHERE match_id=?');$q->execute([$id]);
@@ -103,6 +108,13 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req("admin","admin","?admin=1",{**admin,"action":"initialize"},True)[0]==403
         assert req("admin","admin","?admin=1",{**admin,"action":"initialize"})[0]==200
         assert "Not initialized" not in req("admin","admin","?admin=1")[1]
+        overview=req("admin","admin","?pra_admin=1")[1]
+        assert 'aria-current="page"' in overview and "Create critical alert" in overview
+        assert 'id="pra-subscribers"' not in overview and 'id="pra-delivery-queue"' not in overview and "Initialize private storage" not in overview
+        diagnostics=req("admin","admin","?pra_admin=1&tab=diagnostics")[1]
+        assert "Read-only host verification diagnostic" in diagnostics and "/usr/bin/php8.5-cli" in diagnostics and "Reconcile membership and aliases" in diagnostics
+        assert 'id="pra-subscribers"' not in diagnostics and "Pause enrollment" not in diagnostics
+        assert "Read-only host verification diagnostic" not in req("admin","admin","?pra_admin=1&tab=settings")[1]
         assert "Enrollment is currently paused" in req("alpha")[1]
         assert req("admin","admin","?admin=1",{**admin,"action":"enrollment","enabled":"1"})[0]==200
         data={"csrf":"fixture-csrf","action":"save","revision":"0","frequency":"weekly","critical":"1","category":"league","variants[]":["standard"],"all_times":"1","timezone":"Europe/Paris","consent":"1","email":"private@example.invalid"}
@@ -164,7 +176,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert st==200 and "You have unsubscribed" in body and code not in body
         assert "already been used" in req(query="?unsubscribe=1",data=withdraw)[1]
         assert "Unsubscribed" in req("admin","admin","?pra_admin=1&user=%40pid%3A102")[1]
-        assert "Subscription changed" in req("admin","admin","?pra_admin=1")[1]
+        assert "Subscription changed" in req("admin","admin","?pra_admin=1&tab=history")[1]
         # Retain earlier pending-preview regressions with an explicit historical fixture.
         # The current web endpoint must never create this pre-E2 configuration-first state.
         seed=r'''require $argv[1].'/server/emailalerts/src/Registry.php';
@@ -224,9 +236,11 @@ with tempfile.TemporaryDirectory() as tmp:
         st,preview_text=req("admin","admin",q+"&format=text")
         assert st==200 and "Your weekly recruitment digest" in preview_text and "TCMAC full league" in preview_text and data["email"] not in preview_text and "<html" not in preview_text,(st,preview_text[:400])
         status,body=req("admin","admin","?pra_admin=1&campaign_select=1")
-        assert status==200 and 'name="matches[]" value="900"' in body
+        assert status==200 and 'name="matches[]" value="900"' in body and 'data-pra-match-picker="1"' in body
+        assert 'data-pra-search' in body and 'data-pra-sort' in body and "Preview eligible players" in body
+        assert 'id="pra-subscribers"' not in body and "Automatic digest planning" not in body
         status,body=req("admin","admin","?pra_admin=1",{**admin,"action":"plan_start","kind":"critical","matches[]":["900"],"campaign_message":"Join <safe>"})
-        assert status==200 and "Authorize critical planning" in body and "Join &lt;safe&gt;" in body and "Pending verification — preview only" in body,(status,body[:400])
+        assert status==200 and "Authorize &amp; stage (no sending)" in body and "Join &lt;safe&gt;" in body and "Pending verification — preview only" in body,(status,body[:400])
         run_id=re.search(r'Planning run #(\d+) · previewed',body).group(1)
         assert "<h4>Selected matches</h4>" in body and "Audience exclusions and unresolved matches" in body
         critical_plan=re.search(r'plan_preview=(\d+)',body).group(1)
@@ -242,6 +256,18 @@ with tempfile.TemporaryDirectory() as tmp:
         status,body=req("admin","admin","?pra_admin=1",{**admin,"action":"plan_cancel","run_id":run_id})
         assert status==200 and "Planning run cancelled" in body and "Administrator cancelled planning run" in body
         assert req("admin","admin",critical_q+"&format=html")[0]==404
+        # Editing an unapproved critical preview carries the draft and invalidates that preview.
+        st,body=req("admin","admin","?pra_admin=1&tab=critical",{**admin,"action":"plan_start","kind":"critical","matches[]":["900"],"campaign_message":"Draft note"})
+        old_run=re.search(r'Planning run #(\d+) · previewed',body).group(1)
+        st,body=req("admin","admin",f"?pra_admin=1&tab=critical&plan_run={old_run}&campaign_select=1")
+        assert st==200 and 'name="matches[]" value="900" checked' in body and "Draft note" in body
+        st,body=req("admin","admin",f"?pra_admin=1&tab=critical&plan_run={old_run}&campaign_select=1",{**admin,"action":"plan_start","kind":"critical","matches[]":["901"],"campaign_message":"Edited note","replace_preview":old_run})
+        new_run=re.search(r'Planning run #(\d+) · previewed',body).group(1)
+        assert st==200 and new_run!=old_run and "Edited note" in body and "Authorize &amp; stage (no sending)" in body
+        assert req("admin","admin","?pra_admin=1",{**admin,"action":"plan_approve","run_id":old_run,"confirm_plan":"1"})[0]==400
+        st,body=req("admin","admin",f"?pra_admin=1&tab=critical&plan_run={new_run}",{**admin,"action":"plan_approve","run_id":new_run,"confirm_plan":"1","stage_after_approval":"1"})
+        assert st==200 and "Planning authorized" in body and "0 delivery entries staged and held" in body and "No emails generated or sent" in body
+        assert req("admin","admin","?pra_admin=1",{**admin,"action":"plan_start","kind":"critical","matches[]":["900"],"replace_preview":new_run})[0]==400
         status,body=req("renamed",renamed=True)
         assert status==200 and "Change email address" in body and "Pending verification" in body and "Save subscription preferences" not in body
         assert "renamed — subscription history" in req("admin","admin","?pra_admin=1&user=%40pid%3A101")[1]

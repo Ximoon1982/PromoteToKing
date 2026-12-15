@@ -17,3 +17,23 @@ textarea[name=campaign_message]{box-sizing:border-box;display:block;width:100%;m
 
 /* PRA-E2 administrative list pagination. Hidden rows remain in campaign forms. */
 .pra-pager{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:8px 0 16px}.pra-pager button{padding:5px 10px;margin:0;font-size:.85rem}.pra-pager button:disabled{opacity:.5;cursor:default}[data-pra-paginate]>[hidden]{display:none!important}.pra-selection-count{font-weight:650;margin:6px 0}
+
+/* PRA-E2 workspaces: only the selected server-rendered tab is present. */
+.pra-tabs{display:flex;flex-wrap:wrap;gap:4px;padding:4px;background:var(--panel);border:1px solid var(--border);border-radius:10px}
+.pra-tabs a{display:block;padding:9px 12px;color:var(--text);font-size:.92rem;font-weight:600;text-decoration:none;border-radius:7px}
+.pra-tabs a[aria-current=page]{background:var(--button);color:var(--button-text)}
+.pra-tabs a:focus-visible,.pra-tabs a:hover{outline:2px solid var(--accent);outline-offset:-2px}
+.pra-technical-link{font-size:.85rem;text-align:right;margin:6px 0}
+.pra-plan-actions .button{margin:0}.button.secondary{color:var(--text);background:transparent;border:1px solid var(--border)}
+.pra-picker-controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 12px;align-items:end}
+.pra-picker-controls label:first-child{grid-column:1/-1}
+.pra-picker-controls label{font-size:.9rem;font-weight:600}
+.pra-match-table th:first-child{min-width:170px}.pra-match-table td:first-child .choice{margin:0 0 4px}
+.pra-match-table td[data-pra-win]{font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}
+.pra-match-table td[data-pra-win][data-unavailable]{font-weight:400;color:var(--muted)}
+.pra-command{font-size:.85rem;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all;border:1px solid var(--border);padding:12px;border-radius:8px;background:var(--bg)}
+details#pra-planning-runs,details#pra-audience-exclusions,details#pra-planning-history{margin-top:16px;border:1px solid var(--border);border-radius:8px;padding:12px}
+details summary{cursor:pointer;font-weight:650;color:var(--accent)}
+@media(max-width:600px){.pra-picker-controls{grid-template-columns:repeat(2,minmax(0,1fr))}.pra-tabs a{font-size:.85rem;padding:8px 10px}.pra-technical-link{text-align:left}}
+
+.pra-pager[hidden]{display:none}

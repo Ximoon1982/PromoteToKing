@@ -22,7 +22,7 @@ function url(array $q=[]):string{return '/api/emailalerts/'.($q?'?'.http_build_q
 // Preserve independent pagination, filters and selected detail context.
 function adminUrl(array $changes=[],string $anchor=''):string{
     $q=['pra_admin'=>'1'];
-    foreach(['q','page','user','history_page','plan_run','runs_page','plans_page','diagnostics_page','events_page','campaign_select','verification_page','delivery_page'] as $k){
+    foreach(['q','page','user','history_page','plan_run','runs_page','plans_page','diagnostics_page','events_page','campaign_select','verification_page','delivery_page','tab'] as $k){
         if(is_string($_GET[$k]??null))$q[$k]=$_GET[$k];
     }
     foreach($changes as $k=>$v){if($v===null)unset($q[$k]);else $q[$k]=$v;}
@@ -39,7 +39,7 @@ function adminPager(array $listing,string $name,string $label,string $anchor,arr
     echo '</nav>';
 }
 function pageStart(string $title):void{
-    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.11-pra-e2-ui"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script></head><body><main><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.11-pra-e2-admin"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script></head><body><main><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
 }
 function finish():never{echo '</main></body></html>';exit;}
 function notice(string $message,int $status=200):never{http_response_code($status);pageStart('Personal Recruitment Alerts');echo '<p class="notice">'.h($message).'</p><p><a href="/">Return to dashboard</a></p>';finish();}
@@ -207,13 +207,23 @@ try{
                                 $kind=is_string($_POST['kind']??null)?$_POST['kind']:'';
                                 $ids=is_array($_POST['matches']??null)?$_POST['matches']:[];
                                 $note=is_string($_POST['campaign_message']??null)?$_POST['campaign_message']:'';
+                                $replaceId=max(0,(int)($_POST['replace_preview']??0));
+                                if($replaceId){
+                                    $previous=$ledger->run($replaceId);
+                                    if($kind!=='critical'||$previous['kind']!=='critical'||!in_array($previous['status'],['building','previewed'],true))throw new InvalidArgumentException('This campaign is no longer an editable preview. Cancel the previous run explicitly or start a new campaign.');
+                                }
                                 $planRunId=$planner->start($kind,$ids,$note,$user,$now);
+                                if($replaceId)try{$ledger->cancel($replaceId,$user,$now,true);}catch(InvalidArgumentException $e){$ledger->cancel($planRunId,$user,$now);throw $e;}
                             }elseif($action==='plan_approve'){
                                 if(($_POST['confirm_plan']??'')!=='1')throw new InvalidArgumentException('Explicit approval is required.');
                                 $ledger->approve($planRunId,$user,$now);
                             }elseif($action==='plan_review')$ledger->startReview($planRunId,$user,$now);
                             $run=$planner->step($planRunId,$now,microtime(true)+5.0);
                             $message='Planning run #'.$planRunId.' · '.str_replace('_',' ',$run['status']).'. No emails generated or sent.';
+                            if($run['kind']==='critical'&&$run['status']==='authorized'&&in_array($action,['plan_approve','plan_step'],true)&&($_POST['stage_after_approval']??'')==='1'){
+                                $staged=$store->delivery()->stageRun($planRunId,$user,time());
+                                $message.=' '.$staged.' delivery entries staged and held.';
+                            }
                         }
                     }
                 }else throw new InvalidArgumentException('Unknown administrative action or storage unavailable.');
@@ -243,58 +253,123 @@ try{
             if($preview||!$store)notice('Message preview unavailable in candidate preview or without private storage.',403);
             PlanningAdmin::preview($store,$planRunId,max(0,(int)$_GET['plan_preview']),is_string($_GET['format']??null)?$_GET['format']:'html');
         }
+        $tabs=['overview'=>'Overview','critical'=>'Critical alerts','digests'=>'Digests','subscribers'=>'Subscribers','history'=>'Delivery history','settings'=>'Settings','diagnostics'=>'Technical diagnostics & installation'];
+        $tab=is_string($_GET['tab']??null)&&isset($tabs[$_GET['tab']])?$_GET['tab']:'';
+        $selectedRun=null;
+        if($store&&$planRunId)try{$selectedRun=$store->planning()->run($planRunId);}catch(\InvalidArgumentException){}
+        // Old bookmarks and POST forms keep working; actions always return to their workspace.
+        if($post){
+            $tab=match($_POST['action']??''){
+                'initialize','reconcile'=>'diagnostics',
+                'enrollment','verification_automatic'=>'settings',
+                'simulate'=>'subscribers',
+                'delivery_stage','delivery_cancel'=>in_array($tab,['critical','digests','diagnostics'],true)?$tab:'history',
+                'plan_automatic'=>'digests',
+                'plan_start','plan_step','plan_approve','plan_review','plan_cancel'=>($selectedRun['kind']??($_POST['kind']??''))==='critical'?'critical':'digests',
+                default=>$tab
+            };
+        }
+        if($tab==='')$tab=($selectedRun!==null)?($selectedRun['kind']==='critical'?'critical':'digests'):((($_GET['campaign_select']??'')==='1')?'critical':(isset($_GET['user'])||isset($_GET['q'])||isset($_GET['history_page'])||isset($_GET['page'])?'subscribers':(isset($_GET['verification_page'])||isset($_GET['delivery_page'])?'history':'overview')));
+        if(!$store&&!$preview&&$tab!=='diagnostics')$tab='diagnostics';
+        $_GET['tab']=$tab;
+        if($selectedRun!==null&&in_array($tab,['critical','digests'],true)&&(($selectedRun['kind']==='critical')!==($tab==='critical'))){$planRunId=0;$selectedRun=null;unset($_GET['plan_run']);}
+        if($planRunId)$_GET['plan_run']=(string)$planRunId;
+        if($post&&($_POST['action']??'')==='plan_start'&&$selectedRun!==null)unset($_GET['campaign_select']);
         pageStart('Recruitment Alerts — Administration');
-        echo '<script defer src="/assets/js/pages/emailalerts-pagination.js?v=2.16.11-pra-e2-ui"></script>';
+        if($tab==='critical')echo '<script defer src="/assets/js/shared/match-lineup-model.js?v=2.16.11-pra-e2-admin"></script>';
+        echo '<script defer src="/assets/js/pages/emailalerts-pagination.js?v=2.16.11-pra-e2-admin"></script>';
         echo '<p><a href="'.h(url()).'">Member subscription page</a> · <a href="/?ui=v3&amp;page=administration">Return to Administration</a></p>';
         if($preview)echo '<p class="notice">Candidate preview: isolated read-only display. Production registry and key are not accessed.</p>';
+        echo '<nav class="pra-tabs" aria-label="Recruitment administration">';
+        foreach($tabs as $key=>$label)if($key!=='diagnostics')echo '<a'.($tab===$key?' aria-current="page"':'').' href="'.h(adminUrl(['tab'=>$key,'plan_run'=>null,'campaign_select'=>null],'pra-workspace')).'">'.h($label).'</a>';
+        echo '</nav><p class="pra-technical-link"><a href="'.h(adminUrl(['tab'=>'diagnostics','plan_run'=>null,'campaign_select'=>null],'pra-workspace')).'">Technical diagnostics &amp; installation</a></p><div id="pra-workspace"></div>';
         if($message!=='')echo '<p class="notice" role="status">'.h($message).'</p>';
+        if($tab==='overview'){
+            echo '<section><h2>Overview</h2><p class="notice">Recruitment email delivery is disabled. Verification may operate independently.</p>';
+            if($store){
+                $c=$store->counts();$v=$store->verificationCounts();$d=$store->delivery()->counts(time());
+                echo '<div class="stats"><div><strong>'.h($c['active']).'</strong>Active subscribers</div><div><strong>'.h($c['pending_verification']).'</strong>Pending verification</div><div><strong>'.h($v['verified']??0).'</strong>Confirmed addresses</div><div><strong>'.h($c['verified_unconfigured']).'</strong>Awaiting configuration</div><div><strong>'.h($d['held']).'</strong>Held delivery entries</div><div><strong>'.h($store->planning()->automatic()?'Enabled':'Paused').'</strong>Automatic digest planning</div></div>';
+                echo '<p>Enrollment: '.h($diag['enrollment_enabled']?'Open':'Paused').' · Automatic verification: '.h($verificationWorker['enabled']?'Enabled':'Paused').'</p><div class="pra-plan-actions"><a class="button" href="'.h(adminUrl(['tab'=>'critical','plan_run'=>null,'campaign_select'=>null],'pra-workspace')).'">Create critical alert</a><a class="button secondary" href="'.h(adminUrl(['tab'=>'digests','plan_run'=>null],'pra-workspace')).'">Preview digests</a><a class="button secondary" href="'.h(adminUrl(['tab'=>'subscribers'],'pra-workspace')).'">Manage subscribers</a></div>';
+            }else echo '<p>Private registry not available in this view.</p>';
+            echo '</section>';finish();
+        }
+        if(in_array($tab,['diagnostics','settings'],true)){
         echo '<section><h2>Service status</h2><dl><dt>Private storage</dt><dd>'.($diag['storage_ready']?'Ready':'Not initialized').'</dd><dt>PDO SQLite</dt><dd>'.($diag['sqlite']?'Available':'Unavailable').'</dd><dt>Sodium encryption</dt><dd>'.($diag['sodium']?'Available':'Unavailable').'</dd><dt>Enrollment</dt><dd>'.($diag['enrollment_enabled']?'Open':'Paused').'</dd><dt>Email delivery</dt><dd>Disabled — verification transport only</dd></dl>';
         if(!$preview){
             if(!$store){
                 echo '<p>Initialize private storage outside the public web root. The encryption key is generated on the host and never shown.</p>';
                 if(isset($diag['storage_error']))echo '<p class="notice">Storage or key unavailable. Do not delete or regenerate existing keys; check permissions and PHP extensions.</p>';
-                echo '<form method="post" action="'.h(url(['pra_admin'=>'1'])).'">';formToken($csrf,$adminCsrf);
+                echo '<form method="post" action="'.h(adminUrl(['tab'=>'diagnostics'],'pra-workspace')).'">';formToken($csrf,$adminCsrf);
                 echo '<button name="action" value="initialize">Initialize private storage</button></form>';
-            }else{
-                echo '<form method="post" action="'.h(url(['pra_admin'=>'1'])).'">';formToken($csrf,$adminCsrf);
+            }elseif($tab==='settings'){
+                echo '<form method="post" action="'.h(adminUrl(['tab'=>'settings'],'pra-workspace')).'">';formToken($csrf,$adminCsrf);
                 echo '<input type="hidden" name="enabled" value="'.($diag['enrollment_enabled']?'0':'1').'"><button name="action" value="enrollment">'.($diag['enrollment_enabled']?'Pause enrollment':'Open pilot enrollment').'</button></form><p>Enrollment begins with email registration and verification. Notification preferences are configured after verification; recruitment delivery is disabled.</p>';
             }
         }
         echo '</section>';
-        if($store&&!$preview){
+        }
+        if($tab==='diagnostics'){
+            echo '<section><h2>Technical diagnostics &amp; installation</h2><dl><dt>SMTP configuration</dt><dd>'.h($transportStatus).'</dd><dt>Automatic verification worker</dt><dd>'.($verificationWorker['enabled']?'Enabled':'Paused').'</dd><dt>Last automatic attempt (UTC)</dt><dd>'.h($verificationWorker['last_attempt']?gmdate('Y-m-d H:i:s',$verificationWorker['last_attempt']):'Never').'</dd><dt>Last attempt result</dt><dd>'.h(str_replace('_',' ',$verificationWorker['last_status'])).'</dd></dl><p>Private SMTP configuration is operator-provisioned outside the public web root. Never display credentials or regenerate an existing encryption key. Install cumulative candidates through Release Control: preview, then promote. The existing maintenance worker processes verification; no extra cron is required.</p>';
+            if($store&&!$preview){
+                echo '<h3>Membership reconciliation</h3><form method="post" action="'.h(adminUrl(['tab'=>'diagnostics'],'pra-workspace')).'">';formToken($csrf,$adminCsrf);echo '<label>Registry page to reconcile <input name="page" type="number" min="1" value="1"></label><button name="action" value="reconcile">Reconcile membership and aliases (50 records)</button></form><p class="muted">Uses synchronized Green data only. No emails are sent.</p>';
+                echo '<details><summary>Read-only host verification diagnostic</summary><p>Run from the physical P2K checkout. Use the promoted runtime script and the PHP 8.5 CLI. Substitute the player ID if checking another subscriber.</p><pre class="pra-command">'.h(<<<'SHELL'
+ROOT="$(cd ~/PromoteToKing && pwd -P)"
+VERIFY=$(/usr/bin/php8.5-cli -d display_errors=stderr -d error_reporting=-1 -d zend.exception_ignore_args=1 -r '
+$r=realpath($argv[1]);
+$c=require $r."/server/team-points/config/config.local.php";
+$d=rtrim($c["storage"]["runtime_dir"]??"","/");
+if($d==="")$d=$r."/data/runtime-v280";
+$s=json_decode(file_get_contents($d."/release-control/state.json"),true);
+echo $d."/release-control/runtime-trees/".$s["public_release"]."/app/server/emailalerts/bin/verification.php";
+' "$ROOT")
+/usr/bin/php8.5-cli -d display_errors=stderr -d error_reporting=-1 -d zend.exception_ignore_args=1 "$VERIFY" --status "$ROOT" 97178750
+echo "Exit status: $?"
+SHELL
+                ).'</pre></details>';
+            }
+            echo '</section>';finish();
+        }
+        if($store&&!$preview&&in_array($tab,['settings','history'],true)){
             $verificationWorker=$store->verificationWorkerState();$vc=$store->verificationCounts();
             echo '<section id="pra-verification-transport"><h2>Verification transport</h2><dl><dt>SMTP configuration</dt><dd>'.h($transportStatus==='Ready — manual pilot only'&&$verificationWorker['enabled']?'Ready — automatic verification enabled':$transportStatus).'</dd><dt>Automatic verification worker</dt><dd>'.($verificationWorker['enabled']?'Enabled':'Paused').'</dd><dt>Last automatic attempt (UTC)</dt><dd>'.h($verificationWorker['last_attempt']?gmdate('Y-m-d H:i:s',$verificationWorker['last_attempt']):'Never').'</dd><dt>Last attempt result</dt><dd>'.h(str_replace('_',' ',$verificationWorker['last_status'])).'</dd><dt>Queued requests</dt><dd>'.h($vc['queued']??0).'</dd><dt>SMTP accepted</dt><dd>'.h($vc['sent']??0).'</dd><dt>Confirmed</dt><dd>'.h($vc['verified']??0).'</dd><dt>Not confirmed / in progress</dt><dd>'.h(($vc['failed']??0)+($vc['sending']??0)).'</dd></dl><p>Automatic processing is opt-in. The existing maintenance worker may attempt one verification email per five minutes, subject to available runtime budget and fresh membership. Failed or ambiguous transmissions are never automatically retried. Credentials, addresses and codes are not displayed. Recruitment delivery remains disabled.</p>';
-            if($verificationWorker['enabled']||$transportStatus==='Ready — manual pilot only'){
+            if($tab==='settings'&&($verificationWorker['enabled']||$transportStatus==='Ready — manual pilot only')){
                 echo '<form method="post" action="'.h(adminUrl([],'pra-verification-transport')).'">';formToken($csrf,$adminCsrf);
                 echo '<input type="hidden" name="enabled" value="'.($verificationWorker['enabled']?'0':'1').'"><button name="action" value="verification_automatic">'.($verificationWorker['enabled']?'Pause automatic verification':'Enable automatic verification').'</button></form>';
             }
+            if($tab==='history'){
             $vp=$store->verificationPage(adminPageNumber('verification_page'));
             echo '<h3>Verification requests</h3><div class="scroll"><table><thead><tr><th>Username</th><th>State</th><th>Requested (UTC)</th><th>Updated (UTC)</th><th>Result</th></tr></thead><tbody>';
             foreach($vp['rows'] as $v)echo '<tr><td>'.h($v['username']).'</td><td>'.h(str_replace('_',' ',$v['state'])).'</td><td>'.h(gmdate('Y-m-d H:i:s',(int)$v['requested'])).'</td><td>'.h(gmdate('Y-m-d H:i:s',(int)$v['updated'])).'</td><td>'.h(str_replace('_',' ',$v['reason'])).'</td></tr>';
-            echo '</tbody></table></div>';adminPager($vp,'verification_page','Verification requests','pra-verification-transport');echo '</section>';
+            echo '</tbody></table></div>';adminPager($vp,'verification_page','Verification requests','pra-verification-transport');}echo '</section>';
         }
-        if($store&&!$preview){
+        if($tab==='settings'){echo '<section><h2>Recruitment transmission</h2><p>Digest and critical-alert sending are not available in this release. Automatic planning is managed in the Digests tab.</p></section>';finish();}
+        if($store&&!$preview&&$tab==='history'){
             $delivery=$store->delivery();$now=time();$dc=$delivery->counts($now);$dp=$delivery->page(adminPageNumber('delivery_page'),$now);
             echo '<section id="pra-delivery-queue"><h2>Recruitment delivery queue</h2><p class="notice">Held staging only — recruitment sending is disabled. Neither staging nor approval of a planning run releases an email.</p><dl><dt>Held</dt><dd>'.h($dc['held']).'</dd><dt>Cancelled</dt><dd>'.h($dc['cancelled']).'</dd><dt>Expired</dt><dd>'.h($dc['expired']).'</dd></dl>';
-            echo '<p>Stage up to 50 current, configured recipients from a completed scheduled digest or a critical run authorized within the last hour. Preview, empty, stale and changed plans cannot be staged. Staging is idempotent.</p>';
+            echo '<details><summary>Advanced queue controls</summary><p>Stage up to 50 current, configured recipients from a completed scheduled digest or a critical run authorized within the last hour. Prefer the campaign or digest workspace for normal staging. Preview, empty, stale and changed plans cannot be staged. Staging is idempotent.</p>';
             echo '<form method="post" action="'.h(adminUrl([],'pra-delivery-queue')).'">';formToken($csrf,$adminCsrf);
-            echo '<label>Planning run ID<input type="number" name="run_id" min="1" required'.($planRunId?' value="'.h($planRunId).'"':'').'></label><label class="choice"><input type="checkbox" name="confirm_delivery" value="1" required> Confirm staging or cancellation (no sending)</label><button name="action" value="delivery_stage">Stage held delivery entries</button> <button class="secondary" name="action" value="delivery_cancel">Cancel held entries for run</button></form>';
+            echo '<label>Planning run ID<input type="number" name="run_id" min="1" required'.($planRunId?' value="'.h($planRunId).'"':'').'></label><label class="choice"><input type="checkbox" name="confirm_delivery" value="1" required> Confirm staging or cancellation (no sending)</label><button name="action" value="delivery_stage">Stage held delivery entries</button> <button class="secondary" name="action" value="delivery_cancel">Cancel held entries for run</button></form></details>';
             echo '<h3>Delivery history</h3><div class="scroll"><table><thead><tr><th>Plan / run</th><th>Username</th><th>Type</th><th>State</th><th>Expires (UTC)</th><th>Result</th></tr></thead><tbody>';
-            foreach($dp['rows'] as $d)echo '<tr><td>#'.h($d['plan_id']).' / <a href="'.h(adminUrl(['plan_run'=>$d['run_id']],'pra-run-details')).'">#'.h($d['run_id']).'</a></td><td>'.h($d['username']).'</td><td>'.h($d['kind']).'</td><td>'.h($d['state']).'</td><td>'.h(gmdate('Y-m-d H:i:s',(int)$d['expires'])).'</td><td>'.h($d['reason']).'</td></tr>';
+            foreach($dp['rows'] as $d)echo '<tr><td>#'.h($d['plan_id']).' / <a href="'.h(adminUrl(['tab'=>null,'plan_run'=>$d['run_id']],'pra-run-details')).'">#'.h($d['run_id']).'</a></td><td>'.h($d['username']).'</td><td>'.h($d['kind']).'</td><td>'.h($d['state']).'</td><td>'.h(gmdate('Y-m-d H:i:s',(int)$d['expires'])).'</td><td>'.h($d['reason']).'</td></tr>';
             echo '</tbody></table></div>';adminPager($dp,'delivery_page','Delivery history','pra-delivery-queue');echo '</section>';
-            PlanningAdmin::render($store,$csrf,$adminCsrf,$planRunId?:null);
+            finish();
         }
+        if($store&&!$preview&&in_array($tab,['critical','digests'],true)){
+            PlanningAdmin::render($store,$csrf,$adminCsrf,$planRunId?:null,$tab);
+            finish();
+        }
+        if($tab!=='subscribers'){echo '<p>No data available in this view.</p>';finish();}
         echo '<section id="pra-subscribers"><h2>Subscriber registry</h2><p>No email addresses, ciphertext, keys or address hashes are exposed by this interface.</p>';
         if(!$store){echo '<p>No registry data available.</p></section>';finish();}
         $counts=$store->counts();
         echo '<p>Suspended (membership): '.h($counts['suspended_membership']).'</p>';
-        if(!$preview){echo '<form method="post" action="'.h(url(['pra_admin'=>'1'])).'">';formToken($csrf,$adminCsrf);echo '<label>Registry page to reconcile <input name="page" type="number" min="1" value="1"></label><button name="action" value="reconcile">Reconcile membership and aliases (50 records)</button></form><p class="muted">Uses synchronized Green data only. No emails are sent.</p>';}
+        echo '<p class="muted">Membership reconciliation is available on the technical diagnostics page.</p>';
         echo '<div class="stats"><div><strong>'.h($counts['pending_verification']).'</strong>Pending verification</div><div><strong>'.h($counts['verified_unconfigured']).'</strong>Verified — awaiting configuration</div><div><strong>'.h($counts['active']).'</strong>Active</div><div><strong>'.h($counts['unsubscribed']).'</strong>Unsubscribed</div></div>';
         $search=is_string($_GET['q']??null)?$_GET['q']:'';$page=adminPageNumber('page');
         $listing=$store->list($search,$page,10);
         $page=min($page,max(1,(int)ceil($listing['total']/10)));
         if($page!==$listing['page'])$listing=$store->list($search,$page,10);
-        echo '<form class="search" method="get" action="/api/emailalerts/"><input type="hidden" name="pra_admin" value="1"><label>Chess.com username <input name="q" value="'.h($search).'" maxlength="80"></label><button>Search</button></form><p>'.h($listing['total']).' matching subscribers</p><div class="scroll"><table><thead><tr><th>Username / player ID</th><th>Status</th><th>Preferences</th><th>Updated (UTC)</th></tr></thead><tbody>';
+        echo '<form class="search" method="get" action="/api/emailalerts/"><input type="hidden" name="pra_admin" value="1"><input type="hidden" name="tab" value="subscribers"><label>Chess.com username <input name="q" value="'.h($search).'" maxlength="80"></label><button>Search</button></form><p>'.h($listing['total']).' matching subscribers</p><div class="scroll"><table><thead><tr><th>Username / player ID</th><th>Status</th><th>Preferences</th><th>Updated (UTC)</th></tr></thead><tbody>';
         foreach($listing['rows'] as $row)echo '<tr><td><a href="'.h(adminUrl(['q'=>$search,'page'=>$page,'user'=>$row['record_key'],'history_page'=>null],'pra-subscription-history')).'">'.h($row['username']).'</a><br><small>'.h($row['player_id']??'Legacy — not yet bound').'</small></td><td>'.h(labelStatus($row['status'])).'</td><td>'.h($row['configured']?prefText($row['preferences']):'Not configured').'</td><td>'.h($row['updated_at']).'</td></tr>';
         echo '</tbody></table></div>';
         adminPager($listing,'page','Subscriber registry','pra-subscribers');

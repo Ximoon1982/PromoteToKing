@@ -201,11 +201,12 @@ final class PlanningStore
             $this->event($id,$actor,'revalidation_requested',$now);
         });
     }
-    public function cancel(int $id,string $actor,int $now):void
+    public function cancel(int $id,string $actor,int $now,bool $onlyPreview=false):void
     {
         $actor=Registry::username($actor);
-        $this->write(function()use($id,$actor,$now){
-            $this->run($id);
+        $this->write(function()use($id,$actor,$now,$onlyPreview){
+            $r=$this->run($id);
+            if($onlyPreview&&($r['kind']!=='critical'||!in_array($r['status'],['building','previewed'],true)))throw new InvalidArgumentException('The earlier preview is no longer editable. No authorized run was cancelled.');
             $this->db->prepare("UPDATE pra_runs SET status='cancelled',updated=? WHERE id=?")->execute([$now,$id]);
             $this->db->prepare("UPDATE pra_plans SET status='cancelled',reason='Administrator cancelled planning run',updated=? WHERE run_id=? AND status IN ('candidate','planned','preview_pending','preview_active')")->execute([$now,$id]);
             $this->event($id,$actor,'cancelled',$now);
@@ -224,18 +225,20 @@ final class PlanningStore
     {
         [$table,$select,$join,$where,$params,$order]=match($list){
             'runs'=>['pra_runs','t.*','','',[],'t.id DESC'],
+            'critical_runs'=>['pra_runs','t.*',''," WHERE t.kind='critical'",[],'t.id DESC'],
+            'digest_runs'=>['pra_runs','t.*',''," WHERE t.kind IN ('digest','digest_preview')",[],'t.id DESC'],
             'plans'=>['pra_plans','t.*,COALESCE(s.display_username,s.username,t.record_key) AS username',' LEFT JOIN subscriptions s ON s.club=? AND s.username=t.record_key',' WHERE t.run_id=?',[Registry::CLUB,$run],'t.id'],
             'diagnostics'=>['pra_campaign_diagnostics','t.*,COALESCE(s.display_username,s.username,t.record_key) AS username,s.revision AS current_revision',' LEFT JOIN subscriptions s ON s.club=? AND s.username=t.record_key',' WHERE t.run_id=?',[Registry::CLUB,$run],'t.id'],
             'events'=>['pra_plan_events','t.at,t.actor,t.kind','',' WHERE t.run_id=?',[$run],'t.id DESC'],
             default=>throw new InvalidArgumentException('Unknown planning list.')
         };
         $count=$this->db->prepare('SELECT COUNT(*) FROM '.$table.' t'.$where);
-        $count->execute($list==='runs'?[]:[$run]);$total=(int)$count->fetchColumn();
+        $count->execute(in_array($list,['runs','critical_runs','digest_runs'],true)?[]:[$run]);$total=(int)$count->fetchColumn();
         $page=max(1,min(max(1,(int)ceil($total/10)),$page));
         $q=$this->db->prepare('SELECT '.$select.' FROM '.$table.' t'.$join.$where.' ORDER BY '.$order.' LIMIT 10 OFFSET ?');
         $i=1;foreach($params as $p)$q->bindValue($i++,$p,is_int($p)?PDO::PARAM_INT:PDO::PARAM_STR);
         $q->bindValue($i,($page-1)*10,PDO::PARAM_INT);$q->execute();$rows=$q->fetchAll();
-        if($list==='runs')$rows=array_map([self::class,'decode'],$rows);
+        if(in_array($list,['runs','critical_runs','digest_runs'],true))$rows=array_map([self::class,'decode'],$rows);
         if($list==='plans'||$list==='diagnostics'){
             $field=$list==='plans'?'matches':'details';
             foreach($rows as &$row)$row[$field]=json_decode($row[$field],true,32,JSON_THROW_ON_ERROR);

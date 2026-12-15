@@ -28,6 +28,7 @@ try{
    $ids=array_merge(array_column($a['rows'],$key),array_column($b['rows'],$key),array_column($c['rows'],$key));
    mustUI(count(array_unique($ids))===$total,'no duplicate or missing rows '.$kind);
  }
+ mustUI($ledger->adminPage('digest_runs',1)['total']===23&&$ledger->adminPage('critical_runs',1)['total']===1,'separate digest and critical history');
  mustUI(count($ledger->plans($id,0,50))===23&&count($ledger->campaignDiagnostics($id,0,50))===23,'worker batch unchanged');
  $a=$s->list('member',1,10);$b=$s->list('member',2,10);$c=$s->list('member',3,10);
  mustUI($a['total']===23&&count($a['rows'])===10&&count($b['rows'])===10&&count($c['rows'])===3,'registry pages');

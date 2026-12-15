@@ -139,6 +139,7 @@ final class RecruitmentRadarGreenReadService
                 'category'=>$league?'league':'friendly','isLeague'=>$league,
                 'source'=>'Green',
             ];
+            if($private)$matches[count($matches)-1]['opponentUrl']=(string)($m['opponent_url']??'');
             $maxState=strtolower((string)($m['max_rating_state']??'unknown'));
             $details[$id]=[
                 'matchId'=>$id,'verified'=>($m['last_verified_at']??null)!==null,
