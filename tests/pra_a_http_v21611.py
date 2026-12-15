@@ -142,6 +142,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req("beta",data=reg,preview=True)[0]==403
         st,body=req("beta",data=reg)
         assert st==200 and "Verification requested automatically" in body and "Verification request: queued" in body and "Save subscription preferences" not in body and reg["email"] not in body
+        assert 'data-pra-result="success"' in body and "✓ Registered" in body
         assert req("beta",data={**data,"revision":"1","email":""})[0]==400
         assert req("beta",data=reg)[0]==400
         # Simulate the worker's SMTP acceptance using the real isolated registry.
@@ -151,6 +152,7 @@ with tempfile.TemporaryDirectory() as tmp:
         token=subprocess.check_output(["php","-r",token_seed,str(web)],text=True)
         st,body=req("beta",data={"csrf":"fixture-csrf","action":"confirm_verification","verification_code":token})
         assert st==200 and "Verified — configure notifications" in body and "Save subscription preferences" in body
+        assert 'data-pra-result="success"' in body and "✓ Verified" in body
         assert req("beta",data={**data,"revision":"2","email":""},short=True)[0]==200
         assert 'Status: <strong>Active' in req("beta",short=True)[1]
         assert req("beta",data={**data,"revision":"3","csrf":"wrong"},short=True)[0]==403
@@ -185,7 +187,9 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "Status: <strong>Active" in req("beta")[1]
         st,body=req(query="?unsubscribe=1",data=withdraw,green_down=True)
         assert st==200 and "You have unsubscribed" in body and code not in body
-        assert "already been used" in req(query="?unsubscribe=1",data=withdraw)[1]
+        assert 'data-pra-result="success"' in body and "✓ Unsubscribed" in body
+        replay=req(query="?unsubscribe=1",data=withdraw)[1]
+        assert "already been used" in replay and 'data-pra-result="warning"' in replay and "✓ Unsubscribed" not in replay
         assert "Unsubscribed" in req("admin","admin","?pra_admin=1&user=%40pid%3A102")[1]
         assert "Subscription changed" in req("admin","admin","?pra_admin=1&tab=history")[1]
         # Retain earlier pending-preview regressions with an explicit historical fixture.

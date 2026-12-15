@@ -35,6 +35,7 @@ try{
      must(is_file($runtime.'/release-control/previews/'.$id.'/app/server/emailalerts/bin/delivery.php'),'Dedicated worker missing in actual preview');
  }
  if($g3)must(is_file($runtime.'/release-control/previews/'.$id.'/app/assets/js/pages/emailalerts-capacity.js'),'Capacity tab script missing');
+ if(str_starts_with((string)($meta['build_id']??''),'p2k-pra-g3-feedback-'))must(is_file($runtime.'/release-control/previews/'.$id.'/app/assets/js/pages/emailalerts-feedback.js'),'Public feedback script missing');
  // A GitHub-style outer ZIP containing the actual installer must be rejected.
  $outer=$tmp.'/outer.zip';$z=new ZipArchive();must($z->open($outer,ZipArchive::CREATE|ZipArchive::OVERWRITE)===true,'Outer test creation failed');$z->addFile($archive,basename($archive));$z->close();$rejected=false;
  try{$installer->installZipPath($outer,'qualification');}catch(RuntimeException $e){$rejected=str_contains($e->getMessage(),'exactly one package root');}

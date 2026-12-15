@@ -1,0 +1,3 @@
+# PRA-G3 public member feedback — option A
+
+Exact baseline 2.16.12-285656f03e64. Native POST and existing OAuth, membership, CSRF, revision and verification checks are unchanged. Public submit buttons have pressed and pending states, a server-confirmed result adjacent to the originating control or next onboarding stage, and accessible inline error/warning feedback. No toast, extra unsubscribe confirmation, new API, storage or delivery changes. Existing admin interface, production scopes, queue, cron and recovery plane are preserved. The submitter name/value is retained; repeated native submissions are guarded without disabling the successful submitter. Editing saved preferences clears their success state. No JavaScript is needed to see the server-rendered result.

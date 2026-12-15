@@ -21,7 +21,7 @@ parent="""<!doctype html><meta name="viewport" content="width=device-width,initi
 <script>window.P2K_REAL_OAUTH_READY=Promise.resolve(null);P2K_DASHBOARD_MODULES.dashboardBootstrap.create(new Proxy({state:{view:"admin"},byId:id=>document.getElementById(id)||document.createElement("button")},{get:(target,key)=>target[key]||(()=>{})}));</script>"""
 with tempfile.TemporaryDirectory() as tmp:
     web=Path(tmp)/"web";web.mkdir()
-    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/SmtpCapacity.php","server/emailalerts/src/DeliveryLane.php","server/emailalerts/src/VerificationWorker.php","server/emailalerts/src/DeliveryStore.php","server/emailalerts/src/SenderStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MessageAssets.php","server/emailalerts/src/MessageImages.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","assets/js/pages/emailalerts-pagination.js","assets/js/shared/match-lineup-model.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/js/pages/emailalerts-timezone.js","assets/css/emailalerts.css","assets/js/pages/emailalerts-frame.js","assets/js/pages/emailalerts-capacity.js","assets/css/site.css","assets/css/dashboard-v2.css","assets/js/dashboard/dashboard-bootstrap.js","assets/images/p2k-logo.jpg"]:
+    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/SmtpCapacity.php","server/emailalerts/src/DeliveryLane.php","server/emailalerts/src/VerificationWorker.php","server/emailalerts/src/DeliveryStore.php","server/emailalerts/src/SenderStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MessageAssets.php","server/emailalerts/src/MessageImages.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","assets/js/pages/emailalerts-pagination.js","assets/js/shared/match-lineup-model.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/js/pages/emailalerts-timezone.js","assets/css/emailalerts.css","assets/js/pages/emailalerts-frame.js","assets/js/pages/emailalerts-capacity.js","assets/js/pages/emailalerts-feedback.js","assets/css/site.css","assets/css/dashboard-v2.css","assets/js/dashboard/dashboard-bootstrap.js","assets/images/p2k-logo.jpg"]:
         dst=web/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     boot=web/"server/team-points/src/bootstrap.php";boot.parent.mkdir(parents=True);boot.write_text(bootstrap)
     green=web/"server/team-points-green/src/GreenConfig.php";green.parent.mkdir(parents=True,exist_ok=True);green.write_text(green_config)
@@ -246,6 +246,7 @@ with tempfile.TemporaryDirectory() as tmp:
             wrong=b.new_page(extra_http_headers={"X-Fixture-User":"beta"})
             wrong.goto(origin+"/api/emailalerts/?verify=1#verify="+alpha_token)
             wrong.get_by_text("Invalid or expired verification code.",exact=True).wait_for()
+            assert wrong.locator('button[value="confirm_verification"][data-pra-state="error"]').count()==1
             wrong.get_by_text("Status: Pending verification",exact=True).wait_for()
             wrong.close()
             # A signed-in link performs the real same-origin confirmation POST without a second click.
@@ -268,8 +269,30 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert save.is_enabled() and box and 0<=box["y"] and box["y"]+box["height"]<=681
                 member.get_by_role("button",name="Unsubscribe and remove email").scroll_into_view_if_needed()
                 assert member.evaluate("() => document.documentElement.scrollWidth<=innerWidth+1")
-            member.get_by_role("button",name="Save subscription preferences").click()
+            # Delayed real POST: pressed state is immediate, submitter value is
+            # preserved and repeated submission is blocked before the response.
+            requests=[]
+            def delay_save(route):
+                if route.request.method=="POST":
+                    requests.append(route.request.post_data)
+                    import time
+                    time.sleep(.6)
+                route.continue_()
+            member.route("**/emailalerts/",delay_save)
+            member.get_by_role("button",name="Save subscription preferences").click(no_wait_after=True)
             member.get_by_text("Status: Active",exact=True).wait_for()
+            member.unroute("**/emailalerts/",delay_save)
+            assert len(requests)==1 and "action=save" in requests[0]
+            saved=member.locator('button[data-pra-state="success"][value="save"]')
+            assert saved.inner_text()=="✓ Saved"
+            assert saved.evaluate("b=>b.parentElement.querySelector('[data-pra-result=success]').textContent")== "Preferences saved. Your address remains verified."
+            assert member.locator('[data-pra-result=success]').evaluate("e=>{const r=e.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight+1}")
+            member.locator('input[name="frequency"][value="weekly"]').check()
+            # If already weekly, choose daily to exercise the edit transition.
+            if saved.count():member.locator('input[name="frequency"][value="daily"]').check()
+            assert member.locator('button[value="save"]').inner_text()=="Save subscription preferences"
+            assert not member.locator('[data-pra-result=success]').is_visible()
+            print("PASS G3 public response-local saved state, real action payload, viewport visibility and reset on edit")
             member.goto(origin+"/emailalerts/")
             for width,height in ((1920,1080),(1366,768),(390,680)):
                 member.set_viewport_size({"width":width,"height":height})
@@ -324,6 +347,7 @@ with tempfile.TemporaryDirectory() as tmp:
             check.close()
             unsubscribe.get_by_role("button",name="Confirm unsubscribe").click()
             unsubscribe.get_by_text("You have unsubscribed. Your stored email address has been removed.",exact=True).wait_for()
+            assert unsubscribe.locator('[data-pra-result=success]').count()==1 and unsubscribe.get_by_text("✓ Unsubscribed",exact=True).is_visible()
             assert link[-64:] not in unsubscribe.url
             unsubscribe.close()
             print("PASS E2 anonymous scanner-safe unsubscribe landing, fragment clearing and explicit browser POST without OAuth or Green")

@@ -75,3 +75,25 @@ main.pra-member{max-width:1060px;padding:12px 20px;font-size:15px;line-height:1.
 
 /* PRA-G3 capacity view only. Native meter and accessible SVG/table fallback. */
 .pra-capacity-stats{grid-template-columns:repeat(4,minmax(0,1fr))}.pra-capacity-meter{width:100%;height:18px;margin:12px 0 0;accent-color:var(--accent)}.pra-capacity-chart{display:block;width:100%;height:auto;max-height:210px;color:var(--text);fill:currentColor}.pra-chart-other{fill:var(--muted);opacity:.5}.pra-chart-accepted{fill:var(--accent)}.pra-capacity-estimate{border:1px solid var(--border);border-radius:8px;padding:10px;margin:8px 0;flex:1 1 100%}.pra-capacity-estimate dl{margin:8px 0}.pra-capacity-estimate p{margin:5px 0}.pra-capacity-estimate .notice{border-left:4px solid var(--accent)}#pra-capacity-policy{padding:10px;border:1px solid var(--border);border-radius:8px}#pra-capacity-policy input[type=date],#pra-capacity-policy input[type=number]{display:block;max-width:320px}@media(max-width:700px){.pra-capacity-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* PRA public form feedback, scoped away from the administration interface. */
+[data-pra-public]{--pra-success:#21683f;--pra-error:#a52a35;--pra-warning:#795407}
+@media(prefers-color-scheme:dark){[data-pra-public]{--pra-success:#89dca7;--pra-error:#ffabb2;--pra-warning:#ffd078}}
+[data-pra-public] button,[data-pra-public] .button{transition:transform .12s,background-color .15s,box-shadow .15s}
+[data-pra-public] button:not(:disabled):active,[data-pra-public] .button:active{transform:translateY(2px) scale(.98)}
+[data-pra-public] button:focus-visible,[data-pra-public] .button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+[data-pra-public] .pra-action-feedback{min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
+[data-pra-public] .pra-action-result{font-size:.87rem;line-height:1.35;margin:2px 0;max-width:100%;overflow-wrap:anywhere;scroll-margin-block:16px}
+[data-pra-public] .pra-action-result:focus{outline:2px solid currentColor;outline-offset:3px;border-radius:4px}
+[data-pra-public] .pra-result-success{color:var(--pra-success)}
+[data-pra-public] .pra-result-error{color:var(--pra-error);font-weight:600}
+[data-pra-public] .pra-result-warning{color:var(--pra-warning);font-weight:600}
+[data-pra-public] button[data-pra-state=success],[data-pra-public] .pra-action-completed{background:#21683f;color:#fff;border:1px solid #21683f;border-radius:8px;font-weight:650}
+[data-pra-public] .pra-action-completed{padding:5px 9px;white-space:nowrap;font-size:.86rem}
+[data-pra-public] button[data-pra-state=error]{outline:2px solid var(--pra-error);outline-offset:2px}
+[data-pra-public] button[data-pra-state=warning]{outline:2px solid var(--pra-warning);outline-offset:2px}
+[data-pra-public] button[data-pra-pending]{cursor:progress;opacity:.82}
+[data-pra-public] button[data-pra-pending]::before{content:"";display:inline-block;width:.8em;height:.8em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;margin-right:7px;vertical-align:-.08em;animation:pra-feedback-spin .8s linear infinite}
+@keyframes pra-feedback-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){[data-pra-public] button,[data-pra-public] .button{transition:none}[data-pra-public] button[data-pra-pending]::before{animation:none}}
+@media(max-width:720px){[data-pra-public] .pra-action-feedback{align-items:flex-start}[data-pra-public] .pra-action-result{flex-basis:100%}}
