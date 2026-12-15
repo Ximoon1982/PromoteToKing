@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Cumulative PRA-E2 enrollment from the exact installed 2.16.11 PRA-E2 verification installer."""
+"""Cumulative PRA-E2 held queue from the exact installed 2.16.11 PRA-E2 enrollment installer."""
 import hashlib,json,subprocess,sys,zipfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-BASE="c9fd97c5b6e56ee2b713db6cb4f41546e7d53b65"
-BASE_SHA="df5b39697a9c6081a438940ae1033bcd3810a4ba520b8d6fe12977e582ba28de"
-OVERLAY=("api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/VerificationWorker.php",)
+BASE="aaefc8538f2df6686d154a5006d6989836fdcaf1"
+BASE_SHA="fc53a368f22523af0a202e6b632737e70af9b67b76f3bffb29a473846b2dfb20"
+OVERLAY=("api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/DeliveryStore.php","server/emailalerts/src/MessageRenderer.php","assets/js/pages/emailalerts-unsubscribe.js",)
 def sha(b):return hashlib.sha256(b).hexdigest()
 def main():
     source=Path(sys.argv[1])
@@ -30,7 +30,7 @@ def main():
             (paths if manifest=="CANDIDATE_PAYLOAD.sha256" else recovery).add(path)
     assert not set(OVERLAY)&recovery
     for p in OVERLAY:files["payload/"+p]=(ROOT/p).read_bytes();paths.add(p)
-    key=f"p2k-2.16.11-{head[:12]}-{sha((head+'|pra-e2-enrollment').encode())[:16]}"
+    key=f"p2k-2.16.11-{head[:12]}-{sha((head+'|pra-e2-queue').encode())[:16]}"
     ui=files["payload/ui-v2.html"];assert old["cache_key"].encode() in ui
     ui=ui.replace(old["cache_key"].encode(),key.encode())
     import re
@@ -54,11 +54,11 @@ def main():
     files["payload/VERSION"]=b"2.16.11\n"
     manifest="".join(sha(files["payload/"+p])+"  ./"+p+"\n" for p in sorted(paths)).encode()
     files["CANDIDATE_PAYLOAD.sha256"]=manifest
-    meta={**old,"version":"2.16.11","source_head":head,"cache_key":key,"build_id":"p2k-pra-e2-enrollment-"+head[:12],"qualification_workflow":"p2k-v21611-pra-a.yml","payload_manifest_sha256":sha(manifest),"accepted_public_builds":[{"version":"2.16.11","source_head":BASE}]+old["accepted_public_builds"]}
+    meta={**old,"version":"2.16.11","source_head":head,"cache_key":key,"build_id":"p2k-pra-e2-queue-"+head[:12],"qualification_workflow":"p2k-v21611-pra-a.yml","payload_manifest_sha256":sha(manifest),"accepted_public_builds":[{"version":"2.16.11","source_head":BASE}]+old["accepted_public_builds"]}
     files["CANDIDATE_RELEASE.json"]=(json.dumps(meta,indent=2)+"\n").encode()
-    files["README.txt"]+=b"\n"+(ROOT/"docs/v21611-pra-e2-enrollment.md").read_bytes()
+    files["README.txt"]+=b"\n"+(ROOT/"docs/v21611-pra-e2-queue.md").read_bytes()
     out=ROOT/"dist";out.mkdir(exist_ok=True)
-    label="P2K_2.16.11_PRA_E2_ENROLLMENT_RC";archive=out/(label+"_"+head[:12]+".zip")
+    label="P2K_2.16.11_PRA_E2_QUEUE_RC";archive=out/(label+"_"+head[:12]+".zip")
     with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED,compresslevel=9) as z:
         for path,data in sorted(files.items()):z.writestr(label+"/"+path,data)
     with zipfile.ZipFile(archive) as z:assert z.testzip() is None

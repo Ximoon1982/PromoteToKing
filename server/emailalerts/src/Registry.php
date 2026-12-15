@@ -327,11 +327,45 @@ final class Registry
     public function unsubscribe(string $username):void
     {
         $username=self::recordKey($username);
-        $this->write(function()use($username){
-            $old=$this->own($username);if(!$old||$old['status']==='unsubscribed')return;
-            $q=$this->db->prepare("UPDATE subscriptions SET status='unsubscribed',email_cipher=NULL,resume_status=NULL,updated_at=?,revision=revision+1 WHERE club=? AND username=?");
-            $q->execute([gmdate(DATE_ATOM),self::CLUB,$username]);
-            $this->event($username,'unsubscribed',$old['username'],$old,$this->own($username));
+        $this->write(fn()=>$this->withdraw($username));
+    }
+    private function withdraw(string $key,bool $fromLink=false):bool
+    {
+        $old=$this->own($key);if(!$old||$old['status']==='unsubscribed')return false;
+        $q=$this->db->prepare("UPDATE subscriptions SET status='unsubscribed',email_cipher=NULL,resume_status=NULL,updated_at=?,revision=revision+1 WHERE club=? AND username=?");
+        $q->execute([gmdate(DATE_ATOM),self::CLUB,$key]);
+        $this->event($key,'unsubscribed',$fromLink?'email_link':$old['username'],$old,$this->own($key));return true;
+    }
+    public function delivery():DeliveryStore
+    {
+        $this->planning();require_once __DIR__.'/DeliveryStore.php';return new DeliveryStore($this->db);
+    }
+    /** Future CLI transport only: stable, opaque bearer link for the current address.
+     * Preference revisions do not revoke unsubscribe; replacement/withdrawal does.
+     * The token is not returned in any browser/admin projection or stored in plaintext. */
+    public function unsubscribeLink(string $key,int $revision):string
+    {
+        if(PHP_SAPI!=='cli')throw new RuntimeException('Protected transport requires CLI.');
+        $key=self::recordKey($key);$this->delivery();
+        return $this->write(function()use($key,$revision){
+            $q=$this->db->prepare("SELECT email_cipher FROM subscriptions WHERE club=? AND username=? AND revision=? AND player_id IS NOT NULL AND status='active' AND onboarding=0 AND consent_version IS NOT NULL AND email_cipher IS NOT NULL");
+            $q->execute([self::CLUB,$key,$revision]);$cipher=$q->fetchColumn();
+            if(!is_string($cipher)||$cipher==='')throw new InvalidArgumentException('Current configured subscription required.');
+            $secret=hash_hmac('sha256','p2k-pra-unsubscribe-key-v1',$this->key,true);
+            try{$token=hash_hmac('sha256',"p2k-pra-unsubscribe-v1\0".$key."\0".$cipher,$secret);}
+            finally{sodium_memzero($secret);}
+            $q=$this->db->prepare('INSERT INTO pra_unsubscribe_tokens(record_key,token_hash) VALUES(?,?) ON CONFLICT(record_key) DO UPDATE SET token_hash=excluded.token_hash');$q->execute([$key,hash('sha256',$token)]);
+            return 'https://www.promotetoking.org/api/emailalerts/?unsubscribe=1#unsubscribe='.$token;
+        });
+    }
+    /** Anonymous, explicit POST using an unguessable bearer capability. No Green or OAuth. */
+    public function unsubscribeWithToken(string $token):bool
+    {
+        if(!preg_match('/^[a-f0-9]{64}$/D',$token))return false;
+        $this->delivery();
+        return $this->write(function()use($token){
+            $q=$this->db->prepare('SELECT record_key FROM pra_unsubscribe_tokens WHERE token_hash=?');$q->execute([hash('sha256',$token)]);$key=$q->fetchColumn();
+            return is_string($key)&&$this->withdraw($key,true);
         });
     }
     public function list(string $search='',int $page=1,int $size=50):array

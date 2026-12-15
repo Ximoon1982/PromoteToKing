@@ -21,7 +21,7 @@ parent="""<!doctype html><meta name="viewport" content="width=device-width,initi
 <script>window.P2K_REAL_OAUTH_READY=Promise.resolve(null);P2K_DASHBOARD_MODULES.dashboardBootstrap.create(new Proxy({state:{view:"admin"},byId:id=>document.getElementById(id)||document.createElement("button")},{get:(target,key)=>target[key]||(()=>{})}));</script>"""
 with tempfile.TemporaryDirectory() as tmp:
     web=Path(tmp)/"web";web.mkdir()
-    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","assets/js/pages/emailalerts-pagination.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/js/pages/emailalerts-timezone.js","assets/css/emailalerts.css","assets/js/pages/emailalerts-frame.js","assets/css/site.css","assets/css/dashboard-v2.css","assets/js/dashboard/dashboard-bootstrap.js","assets/images/p2k-logo.jpg"]:
+    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/DeliveryStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","assets/js/pages/emailalerts-pagination.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/js/pages/emailalerts-timezone.js","assets/css/emailalerts.css","assets/js/pages/emailalerts-frame.js","assets/css/site.css","assets/css/dashboard-v2.css","assets/js/dashboard/dashboard-bootstrap.js","assets/images/p2k-logo.jpg"]:
         dst=web/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     boot=web/"server/team-points/src/bootstrap.php";boot.parent.mkdir(parents=True);boot.write_text(bootstrap)
     green=web/"server/team-points-green/src/GreenConfig.php";green.parent.mkdir(parents=True,exist_ok=True);green.write_text(green_config)
@@ -207,6 +207,23 @@ with tempfile.TemporaryDirectory() as tmp:
             guest.get_by_role("button",name="Save subscription preferences").wait_for()
             assert guest.evaluate("sessionStorage.getItem('p2k.pra.verify.v1')") is None
             guest.close()
+            # Anonymous link is a scanner-safe landing page; no automatic withdrawal.
+            link_seed=r'''require $argv[1].'/server/emailalerts/src/Registry.php';
+            $s=\P2K\EmailAlerts\Registry::open($argv[1]);echo $s->unsubscribeLink('@pid:101',$s->own('@pid:101')['revision']);'''
+            link=subprocess.check_output(["php","-r",link_seed,str(web)],text=True)
+            unsubscribe=b.new_page(extra_http_headers={"X-Fixture-Green-Down":"1"})
+            unsubscribe.goto(origin+"/api/emailalerts/?unsubscribe=1#unsubscribe="+link[-64:])
+            unsubscribe.get_by_role("button",name="Confirm unsubscribe").wait_for()
+            unsubscribe.wait_for_function("() => document.querySelector('#praUnsubscribeCode').value.length===64 && !location.hash")
+            check=b.new_page(extra_http_headers={"X-Fixture-User":"alpha"})
+            check.goto(origin+"/api/emailalerts/")
+            check.get_by_text("Status: Active",exact=True).wait_for()
+            check.close()
+            unsubscribe.get_by_role("button",name="Confirm unsubscribe").click()
+            unsubscribe.get_by_text("You have unsubscribed. Your stored email address has been removed.",exact=True).wait_for()
+            assert link[-64:] not in unsubscribe.url
+            unsubscribe.close()
+            print("PASS E2 anonymous scanner-safe unsubscribe landing, fragment clearing and explicit browser POST without OAuth or Green")
             b.close()
             print("PASS E2 real browser independent 10-entry pages, cross-page campaign selection, same-origin automatic verification, wrong identity, replay and same-tab OAuth return fixture")
         print("PASS original PRA frame clipping reproduced, native parent wheel scroll, full registry/history, pagination shrink/growth, width reflow and standalone member controls at mobile/desktop widths")

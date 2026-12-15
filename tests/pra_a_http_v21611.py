@@ -68,7 +68,7 @@ class GreenConfig{
 '''
 with tempfile.TemporaryDirectory() as tmp:
     web=Path(tmp)/"web";web.mkdir()
-    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/css/emailalerts.css"]:
+    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/DeliveryStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/css/emailalerts.css"]:
         dst=web/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     boot=web/"server/team-points/src/bootstrap.php";boot.parent.mkdir(parents=True);boot.write_text(bootstrap)
     green=web/"server/team-points-green/src/GreenConfig.php";green.parent.mkdir(parents=True,exist_ok=True);green.write_text(green_config)
@@ -133,7 +133,38 @@ with tempfile.TemporaryDirectory() as tmp:
         assert st==200 and "Verified — configure notifications" in body and "Save subscription preferences" in body
         assert req("beta",data={**data,"revision":"2","email":""})[0]==200
         assert "Status: <strong>Active" in req("beta")[1]
-        assert req("beta",data={"csrf":"fixture-csrf","action":"unsubscribe"})[0]==200
+        # Stage a synthetic current, completed digest for the real active fixture.
+        # Neither the planning preview nor the held queue can send anything.
+        delivery_seed=r'''require $argv[1].'/server/emailalerts/src/Registry.php';
+        $s=\P2K\EmailAlerts\Registry::open($argv[1]);$row=$s->own('@pid:102');$now=time();$l=$s->planning();
+        $id=$l->begin('digest',[],'','scheduler',$now);
+        $l->commitBatch($id,'','@pid:102',[['record_key'=>'@pid:102','revision'=>$row['revision'],'slot'=>'weekly:fixture','due'=>$now,'status'=>'planned','matches'=>[['matchId'=>'900','name'=>'Fixture']],'reason'=>'fixture','dedupe'=>'@pid:102|weekly:fixture']],0,0,true,$now);
+        echo $id;'''
+        run=subprocess.check_output(["php","-r",delivery_seed,str(web)],text=True).strip()
+        stage={**admin,"action":"delivery_stage","run_id":run,"confirm_delivery":"1"}
+        assert req("beta",query="?pra_admin=1",data=stage)[0]==401
+        assert req("admin","admin","?pra_admin=1",{**stage,"confirm_delivery":"0"})[0]==400
+        assert req("admin","admin","?pra_admin=1",stage,preview=True)[0]==403
+        assert req("admin","admin","?pra_admin=1",stage,origin="http://evil")[0]==403
+        st,body=req("admin","admin","?pra_admin=1",stage)
+        assert st==200 and "1 delivery entries staged and held" in body and "Recruitment delivery queue" in body
+        assert "0 delivery entries staged and held" in req("admin","admin","?pra_admin=1",stage)[1]
+        link_seed=r'''require $argv[1].'/server/emailalerts/src/Registry.php';
+        $s=\P2K\EmailAlerts\Registry::open($argv[1]);echo $s->unsubscribeLink('@pid:102',$s->own('@pid:102')['revision']);'''
+        link=subprocess.check_output(["php","-r",link_seed,str(web)],text=True)
+        code=link[-64:]
+        st,body=req(query="?unsubscribe=1",green_down=True)
+        assert st==200 and "Confirm unsubscribe" in body and code not in body
+        assert "Status: <strong>Active" in req("beta")[1]
+        withdraw={"action":"unsubscribe_link","unsubscribe_code":code}
+        assert req(query="?unsubscribe=1",data=withdraw,preview=True)[0]==403
+        assert req(query="?unsubscribe=1",data=withdraw,origin="http://evil")[0]==403
+        assert "Status: <strong>Active" in req("beta")[1]
+        st,body=req(query="?unsubscribe=1",data=withdraw,green_down=True)
+        assert st==200 and "You have unsubscribed" in body and code not in body
+        assert "already been used" in req(query="?unsubscribe=1",data=withdraw)[1]
+        assert "Unsubscribed" in req("admin","admin","?pra_admin=1&user=%40pid%3A102")[1]
+        assert "Subscription changed" in req("admin","admin","?pra_admin=1")[1]
         # Retain earlier pending-preview regressions with an explicit historical fixture.
         # The current web endpoint must never create this pre-E2 configuration-first state.
         seed=r'''require $argv[1].'/server/emailalerts/src/Registry.php';

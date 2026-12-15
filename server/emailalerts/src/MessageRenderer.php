@@ -3,7 +3,7 @@ declare(strict_types=1);
 namespace P2K\EmailAlerts;
 require_once __DIR__.'/MemberReason.php';
 
-/** Pure message content; no address, network, token, queue or transport access. */
+/** Pure message content; no address, network, token issuance, queue or transport access. */
 final class MessageRenderer
 {
     public const MANAGE='https://www.promotetoking.org/api/emailalerts/';
@@ -14,10 +14,11 @@ final class MessageRenderer
         $p=parse_url($url);
         return is_array($p)&&($p['scheme']??'')==='https'&&in_array(strtolower($p['host']??''),['images.chesscomfiles.com','images.chess.com'],true)&&!isset($p['user'])&&!isset($p['pass'])&&!isset($p['port'])&&!preg_match('/[\x00-\x20\x7f]/',$url)?$url:'';
     }
-    public static function render(string $kind,string $username,array $matches,string $note='',array $logos=[]):array
+    public static function render(string $kind,string $username,array $matches,string $note='',array $logos=[],?string $unsubscribe=null):array
     {
         $title=match($kind){'daily'=>'Your daily recruitment digest','weekly'=>'Your weekly recruitment digest','critical'=>'Critical match call',default=>throw new \InvalidArgumentException('Unknown message type.')};
         if(!$matches)throw new \InvalidArgumentException('No qualifying matches to render.');
+        if($unsubscribe!==null&&!preg_match('~^https://www\.promotetoking\.org/api/emailalerts/\?unsubscribe=1#unsubscribe=[a-f0-9]{64}$~D',$unsubscribe))throw new \InvalidArgumentException('Invalid unsubscribe link.');
         $subject='Promote to King — '.$title;
         $intro=$kind==='critical'?'Your club needs your help in the following selected matches.':'Here are the upcoming matches where your participation could make a difference.';
         $e=[self::class,'h'];
@@ -37,9 +38,9 @@ final class MessageRenderer
             $text.="\n".$name."\n".($opponent!==''?'Opponent: '.$opponent."\n":'').$date."\n".($facts?implode(' · ',$facts)."\n":'').'Why you are needed: '.$reason."\nJoin match: ".$url."\n";
             $html.='<div style="margin:16px 0;padding:14px;border:1px solid #d8d0c4;border-radius:8px">'.($logo!==''?'<img src="'.$e($logo).'" width="42" height="42" alt="" style="float:right;object-fit:contain;margin:0 0 8px 8px">':'').'<h2 style="font-size:17px;color:#142437;margin:0 0 8px">'.$e($name).'</h2>'.($opponent!==''?'<p style="margin:0 0 6px">'.$e($opponent).'</p>':'').'<p style="margin:0 0 6px;color:#665d50;font-size:14px">'.$e($date).'</p>'.($facts?'<p style="margin:0 0 8px;color:#665d50;font-size:14px">'.$e(implode(' · ',$facts)).'</p>':'').'<p><strong>Why you are needed:</strong> '.$e($reason).'</p><p style="margin:14px 0 0"><a href="'.$url.'" style="display:inline-block;background:#142437;color:#fff;text-decoration:none;padding:10px 16px;border-radius:5px;font-weight:bold">Join match</a></p></div>';
         }
-        $footer='Sign in to manage your recruitment alerts or unsubscribe.';
-        $text.="\nFind more matches at https://www.promotetoking.org/\n\nMore than a game, more than a club.\n".$footer."\n".self::MANAGE."\n";
-        $html.='<p><strong>Looking for more matches?</strong> <a href="https://www.promotetoking.org/" style="color:#61450d">Find more matches at promotetoking.org</a></p></td></tr><tr><td style="background:#eee9df;padding:18px;color:#665d50;font-size:13px">'.$e($footer).' <a href="'.self::MANAGE.'" style="color:#61450d">Manage preferences / unsubscribe</a></td></tr></table></td></tr></table></body></html>';
+        $footer=$unsubscribe===null?'Sign in to manage your recruitment alerts or unsubscribe.':'Manage your recruitment alerts, or unsubscribe without signing in.';
+        $text.="\nFind more matches at https://www.promotetoking.org/\n\nMore than a game, more than a club.\n".$footer."\n".self::MANAGE."\n".($unsubscribe!==null?"Unsubscribe: ".$unsubscribe."\n":"");
+        $html.='<p><strong>Looking for more matches?</strong> <a href="https://www.promotetoking.org/" style="color:#61450d">Find more matches at promotetoking.org</a></p></td></tr><tr><td style="background:#eee9df;padding:18px;color:#665d50;font-size:13px">'.$e($footer).' <a href="'.self::MANAGE.'" style="color:#61450d">'.($unsubscribe===null?'Manage preferences / unsubscribe':'Manage preferences').'</a>'.($unsubscribe!==null?' · <a href="'.$e($unsubscribe).'" style="color:#61450d">Unsubscribe</a>':'').'</td></tr></table></td></tr></table></body></html>';
         return ['subject'=>$subject,'html'=>$html,'text'=>$text];
     }
 }

@@ -22,7 +22,7 @@ function url(array $q=[]):string{return '/api/emailalerts/'.($q?'?'.http_build_q
 // Preserve independent pagination, filters and selected detail context.
 function adminUrl(array $changes=[],string $anchor=''):string{
     $q=['pra_admin'=>'1'];
-    foreach(['q','page','user','history_page','plan_run','runs_page','plans_page','diagnostics_page','events_page','campaign_select','verification_page'] as $k){
+    foreach(['q','page','user','history_page','plan_run','runs_page','plans_page','diagnostics_page','events_page','campaign_select','verification_page','delivery_page'] as $k){
         if(is_string($_GET[$k]??null))$q[$k]=$_GET[$k];
     }
     foreach($changes as $k=>$v){if($v===null)unset($q[$k]);else $q[$k]=$v;}
@@ -60,6 +60,26 @@ function check(string $name,string $value,string $label,bool $checked):void{
 $admin=($_GET['pra_admin']??'')==='1'||($_GET['admin']??'')==='1';$post=($_SERVER['REQUEST_METHOD']??'GET')==='POST';$preview=PreviewIsolation::active();
 if(!in_array($_SERVER['REQUEST_METHOD']??'GET',['GET','POST'],true))notice('Method not allowed.',405);
 try{
+    // Unsubscribe links deliberately bypass login and Green; only a same-origin
+    // explicit POST carrying the opaque token can change the private registry.
+    if(!$admin&&($_GET['unsubscribe']??'')==='1'){
+        // The bearer is a fragment, never a request URL or Referer. Keep the
+        // same-origin policy so native form POSTs retain their origin evidence.
+        if($preview)notice('Candidate preview cannot modify subscriptions.',403);
+        if(!$post){
+            pageStart('Unsubscribe from Recruitment Alerts');
+            echo '<p>Confirm to stop future recruitment emails and remove the saved address. No Chess.com sign-in is required.</p><form method="post" action="/api/emailalerts/?unsubscribe=1" autocomplete="off"><label>Unsubscribe code<input id="praUnsubscribeCode" type="password" name="unsubscribe_code" pattern="[a-f0-9]{64}" maxlength="64" required autocomplete="off"></label><button name="action" value="unsubscribe_link">Confirm unsubscribe</button></form><script defer src="/assets/js/pages/emailalerts-unsubscribe.js?v=2.16.11-pra-e2-queue"></script>';
+            finish();
+        }
+        Auth::enforceSameOrigin();
+        if(($_POST['action']??'')!=='unsubscribe_link')notice('Unknown unsubscribe action.',400);
+        $token=is_string($_POST['unsubscribe_code']??null)?trim($_POST['unsubscribe_code']):'';
+        if(!preg_match('/^[a-f0-9]{64}$/D',$token))notice('Invalid unsubscribe code. Reopen the link or use the subscription page.',400);
+        $root=(string)(getenv('P2K_PUBLIC_ROOT')?:dirname(__DIR__,2));
+        if(getenv('P2K_PUBLIC_ROUTED')==='1'&&!getenv('P2K_PUBLIC_ROOT'))notice('Physical public root unavailable.',503);
+        $withdrawn=Registry::open($root)->unsubscribeWithToken($token);
+        notice($withdrawn?'You have unsubscribed. Your stored email address has been removed.':'This link is no longer current, or has already been used. You may manage your subscription on the member page.');
+    }
     $identity=null;$playerId=null;$green=null;
     if($preview){
         if($post)notice('Candidate preview is read-only. No subscription changes or storage initialization are allowed.',403);
@@ -160,6 +180,12 @@ try{
                     $store->setVerificationWorker($enable,$user);$verificationWorker=$store->verificationWorkerState();
                     $message='Automatic verification settings saved. Recruitment delivery remains disabled.';
                 }
+                elseif($store&&in_array($action,['delivery_stage','delivery_cancel'],true)){
+                    if(($_POST['confirm_delivery']??'')!=='1')throw new InvalidArgumentException('Explicit confirmation is required.');
+                    $runId=max(0,(int)($_POST['run_id']??0));$delivery=$store->delivery();
+                    if($action==='delivery_stage')$message=$delivery->stageRun($runId,$user,time()).' delivery entries staged and held. No emails generated or sent.';
+                    else $message=$delivery->cancelRun($runId,$user,time()).' held entries cancelled. No emails sent.';
+                }
                 elseif($action==='reconcile'&&$store){
                     $reconcileResult=Simulation::reconcile($store,GreenConfig::core(),max(1,(int)($_POST['page']??1)));
                     $message='Membership reconciliation: '.json_encode($reconcileResult,JSON_THROW_ON_ERROR);
@@ -247,7 +273,17 @@ try{
             foreach($vp['rows'] as $v)echo '<tr><td>'.h($v['username']).'</td><td>'.h(str_replace('_',' ',$v['state'])).'</td><td>'.h(gmdate('Y-m-d H:i:s',(int)$v['requested'])).'</td><td>'.h(gmdate('Y-m-d H:i:s',(int)$v['updated'])).'</td><td>'.h(str_replace('_',' ',$v['reason'])).'</td></tr>';
             echo '</tbody></table></div>';adminPager($vp,'verification_page','Verification requests','pra-verification-transport');echo '</section>';
         }
-        if($store&&!$preview)PlanningAdmin::render($store,$csrf,$adminCsrf,$planRunId?:null);
+        if($store&&!$preview){
+            $delivery=$store->delivery();$now=time();$dc=$delivery->counts($now);$dp=$delivery->page(adminPageNumber('delivery_page'),$now);
+            echo '<section id="pra-delivery-queue"><h2>Recruitment delivery queue</h2><p class="notice">Held staging only — recruitment sending is disabled. Neither staging nor approval of a planning run releases an email.</p><dl><dt>Held</dt><dd>'.h($dc['held']).'</dd><dt>Cancelled</dt><dd>'.h($dc['cancelled']).'</dd><dt>Expired</dt><dd>'.h($dc['expired']).'</dd></dl>';
+            echo '<p>Stage up to 50 current, configured recipients from a completed scheduled digest or a critical run authorized within the last hour. Preview, empty, stale and changed plans cannot be staged. Staging is idempotent.</p>';
+            echo '<form method="post" action="'.h(adminUrl([],'pra-delivery-queue')).'">';formToken($csrf,$adminCsrf);
+            echo '<label>Planning run ID<input type="number" name="run_id" min="1" required'.($planRunId?' value="'.h($planRunId).'"':'').'></label><label class="choice"><input type="checkbox" name="confirm_delivery" value="1" required> Confirm staging or cancellation (no sending)</label><button name="action" value="delivery_stage">Stage held delivery entries</button> <button class="secondary" name="action" value="delivery_cancel">Cancel held entries for run</button></form>';
+            echo '<h3>Delivery history</h3><div class="scroll"><table><thead><tr><th>Plan / run</th><th>Username</th><th>Type</th><th>State</th><th>Expires (UTC)</th><th>Result</th></tr></thead><tbody>';
+            foreach($dp['rows'] as $d)echo '<tr><td>#'.h($d['plan_id']).' / <a href="'.h(adminUrl(['plan_run'=>$d['run_id']],'pra-run-details')).'">#'.h($d['run_id']).'</a></td><td>'.h($d['username']).'</td><td>'.h($d['kind']).'</td><td>'.h($d['state']).'</td><td>'.h(gmdate('Y-m-d H:i:s',(int)$d['expires'])).'</td><td>'.h($d['reason']).'</td></tr>';
+            echo '</tbody></table></div>';adminPager($dp,'delivery_page','Delivery history','pra-delivery-queue');echo '</section>';
+            PlanningAdmin::render($store,$csrf,$adminCsrf,$planRunId?:null);
+        }
         echo '<section id="pra-subscribers"><h2>Subscriber registry</h2><p>No email addresses, ciphertext, keys or address hashes are exposed by this interface.</p>';
         if(!$store){echo '<p>No registry data available.</p></section>';finish();}
         $counts=$store->counts();
