@@ -47,7 +47,7 @@ function formToken(string $csrf,string $adminCsrf=''):void{
     echo '<input type="hidden" name="csrf" value="'.h($csrf).'">';
     if($adminCsrf!=='')echo '<input type="hidden" name="admin_csrf" value="'.h($adminCsrf).'">';
 }
-function labelStatus(string $s):string{return match($s){'pending_verification'=>'Pending verification','unsubscribed'=>'Unsubscribed','active'=>'Active','suspended_membership'=>'Suspended — no longer a member',default=>$s};}
+function labelStatus(string $s):string{return match($s){'pending_verification'=>'Pending verification','unsubscribed'=>'Unsubscribed','active'=>'Active','verified_unconfigured'=>'Verified — configure notifications','suspended_membership'=>'Suspended — no longer a member',default=>$s};}
 function prefText(array $p):string{
     return ucfirst($p['frequency']).($p['critical']&&$p['frequency']!=='critical'?' + critical calls':'').' · '.match($p['category']){'league'=>'League only','friendly'=>'Friendly only',default=>'League and friendly'}.' · '.implode(' / ',array_map(static fn($v)=>$v==='chess960'?'Chess960':'Standard',$p['variants'])).' · '.($p['all_times']?'All time controls':implode(', ',$p['time_controls']).' d/m').' · '.($p['timezone']?:'UTC');
 }
@@ -195,8 +195,13 @@ try{
             }else{
                 if(!$store)throw new InvalidArgumentException('Subscriptions are not open yet.');
                 if($action==='unsubscribe'){$store->unsubscribe($recordKey);$message='You have unsubscribed. Your stored email address has been removed.';}
-                elseif($action==='save'){
-                    $saved=$store->save($recordKey,$_POST,$identity['username']);$message=$saved['status']==='active'?'Preferences saved. Your address remains verified. Recruitment delivery is disabled.':'Preferences saved. Your subscription is pending email verification.';
+                elseif($action==='register_email'){
+                    if($transportStatus!=='Ready — manual pilot only')throw new InvalidArgumentException('Email registration is temporarily unavailable.');
+                    $store->save($recordKey,$_POST,$identity['username'],'register');
+                    $message='Email registered. Verification requested automatically. Open the link in your email when it arrives.';
+                }elseif($action==='save'){
+                    $store->save($recordKey,$_POST,$identity['username'],'configure');
+                    $message='Preferences saved. Your address remains verified. Recruitment delivery is disabled.';
                 }elseif($action==='request_verification'){
                     if($transportStatus!=='Ready — manual pilot only')throw new InvalidArgumentException('Verification transport is not available yet.');
                     $store->requestVerification($recordKey,time());$message=$verificationWorker['enabled']?'Verification requested. The maintenance worker will process your queued request. No recruitment emails are enabled.':'Verification requested. A server operator must release the verification message. No recruitment emails are enabled.';
@@ -226,7 +231,7 @@ try{
                 echo '<button name="action" value="initialize">Initialize private storage</button></form>';
             }else{
                 echo '<form method="post" action="'.h(url(['pra_admin'=>'1'])).'">';formToken($csrf,$adminCsrf);
-                echo '<input type="hidden" name="enabled" value="'.($diag['enrollment_enabled']?'0':'1').'"><button name="action" value="enrollment">'.($diag['enrollment_enabled']?'Pause enrollment':'Open pilot enrollment').'</button></form><p>Opening enrollment saves consent and preferences. Verification is a separate opt-in transport; recruitment delivery is disabled.</p>';
+                echo '<input type="hidden" name="enabled" value="'.($diag['enrollment_enabled']?'0':'1').'"><button name="action" value="enrollment">'.($diag['enrollment_enabled']?'Pause enrollment':'Open pilot enrollment').'</button></form><p>Enrollment begins with email registration and verification. Notification preferences are configured after verification; recruitment delivery is disabled.</p>';
             }
         }
         echo '</section>';
@@ -248,20 +253,20 @@ try{
         $counts=$store->counts();
         echo '<p>Suspended (membership): '.h($counts['suspended_membership']).'</p>';
         if(!$preview){echo '<form method="post" action="'.h(url(['pra_admin'=>'1'])).'">';formToken($csrf,$adminCsrf);echo '<label>Registry page to reconcile <input name="page" type="number" min="1" value="1"></label><button name="action" value="reconcile">Reconcile membership and aliases (50 records)</button></form><p class="muted">Uses synchronized Green data only. No emails are sent.</p>';}
-        echo '<div class="stats"><div><strong>'.h($counts['pending_verification']).'</strong>Pending verification</div><div><strong>'.h($counts['active']).'</strong>Active</div><div><strong>'.h($counts['unsubscribed']).'</strong>Unsubscribed</div></div>';
+        echo '<div class="stats"><div><strong>'.h($counts['pending_verification']).'</strong>Pending verification</div><div><strong>'.h($counts['verified_unconfigured']).'</strong>Verified — awaiting configuration</div><div><strong>'.h($counts['active']).'</strong>Active</div><div><strong>'.h($counts['unsubscribed']).'</strong>Unsubscribed</div></div>';
         $search=is_string($_GET['q']??null)?$_GET['q']:'';$page=adminPageNumber('page');
         $listing=$store->list($search,$page,10);
         $page=min($page,max(1,(int)ceil($listing['total']/10)));
         if($page!==$listing['page'])$listing=$store->list($search,$page,10);
         echo '<form class="search" method="get" action="/api/emailalerts/"><input type="hidden" name="pra_admin" value="1"><label>Chess.com username <input name="q" value="'.h($search).'" maxlength="80"></label><button>Search</button></form><p>'.h($listing['total']).' matching subscribers</p><div class="scroll"><table><thead><tr><th>Username / player ID</th><th>Status</th><th>Preferences</th><th>Updated (UTC)</th></tr></thead><tbody>';
-        foreach($listing['rows'] as $row)echo '<tr><td><a href="'.h(adminUrl(['q'=>$search,'page'=>$page,'user'=>$row['record_key'],'history_page'=>null],'pra-subscription-history')).'">'.h($row['username']).'</a><br><small>'.h($row['player_id']??'Legacy — not yet bound').'</small></td><td>'.h(labelStatus($row['status'])).'</td><td>'.h(prefText($row['preferences'])).'</td><td>'.h($row['updated_at']).'</td></tr>';
+        foreach($listing['rows'] as $row)echo '<tr><td><a href="'.h(adminUrl(['q'=>$search,'page'=>$page,'user'=>$row['record_key'],'history_page'=>null],'pra-subscription-history')).'">'.h($row['username']).'</a><br><small>'.h($row['player_id']??'Legacy — not yet bound').'</small></td><td>'.h(labelStatus($row['status'])).'</td><td>'.h($row['configured']?prefText($row['preferences']):'Not configured').'</td><td>'.h($row['updated_at']).'</td></tr>';
         echo '</tbody></table></div>';
         adminPager($listing,'page','Subscriber registry','pra-subscribers');
         echo '</section>';
         if(is_string($_GET['user']??null)&&$_GET['user']!==''){
             $row=$store->own($_GET['user']);
             if($row){
-                echo '<section id="pra-subscription-history"><h2>'.h($row['username']).' — subscription history</h2><p><a href="'.h(adminUrl(['user'=>null,'history_page'=>null],'pra-subscribers')).'">Close subscriber details</a></p><p>'.h(prefText($row['preferences'])).'</p><p>Consent: '.h($row['consent_version']).' · '.h($row['consented_at']).' UTC</p>';
+                echo '<section id="pra-subscription-history"><h2>'.h($row['username']).' — subscription history</h2><p><a href="'.h(adminUrl(['user'=>null,'history_page'=>null],'pra-subscribers')).'">Close subscriber details</a></p><p>'.h($row['configured']?prefText($row['preferences']):'Not configured').'</p><p>Consent: '.h($row['consent_version']).' · '.h($row['consented_at']).' UTC</p>';
                 echo '<p>Chess.com player ID: '.h($row['player_id']??'Legacy — not yet bound').'</p>';
                 if(!$preview&&$row['player_id']!==null&&$row['status']!=='unsubscribed'){
                     echo '<form method="post" action="'.h(adminUrl(['user'=>$row['record_key']],'pra-subscription-history')).'">';formToken($csrf,$adminCsrf);
@@ -307,7 +312,7 @@ try{
                 $history=$store->historyPage($row['record_key'],adminPageNumber('history_page'));
                 foreach($history['rows'] as $event){
                     echo '<article class="event"><strong>'.h(str_replace('_',' ',$event['kind'])).'</strong><p>'.h($event['at']).' · '.h($event['actor']).'</p>';
-                    foreach(['before'=>'Before','after'=>'After'] as $key=>$label){$v=$event[$key];if($v)echo '<p><b>'.h($label).':</b> '.h($v['username']??'').' · '.h(labelStatus($v['status'])).' · '.h(prefText($v['preferences'])).'</p>';}
+                    foreach(['before'=>'Before','after'=>'After'] as $key=>$label){$v=$event[$key];if($v)echo '<p><b>'.h($label).':</b> '.h($v['username']??'').' · '.h(labelStatus($v['status'])).' · '.h(($v['configured']??true)?prefText($v['preferences']):'Not configured').'</p>';}
                     echo '</article>';
                 }
                 adminPager($history,'history_page','Subscription events','pra-consent-events',['user'=>$row['record_key']]);
@@ -321,7 +326,7 @@ try{
     $p=$own['preferences']??Registry::defaults();
     pageStart('Personal Recruitment Alerts');
     echo '<p>Signed in as <strong>'.h($user).'</strong> · <a href="/">Return to dashboard</a></p>';
-    echo '<p class="notice">Save your preferences when enrollment is open. Address verification is available when the protected transport is enabled. Recruitment emails are not enabled.</p>';
+    echo '<p>Receive personalized recommendations for matches where your participation can make a difference. Recruitment email delivery is not enabled yet.</p>';
     if($preview)echo '<p class="notice">Candidate preview: no access to the production registry and no writes.</p>';
     if($message!=='')echo '<p class="notice" role="status">'.h($message).'</p>';
     if($own)echo '<p>Status: <strong>'.h(labelStatus($own['status'])).'</strong></p>';
@@ -333,8 +338,13 @@ try{
     }
     $canSave=!$preview&&$diag['enrollment_enabled'];
     if(!$preview&&!$diag['enrollment_enabled'])echo '<p>Enrollment is currently paused.</p>';
+    $verified=$own&&in_array($own['status'],['active','verified_unconfigured'],true);
+    $pending=$own&&$own['status']==='pending_verification';
+    $canRegister=$canSave&&$transportStatus==='Ready — manual pilot only';
+    if($verified){
+    if($own['status']==='verified_unconfigured')echo '<p class="notice">Email address verified. Save your notification preferences to complete registration.</p>';
     echo '<form method="post" action="/api/emailalerts/" autocomplete="off">';formToken($csrf);
-    echo '<input type="hidden" name="revision" value="'.h($own['revision']??0).'"><fieldset'.($canSave?'':' disabled').'><legend>Notification preferences</legend><h2>Reporting frequency</h2>';
+    echo '<input type="hidden" name="revision" value="'.h($own['revision']).'"><fieldset'.($canSave?'':' disabled').'><legend>Notification preferences</legend><h2>Reporting frequency</h2>';
     foreach(['daily'=>'Daily digest','weekly'=>'Weekly digest','critical'=>'Administrator-triggered critical calls only'] as $v=>$label)radio('frequency',$v,$label,$p['frequency']);
     check('critical','1','Also receive administrator-triggered critical calls with daily or weekly digests',$p['critical']);
     echo '<h2>Match categories</h2>';
@@ -345,10 +355,18 @@ try{
     echo '<h2>Time zone</h2><label>Preferred time zone<input type="search" id="praTimezoneSearch" placeholder="Search time zones" aria-label="Search time zones"><select name="timezone" id="praTimezone"><option value="">No preference — UTC</option>';
     foreach(array_unique(array_merge(DateTimeZone::listIdentifiers(),$p['timezone']!==''?[$p['timezone']]:[])) as $tz)echo '<option value="'.h($tz).'"'.($p['timezone']===$tz?' selected':'').'>'.h($tz).'</option>';
     echo '</select></label><script defer src="/assets/js/pages/emailalerts-timezone.js?v=2.16.11-pra-b"></script><p class="muted">Match times in future emails will use this time zone, including daylight-saving changes.</p>';
-    echo '<h2>Email address</h2><label>'.(($own['email_set']??false)?'Replace saved email address (leave blank to keep it)':'Enter your email address').'<input type="email" name="email" maxlength="254" autocomplete="off"'.(($own['email_set']??false)?'':' required').'></label>';
-    echo '<p class="privacy"><strong>Privacy:</strong> Your email address is stored using authenticated encryption and is never displayed to club administrators. Only the protected mail transport needs to decrypt it. Authorized server operators and the mail provider may have technical access. Your username, preferences, consent and subscription change history are visible to authorized club administrators. You can unsubscribe at any time.</p>';
-    check('consent','1','I consent to storing my address and preferences for the requested recruitment emails.',false);
+    echo '<p class="muted">Saving these preferences confirms your notification configuration. You may unsubscribe at any time.</p>';
     echo '<button name="action" value="save">Save subscription preferences</button></fieldset></form>';
+    }
+    if($pending||$verified)echo '<details><summary>Change email address</summary>';
+    else echo '<section><h2>Register your email address</h2><p>Verify your email address before configuring notifications.</p>';
+    if(!$canRegister)echo '<p class="notice">Email registration is currently paused.</p>';
+    echo '<form method="post" action="/api/emailalerts/" autocomplete="off">';formToken($csrf);
+    echo '<input type="hidden" name="revision" value="'.h($own['revision']??0).'"><fieldset'.($canRegister?'':' disabled').'><label>'.(($own['email_set']??false)?'Replace saved email address':'Email address').'<input type="email" name="email" maxlength="254" autocomplete="off" required></label>';
+    echo '<p class="privacy"><strong>Privacy:</strong> Your email address is stored using authenticated encryption and is never displayed to club administrators. Only the protected mail transport needs to decrypt it. Authorized server operators and the mail provider may have technical access. Your username, preferences, consent and subscription change history are visible to authorized club administrators. You can unsubscribe at any time.</p>';
+    check('consent','1','I consent to storing my email address and notification preferences for personalized recruitment alerts from Promote to King.',false);
+    echo '<button name="action" value="register_email">'.($pending||$verified?'Change and verify email':'Register and verify email').'</button></fieldset></form>';
+    echo $pending||$verified?'</details>':'</section>';
     if(!$preview&&($_GET['verify']??'')==='1'&&!$post){
         echo '<p id="praVerificationNotice" class="notice" role="status">Checking verification link for the signed-in account. If it cannot be used, reopen the email or enter the code manually.</p>';
         if(!$own||$own['status']!=='pending_verification')echo '<script defer src="/assets/js/pages/emailalerts-verification.js?v=2.16.11-pra-e2-ui"></script>';
@@ -356,8 +374,15 @@ try{
     if($own&&$own['status']==='pending_verification'&&!$preview){
         $v=$store->verificationStatus($recordKey);$state=$v['state']??'not_requested';
         echo '<section><h2>Verify your email address</h2><p>Verification request: '.h(str_replace('_',' ',$state)).'. Recruitment delivery remains disabled.</p>';
+        if($state==='queued'||$state==='sending')echo '<p>Your verification email is being processed. Open the link in the message when it arrives.</p>';
+        elseif($state==='sent')echo '<p>Verification email accepted by the mail server. Check your inbox and spam folder and open the verification link.</p>';
+        elseif($state==='not_requested')echo '<p>Your previously registered address is awaiting its initial verification request.</p>';
+        else echo '<p>The previous verification request is no longer usable. You can request a new email.</p>';
         if($transportStatus==='Ready — manual pilot only'&&$diag['enrollment_enabled']){
-            echo '<form method="post" action="/api/emailalerts/">';formToken($csrf);echo '<button name="action" value="request_verification">Request verification email</button></form><p>'.($verificationWorker['enabled']?'The maintenance worker processes queued requests when resources are available.':'A server operator must release this request.').' A new request invalidates the previous code.</p>';
+            if(!in_array($state,['queued','sending'],true)){
+                echo '<form method="post" action="/api/emailalerts/">';formToken($csrf);echo '<button name="action" value="request_verification">'.($state==='not_requested'?'Request verification email':'Resend verification email').'</button></form>';
+            }
+            echo '<p>'.($verificationWorker['enabled']?'The maintenance worker processes queued requests when resources are available.':'Automatic sending is paused. A server operator can release the request.').' Resending is subject to the existing cooldown.</p>';
         }else echo '<p>Verification requests are currently paused.</p>';
         echo '<form method="post" action="/api/emailalerts/">';formToken($csrf);
         echo '<label>Verification code<input id="praVerificationCode" name="verification_code" type="text" autocomplete="off" required maxlength="64" pattern="[a-f0-9]{64}"></label><button id="praConfirmVerification" name="action" value="confirm_verification">Confirm email address</button></form><script defer src="/assets/js/pages/emailalerts-verification.js?v=2.16.11-pra-e2-ui"></script></section>';

@@ -114,10 +114,16 @@ final class Registry
     private function upgrade():void
     {
         $columns=fn()=>array_column($this->db->query('PRAGMA table_info(subscriptions)')->fetchAll(),'name');
-        if(in_array('player_id',$columns(),true))return;
+        $c=$columns();if(in_array('player_id',$c,true)&&in_array('onboarding',$c,true))return;
         $this->write(function()use($columns){
-            if(in_array('player_id',$columns(),true))return;
-            $this->db->exec('ALTER TABLE subscriptions ADD COLUMN player_id TEXT; ALTER TABLE subscriptions ADD COLUMN display_username TEXT; ALTER TABLE subscriptions ADD COLUMN resume_status TEXT; CREATE UNIQUE INDEX subscriptions_identity ON subscriptions(club,player_id) WHERE player_id IS NOT NULL');
+            $c=$columns();
+            if(!in_array('player_id',$c,true))$this->db->exec('ALTER TABLE subscriptions ADD COLUMN player_id TEXT; ALTER TABLE subscriptions ADD COLUMN display_username TEXT; ALTER TABLE subscriptions ADD COLUMN resume_status TEXT; CREATE UNIQUE INDEX subscriptions_identity ON subscriptions(club,player_id) WHERE player_id IS NOT NULL');
+            if(!in_array('onboarding',$c,true)){
+                // 0 = configured (legacy active preserved), 1 = must configure after
+                // verification, 2 = migrated pending subscription awaiting initial queue check.
+                $this->db->exec("ALTER TABLE subscriptions ADD COLUMN onboarding INTEGER NOT NULL DEFAULT 0;
+                    UPDATE subscriptions SET onboarding=2 WHERE status='pending_verification' OR (status='suspended_membership' AND resume_status='pending_verification')");
+            }
         });
     }
     public static function playerKey(string $id):string
@@ -180,11 +186,11 @@ final class Registry
         $this->write(function()use($key,$current){
             $old=$this->own($key);
             if(!$old||$old['player_id']===null||$old['status']==='unsubscribed')return;
-            if(!$current&&in_array($old['status'],['pending_verification','active'],true)){
+            if(!$current&&in_array($old['status'],['pending_verification','active','verified_unconfigured'],true)){
                 $q=$this->db->prepare("UPDATE subscriptions SET resume_status=status,status='suspended_membership',updated_at=?,revision=revision+1 WHERE club=? AND username=?");
                 $q->execute([gmdate(DATE_ATOM),self::CLUB,$key]);$this->event($key,'membership_suspended','green_roster',$old,$this->own($key));
             }elseif($current&&$old['status']==='suspended_membership'){
-                $q=$this->db->prepare("UPDATE subscriptions SET status=CASE WHEN resume_status='active' THEN 'active' ELSE 'pending_verification' END,resume_status=NULL,updated_at=?,revision=revision+1 WHERE club=? AND username=?");
+                $q=$this->db->prepare("UPDATE subscriptions SET status=CASE WHEN resume_status IN ('active','verified_unconfigured') THEN resume_status ELSE 'pending_verification' END,resume_status=NULL,updated_at=?,revision=revision+1 WHERE club=? AND username=?");
                 $q->execute([gmdate(DATE_ATOM),self::CLUB,$key]);$this->event($key,'membership_restored','green_roster',$old,$this->own($key));
             }
         });
@@ -258,12 +264,12 @@ final class Registry
         return $version.':'.base64_encode($nonce.$cipher);
     }
     // Explicit projection is the only registry output, including administrative reads.
-    private const SAFE='username,display_username,player_id,status,preferences,consent_version,consented_at,created_at,updated_at,revision,(email_cipher IS NOT NULL) AS email_set';
+    private const SAFE='username,display_username,player_id,status,preferences,consent_version,consented_at,created_at,updated_at,revision,onboarding,(email_cipher IS NOT NULL) AS email_set';
     private static function project(array $row):array
     {
         return ['username'=>$row['display_username']??$row['username'],'record_key'=>$row['username'],'player_id'=>$row['player_id']??null,'status'=>$row['status'],'preferences'=>json_decode($row['preferences'],true,16,JSON_THROW_ON_ERROR),
             'consent_version'=>$row['consent_version'],'consented_at'=>$row['consented_at'],'created_at'=>$row['created_at'],
-            'updated_at'=>$row['updated_at'],'revision'=>(int)$row['revision'],'email_set'=>(bool)$row['email_set']];
+            'updated_at'=>$row['updated_at'],'revision'=>(int)$row['revision'],'configured'=>(int)$row['onboarding']===0,'email_set'=>(bool)$row['email_set']];
     }
     public function own(string $username):?array
     {
@@ -275,36 +281,47 @@ final class Registry
         $q=$this->db->prepare('INSERT INTO events(club,username,at,kind,actor,before_json,after_json) VALUES(?,?,?,?,?,?,?)');
         $q->execute([self::CLUB,$user,gmdate(DATE_ATOM),$kind,$actor,$before===null?null:json_encode($before,JSON_THROW_ON_ERROR),$after===null?null:json_encode($after,JSON_THROW_ON_ERROR)]);
     }
-    public function save(string $username,array $input,?string $display=null):array
+    public function save(string $username,array $input,?string $display=null,string $flow='legacy'):array
     {
         $username=self::recordKey($username);
         $id=str_starts_with($username,'@pid:')?substr($username,5):null;
         $display=$display===null?($id===null?$username:null):self::username($display);
         if($display===null)throw new InvalidArgumentException('A confirmed display username is required.');
-        $pref=self::preferences($input);
-        if(($input['consent']??null)!=='1'&&($input['consent']??null)!==true)throw new InvalidArgumentException('Explicit consent is required.');
+        if(!in_array($flow,['legacy','register','configure'],true))throw new InvalidArgumentException('Invalid enrollment action.');
+        $pref=$flow==='register'?null:self::preferences($input);
+        if($flow!=='configure'&&($input['consent']??null)!=='1'&&($input['consent']??null)!==true)throw new InvalidArgumentException('Explicit consent is required.');
         $email=$input['email']??'';
         if(!is_string($email))throw new InvalidArgumentException('Invalid email address.');
         $email=trim($email);if($email!=='')$email=self::email($email);
-        return $this->write(function()use($username,$input,$pref,$email,$id,$display){
+        if($flow==='register'){
+            if($id===null||$email==='')throw new InvalidArgumentException('A confirmed member and email address are required.');
+            $this->verificationSchema();
+        }
+        if($flow==='configure'&&$email!=='')throw new InvalidArgumentException('Use the separate email registration form to change your address.');
+        return $this->write(function()use($username,$input,$pref,$email,$id,$display,$flow){
             if(!$this->enrollmentEnabled())throw new InvalidArgumentException('Enrollment is paused.');
             $old=$this->own($username);$rev=(int)($old['revision']??0);
             if((string)($input['revision']??'')!==(string)$rev)throw new InvalidArgumentException('Preferences changed elsewhere; reload before saving.');
+            if($flow==='configure'&&(!in_array($old['status']??'',['active','verified_unconfigured'],true)||!($old['email_set']??false)||!($old['consent_version']??null)||$id===null))throw new InvalidArgumentException('Verify your email address before configuring notifications.');
             $newAddress=$email!=='';
+            $onboarding=$flow==='register'?((($old['status']??'')==='active'&&($old['configured']??false))?0:1):($flow==='configure'?0:(($old['configured']??true)?0:1));
             if(!$newAddress&&(!($old['email_set']??false)||($old['status']??'')==='unsubscribed'))throw new InvalidArgumentException('An email address is required.');
-            $now=gmdate(DATE_ATOM);$encoded=json_encode($pref,JSON_THROW_ON_ERROR);
+            $now=gmdate(DATE_ATOM);$encoded=json_encode($pref??($old['preferences']??self::defaults()),JSON_THROW_ON_ERROR);
             $cipher=$newAddress?$this->seal($username,$email):null;
-            $status=!$newAddress&&($old['status']??'')==='active'?'active':'pending_verification'; // An unchanged verified address remains verified.
+            $status=!$newAddress&&in_array($old['status']??'',['active','verified_unconfigured'],true)?($onboarding===0?'active':'verified_unconfigured'):'pending_verification'; // An unchanged verified address remains verified.
             if($old===null){
-                $q=$this->db->prepare('INSERT INTO subscriptions(club,username,status,email_cipher,preferences,consent_version,consented_at,created_at,updated_at,revision,player_id,display_username) VALUES(?,?,?,?,?,?,?,?,?,1,?,?)');
-                $q->execute([self::CLUB,$username,$status,$cipher,$encoded,self::CONSENT_VERSION,$now,$now,$now,$id,$display]);
+                $q=$this->db->prepare('INSERT INTO subscriptions(club,username,status,email_cipher,preferences,consent_version,consented_at,created_at,updated_at,revision,player_id,display_username,onboarding) VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?)');
+                $q->execute([self::CLUB,$username,$status,$cipher,$encoded,self::CONSENT_VERSION,$now,$now,$now,$id,$display,$onboarding]);
                 $kind='subscribed_pending_verification';
             }else{
-                $q=$this->db->prepare('UPDATE subscriptions SET status=?,email_cipher=COALESCE(?,email_cipher),preferences=?,consent_version=?,consented_at=?,updated_at=?,resume_status=NULL,revision=revision+1 WHERE club=? AND username=?');
-                $q->execute([$status,$cipher,$encoded,self::CONSENT_VERSION,$now,$now,self::CLUB,$username]);
+                $q=$this->db->prepare('UPDATE subscriptions SET status=?,email_cipher=COALESCE(?,email_cipher),preferences=?,consent_version=?,consented_at=?,updated_at=?,resume_status=NULL,onboarding=?,revision=revision+1 WHERE club=? AND username=?');
+                $q->execute([$status,$cipher,$encoded,self::CONSENT_VERSION,$now,$now,$onboarding,self::CLUB,$username]);
                 $kind=$old['status']==='unsubscribed'?'resubscribed_pending_verification':($newAddress?'email_changed_pending_verification':'preferences_updated');
             }
-            $new=$this->own($username);$this->event($username,$kind,$display,$old,$new);return $new;
+            $new=$this->own($username);$this->event($username,$kind,$display,$old,$new);
+            // Email registration and queue entry succeed or roll back together.
+            if($flow==='register')$this->queueVerification($username,time());
+            return $new;
         });
     }
     public function unsubscribe(string $username):void
@@ -332,7 +349,7 @@ final class Registry
     public function planningBatch(string $after,int $limit=50):array
     {
         $limit=max(1,min(100,$limit));
-        $q=$this->db->prepare('SELECT '.self::SAFE." FROM subscriptions WHERE club=? AND username>? AND player_id IS NOT NULL AND status IN ('active','pending_verification','suspended_membership') ORDER BY username LIMIT ?");
+        $q=$this->db->prepare('SELECT '.self::SAFE." FROM subscriptions WHERE club=? AND username>? AND player_id IS NOT NULL AND onboarding=0 AND status IN ('active','pending_verification','suspended_membership') ORDER BY username LIMIT ?");
         $q->bindValue(1,self::CLUB);$q->bindValue(2,$after);$q->bindValue(3,$limit,PDO::PARAM_INT);$q->execute();
         return array_map([self::class,'project'],$q->fetchAll());
     }
@@ -367,7 +384,10 @@ final class Registry
     public function requestVerification(string $key,int $now):void
     {
         $key=self::recordKey($key);$this->verificationSchema();
-        $this->write(function()use($key,$now){
+        $this->write(fn()=>$this->queueVerification($key,$now));
+    }
+    private function queueVerification(string $key,int $now):void
+    {
             $s=$this->own($key);
             if(!$this->enrollmentEnabled()||!$s||!$s['player_id']||$s['status']!=='pending_verification'||!$s['email_set']||!$s['consent_version'])throw new InvalidArgumentException('A current pending subscription is required.');
             $old=$this->verificationStatus($key);
@@ -375,7 +395,25 @@ final class Registry
             if($old&&$old['state']==='queued'&&(int)$old['revision']===$s['revision']&&$now-(int)$old['requested']<86400)throw new InvalidArgumentException('Your verification request is already queued.');
             $q=$this->db->prepare("INSERT INTO pra_verification(record_key,revision,state,requested,updated) VALUES(?,?,'queued',?,?) ON CONFLICT(record_key) DO UPDATE SET revision=excluded.revision,state='queued',requested=excluded.requested,updated=excluded.updated,expires=NULL,token_hash=NULL,attempt=NULL,reason=''");
             $q->execute([$key,$s['revision'],$now,$now]);$this->event($key,'verification_requested',$s['username'],null,null);
+            $this->db->prepare("UPDATE subscriptions SET onboarding=1 WHERE club=? AND username=? AND onboarding=2")->execute([self::CLUB,$key]);
             $this->db->prepare("DELETE FROM pra_verification WHERE record_key IN (SELECT record_key FROM pra_verification WHERE updated<? AND state IN ('verified','failed','cancelled') LIMIT 50)")->execute([$now-90*86400]);
+    }
+    /** Once-only migration of previously consented pending enrollments.
+     * Never requeue a recorded failed, sent, cancelled or in-flight request. */
+    public function initialVerificationBackfill(int $now):void
+    {
+        if(PHP_SAPI!=='cli')throw new RuntimeException('Verification worker requires CLI.');
+        $this->verificationSchema();
+        $this->write(function()use($now){
+            if(!$this->enrollmentEnabled()||!$this->verificationWorkerState()['enabled'])return;
+            $q=$this->db->prepare("SELECT username FROM subscriptions WHERE club=? AND onboarding=2 AND status='pending_verification' AND player_id IS NOT NULL AND email_cipher IS NOT NULL AND consent_version IS NOT NULL ORDER BY username LIMIT 5");$q->execute([self::CLUB]);
+            foreach($q->fetchAll() as $r){
+                $key=$r['username'];
+                // Terminal verification rows may have been pruned; consent history is retained.
+                $history=$this->db->prepare("SELECT 1 FROM events WHERE club=? AND username=? AND kind='verification_requested' LIMIT 1");$history->execute([self::CLUB,$key]);
+                if(!$this->verificationStatus($key)&&$history->fetchColumn()===false)$this->queueVerification($key,$now);
+                else $this->db->prepare("UPDATE subscriptions SET onboarding=1 WHERE club=? AND username=? AND onboarding=2")->execute([self::CLUB,$key]);
+            }
         });
     }
     /** Separate opt-in worker state. No migration of existing consent or verification records. */
@@ -407,7 +445,8 @@ final class Registry
         $state=$this->verificationWorkerState();if(!$state['enabled']||!$this->enrollmentEnabled()||$state['last_attempt']>$now-300)return false;
         $this->verificationSchema();
         $q=$this->db->prepare("SELECT 1 FROM pra_verification WHERE (state='queued' AND requested>=? AND updated<=?) OR (state='queued' AND requested<?) OR (state='sending' AND updated<?) OR (state='sent' AND expires<=?) LIMIT 1");
-        $q->execute([$now-86400,$now,$now-86400,$now-900,$now]);return $q->fetchColumn()!==false;
+        $q->execute([$now-86400,$now,$now-86400,$now-900,$now]);if($q->fetchColumn()!==false)return true;
+        $q=$this->db->prepare("SELECT 1 FROM subscriptions WHERE club=? AND onboarding=2 AND status='pending_verification' AND player_id IS NOT NULL AND email_cipher IS NOT NULL AND consent_version IS NOT NULL LIMIT 1");$q->execute([self::CLUB]);return $q->fetchColumn()!==false;
     }
     /** Expired/ambiguous work is terminal, never silently requeued. */
     public function verificationSweep(int $now):void
@@ -506,13 +545,13 @@ final class Registry
             $q=$this->db->prepare("SELECT token_hash,revision,expires FROM pra_verification WHERE record_key=? AND state='sent'");$q->execute([$key]);$v=$q->fetch();
             if(!$s||!$s['player_id']||$s['status']!=='pending_verification'||!$s['email_set']||!$s['consent_version']||!$v||(int)$v['revision']!==$s['revision']||(int)$v['expires']<=$now||!is_string($v['token_hash'])||!hash_equals($v['token_hash'],hash('sha256',$token)))throw new InvalidArgumentException('Invalid or expired verification code.');
             $this->db->prepare("UPDATE pra_verification SET state='verified',token_hash=NULL,attempt=NULL,updated=?,reason='' WHERE record_key=?")->execute([$now,$key]);
-            $this->db->prepare("UPDATE subscriptions SET status='active',revision=revision+1,updated_at=? WHERE club=? AND username=? AND revision=?")->execute([gmdate(DATE_ATOM,$now),self::CLUB,$key,$s['revision']]);
+            $this->db->prepare("UPDATE subscriptions SET status=CASE WHEN onboarding=0 THEN 'active' ELSE 'verified_unconfigured' END,onboarding=CASE WHEN onboarding=2 THEN 1 ELSE onboarding END,revision=revision+1,updated_at=? WHERE club=? AND username=? AND revision=?")->execute([gmdate(DATE_ATOM,$now),self::CLUB,$key,$s['revision']]);
             $this->event($key,'email_verified',$s['username'],$s,$this->own($key));
         });
     }
     public function counts():array
     {
-        $q=$this->db->prepare('SELECT status,COUNT(*) AS n FROM subscriptions WHERE club=? GROUP BY status');$q->execute([self::CLUB]);$out=['pending_verification'=>0,'unsubscribed'=>0,'active'=>0,'suspended_membership'=>0];
+        $q=$this->db->prepare('SELECT status,COUNT(*) AS n FROM subscriptions WHERE club=? GROUP BY status');$q->execute([self::CLUB]);$out=['pending_verification'=>0,'unsubscribed'=>0,'active'=>0,'verified_unconfigured'=>0,'suspended_membership'=>0];
         foreach($q->fetchAll() as $row)$out[$row['status']]=(int)$row['n'];return $out;
     }
     public function historyPage(string $user,int $page):array

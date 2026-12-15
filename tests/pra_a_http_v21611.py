@@ -107,7 +107,40 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req("admin","admin","?admin=1",{**admin,"action":"enrollment","enabled":"1"})[0]==200
         data={"csrf":"fixture-csrf","action":"save","revision":"0","frequency":"weekly","critical":"1","category":"league","variants[]":["standard"],"all_times":"1","timezone":"Europe/Paris","consent":"1","email":"private@example.invalid"}
         # Blue deliberately fails; only the separate Green fixture contains the membership table.
-        assert req("alpha")[0]==200 and "Save subscription preferences" in req("alpha")[1]
+        assert req("alpha")[0]==200 and "Register and verify email" in req("alpha")[1]
+        assert "Save subscription preferences" not in req("alpha")[1]
+        assert req("alpha",data=data)[0]==400
+        # The production onboarding endpoint refuses registration if protected SMTP is not ready.
+        reg={"csrf":"fixture-csrf","action":"register_email","revision":"0","email":"new@example.invalid","consent":"1"}
+        assert req("beta",data=reg)[0]==400
+        smtp_seed=r'''require $argv[1].'/server/emailalerts/src/Registry.php';
+        $dir=\P2K\EmailAlerts\Registry::privateRoot($argv[1]).'/transport';mkdir($dir,0700);
+        file_put_contents($dir.'/smtp.json',json_encode(['host'=>'smtp.example.invalid','port'=>465,'security'=>'tls','username'=>'sender@example.invalid','password'=>'fixture-only','from'=>'sender@example.invalid','verification_enabled'=>true]));chmod($dir.'/smtp.json',0600);'''
+        subprocess.check_call(["php","-r",smtp_seed,str(web)])
+        assert req("beta",data={**reg,"consent":"0"})[0]==400
+        assert req("beta",data=reg,origin="http://evil")[0]==403
+        assert req("beta",data=reg,preview=True)[0]==403
+        st,body=req("beta",data=reg)
+        assert st==200 and "Verification requested automatically" in body and "Verification request: queued" in body and "Save subscription preferences" not in body and reg["email"] not in body
+        assert req("beta",data={**data,"revision":"1","email":""})[0]==400
+        assert req("beta",data=reg)[0]==400
+        # Simulate the worker's SMTP acceptance using the real isolated registry.
+        token_seed=r'''require $argv[1].'/server/emailalerts/src/Registry.php';
+        $s=\P2K\EmailAlerts\Registry::open($argv[1]);$now=time();$j=$s->claimVerification('@pid:102',$now);
+        $s->finishVerification('@pid:102',$j['attempt'],true,$now);echo $j['token'];'''
+        token=subprocess.check_output(["php","-r",token_seed,str(web)],text=True)
+        st,body=req("beta",data={"csrf":"fixture-csrf","action":"confirm_verification","verification_code":token})
+        assert st==200 and "Verified — configure notifications" in body and "Save subscription preferences" in body
+        assert req("beta",data={**data,"revision":"2","email":""})[0]==200
+        assert "Status: <strong>Active" in req("beta")[1]
+        assert req("beta",data={"csrf":"fixture-csrf","action":"unsubscribe"})[0]==200
+        # Retain earlier pending-preview regressions with an explicit historical fixture.
+        # The current web endpoint must never create this pre-E2 configuration-first state.
+        seed=r'''require $argv[1].'/server/emailalerts/src/Registry.php';
+        $s=\P2K\EmailAlerts\Registry::open($argv[1]);$s->save('@pid:101',['frequency'=>'weekly','critical'=>'1','category'=>'league','variants'=>['standard'],'all_times'=>true,'timezone'=>'Europe/Paris','consent'=>'1','email'=>'private@example.invalid','revision'=>'0'],'alpha');'''
+        subprocess.check_call(["php","-r",seed,str(web)])
+        # Restore the no-SMTP scenario for the original fail-closed regression.
+        for cfg in Path(tmp).glob(".p2k-emailalerts-*/transport/smtp.json"):cfg.unlink()
         for user in ("former","unknown"):
             status,body=req(user)
             assert status==(403 if user=="former" else 503) and "Notification preferences" not in body and "Save subscription preferences" not in body
@@ -119,7 +152,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req("alpha",data=data,origin="http://evil")[0]==403
         assert req("alpha",data=data,preview=True)[0]==403
         status,body=req("alpha",data=data)
-        assert status==200 and "Preferences saved" in body and data["email"] not in body,(status,body[:300])
+        assert status==400 and "Verify your email address" in body and data["email"] not in body,(status,body[:300])
         assert "Pending verification" in req("alpha")[1]
         # E1 must remain fail-closed when no private SMTP configuration exists.
         assert "Verification requests are currently paused" in req("alpha")[1]
@@ -178,7 +211,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert status==200 and "Planning run cancelled" in body and "Administrator cancelled planning run" in body
         assert req("admin","admin",critical_q+"&format=html")[0]==404
         status,body=req("renamed",renamed=True)
-        assert status==200 and "Replace saved email address" in body and "Pending verification" in body
+        assert status==200 and "Change email address" in body and "Pending verification" in body and "Save subscription preferences" not in body
         assert "renamed — subscription history" in req("admin","admin","?pra_admin=1&user=%40pid%3A101")[1]
         assert req("alpha",left=True)[0]==403
         assert "Suspended" in req("admin","admin","?pra_admin=1&user=%40pid%3A101")[1]

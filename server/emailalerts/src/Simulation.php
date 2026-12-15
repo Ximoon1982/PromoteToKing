@@ -89,6 +89,7 @@ final class Simulation
         $now=$now??time();
         $empty=static fn($reason)=>['reason'=>$reason,'matches'=>[],'provisional'=>[],'diagnostics'=>[],'counts'=>null,'context'=>null,'reasonCounts'=>[]];
         if($row['player_id']===null||$row['status']==='unsubscribed'||!$row['email_set'])return $empty('No eligible subscription identity.');
+        if(array_key_exists('configured',$row)&&!$row['configured'])return $empty('Email verification and explicit notification configuration are required before recommendations.');
         $identity=$identity??Identity::resolve($db,$row['player_id'],null,$now);
         if(!$identity['roster_fresh']||!$identity['current_member'])return $empty('Membership cannot be confirmed from a fresh roster.');
         if($row['status']==='suspended_membership')return $empty('Reconcile membership before simulation.');

@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory() as tmp:
     $p=['frequency'=>'weekly','category'=>'league','variants'=>['standard'],'all_times'=>true,'timezone'=>'Europe/Luxembourg','consent'=>'1','email'=>'sample@example.invalid','revision'=>'0'];
     for($i=0;$i<52;$i++)$s->save(sprintf('member%02d',$i),$p);
     for($i=1;$i<=12;$i++)$s->save('member00',array_replace($p,['revision'=>(string)$i,'email'=>'','frequency'=>$i%2?'daily':'weekly']));
-    $s->save('alpha',$p);
+    $s->save('@pid:101',$p,'alpha','register');
     for($i=1;$i<=23;$i++)$s->planning()->begin('digest_preview',[],'','admin',time());'''
     subprocess.check_call(["php","-r",seed,str(web)])
     with socket.socket() as sock:sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
@@ -126,12 +126,11 @@ with tempfile.TemporaryDirectory() as tmp:
                 page.close()
                 member=b.new_page(viewport={"width":width,"height":680},extra_http_headers={"X-Fixture-User":"alpha"})
                 member.goto(origin+"/api/emailalerts/")
-                member.get_by_role("button",name="Save subscription preferences").wait_for()
-                member.mouse.move(width//2,500);member.mouse.wheel(0,1600)
-                member.wait_for_function("() => window.scrollY>100")
-                save=member.get_by_role("button",name="Save subscription preferences")
-                save.scroll_into_view_if_needed();box=save.bounding_box()
-                assert save.is_enabled() and box and 0<=box["y"] and box["y"]+box["height"]<=681
+                member.get_by_role("button",name="Confirm email address").wait_for()
+                assert member.get_by_role("button",name="Save subscription preferences").count()==0
+                confirm=member.get_by_role("button",name="Confirm email address")
+                confirm.scroll_into_view_if_needed();box=confirm.bounding_box()
+                assert confirm.is_enabled() and box and 0<=box["y"] and box["y"]+box["height"]<=681
                 member.get_by_role("button",name="Unsubscribe and remove email").scroll_into_view_if_needed()
                 assert member.evaluate("() => document.documentElement.scrollWidth<=innerWidth+1")
                 member.close()
@@ -157,9 +156,9 @@ with tempfile.TemporaryDirectory() as tmp:
             # No real SMTP or provider interaction is performed.
             token_seed=r'''require $argv[1].'/server/emailalerts/src/Registry.php';
             $s=\P2K\EmailAlerts\Registry::open($argv[1]);$now=time();
-            $s->save('@pid:102',['frequency'=>'weekly','category'=>'all','variants'=>['standard'],'all_times'=>true,'timezone'=>'UTC','consent'=>'1','email'=>'beta@example.invalid','revision'=>'0'],'beta');
+            $s->save('@pid:102',['frequency'=>'weekly','category'=>'all','variants'=>['standard'],'all_times'=>true,'timezone'=>'UTC','consent'=>'1','email'=>'beta@example.invalid','revision'=>'0'],'beta','register');
             $tokens=[];
-            foreach(['101','102'] as $id){$key='@pid:'.$id;$s->requestVerification($key,$now);$claim=$s->claimVerification($key,$now);$s->finishVerification($key,$claim['attempt'],true,$now);$tokens[]=$claim['token'];}
+            foreach(['101','102'] as $id){$key='@pid:'.$id;$claim=$s->claimVerification($key,$now);$s->finishVerification($key,$claim['attempt'],true,$now);$tokens[]=$claim['token'];}
             echo json_encode($tokens);'''
             import json
             alpha_token,beta_token=json.loads(subprocess.check_output(["php","-r",token_seed,str(web)],text=True))
@@ -172,8 +171,21 @@ with tempfile.TemporaryDirectory() as tmp:
             member=b.new_page(extra_http_headers={"X-Fixture-User":"alpha"})
             member.goto(origin+"/api/emailalerts/?verify=1#verify="+alpha_token)
             member.get_by_text("Email address verified. Recruitment delivery remains disabled.",exact=True).wait_for()
-            member.get_by_text("Status: Active",exact=True).wait_for()
+            member.get_by_text("Status: Verified — configure notifications",exact=True).wait_for()
             assert alpha_token not in member.url
+            for width in (390,1180):
+                member.set_viewport_size({"width":width,"height":680})
+                member.get_by_role("button",name="Save subscription preferences").wait_for()
+                member.evaluate("scrollTo(0,0)")
+                member.mouse.move(width//2,500);member.mouse.wheel(0,1600)
+                member.wait_for_function("() => window.scrollY>100")
+                save=member.get_by_role("button",name="Save subscription preferences")
+                save.scroll_into_view_if_needed();box=save.bounding_box()
+                assert save.is_enabled() and box and 0<=box["y"] and box["y"]+box["height"]<=681
+                member.get_by_role("button",name="Unsubscribe and remove email").scroll_into_view_if_needed()
+                assert member.evaluate("() => document.documentElement.scrollWidth<=innerWidth+1")
+            member.get_by_role("button",name="Save subscription preferences").click()
+            member.get_by_text("Status: Active",exact=True).wait_for()
             member.goto(origin+"/api/emailalerts/?verify=1#verify="+alpha_token)
             member.get_by_text("This link cannot be used with the current account",exact=False).wait_for()
             member.get_by_text("Status: Active",exact=True).wait_for()
@@ -191,7 +203,8 @@ with tempfile.TemporaryDirectory() as tmp:
             guest.set_extra_http_headers({"X-Fixture-User":"beta"})
             guest.goto(origin+"/api/emailalerts/?verify=1&oauth_result=success")
             guest.get_by_text("Email address verified. Recruitment delivery remains disabled.",exact=True).wait_for()
-            guest.get_by_text("Status: Active",exact=True).wait_for()
+            guest.get_by_text("Status: Verified — configure notifications",exact=True).wait_for()
+            guest.get_by_role("button",name="Save subscription preferences").wait_for()
             assert guest.evaluate("sessionStorage.getItem('p2k.pra.verify.v1')") is None
             guest.close()
             b.close()

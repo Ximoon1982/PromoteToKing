@@ -48,6 +48,7 @@ final class VerificationWorker
             if(!$cfg||!$cfg['verification_enabled']||!$store->verificationDue(time()))return ['status'=>'paused_or_idle'];
             $store->verificationSweep(time());
             if(!Identity::rosterFresh($green,time()))return ['status'=>'roster_deferred'];
+            $store->initialVerificationBackfill(time());
             $rows=$store->queuedVerifications(time());
             foreach($rows as $row){
                 if($deadline-microtime(true)<8.0)return ['status'=>'deferred'];
