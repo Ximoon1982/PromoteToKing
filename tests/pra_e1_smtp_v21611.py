@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as d:
     Path(ext).write_text('subjectAltName=DNS:'+HOST+'\nextendedKeyUsage=serverAuth\n')
     openssl('x509','-req','-in',csr,'-CA',ca,'-CAkey',key,'-CAcreateserial','-days','1','-extfile',ext,'-out',cert)
     tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.minimum_version=ssl.TLSVersion.TLSv1_2;tls.load_cert_chain(cert,skey)
-    def run(mode,trust=True,current=True,worker_root=None,sender_root=None,expected_match=None,lose_ack=False,expected_recipient='member@example.invalid'):
+    def run(mode,trust=True,current=True,worker_root=None,sender_root=None,expected_match=None,lose_ack=False,expected_recipient='member@example.invalid',expected_digest=False):
         port=465 if mode=='tls' else 587
         listener=socket.socket();listener.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);listener.bind(('127.0.0.1',port));listener.listen(1);listener.settimeout(8)
         transcript=[];fail=[]
@@ -47,8 +47,8 @@ with tempfile.TemporaryDirectory() as d:
                 text=msg.get_payload(0).get_payload(decode=True)
                 if sender_root:
                     assert re.search(rb'#unsubscribe=[a-f0-9]{64}',text)
-                    assert re.findall(rb'https://www\.chess\.com/club/matches/(\d+)',text)==[str(expected_match).encode()]
-                    assert b'Fixture administrator note' in text if expected_match!=903 else b'daily recruitment digest' in text
+                    assert sorted(re.findall(rb'https://www\.chess\.com/club/matches/(\d+)',text))==sorted(str(m).encode() for m in (expected_match if isinstance(expected_match,list) else [expected_match]))
+                    assert b'daily recruitment digest' in text if expected_digest else b'Fixture administrator note' in text
                     assert b'#verify=' not in text
                     related=msg.get_payload(1)
                     assert related.get_content_type()=='multipart/related'
@@ -93,7 +93,7 @@ with tempfile.TemporaryDirectory() as d:
     physical=Path(d)/'physical';physical.mkdir()
     control=physical/'runtime/release-control'
     app=control/'runtime-trees/fixture/app'
-    for name in ('Registry.php','Identity.php','VerificationTransport.php','VerificationWorker.php'):
+    for name in ('Registry.php','Identity.php','VerificationTransport.php','VerificationWorker.php','SmtpCapacity.php'):
         rel=Path('server/emailalerts/src')/name
         dst=app/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     (control/'state.json').write_text(json.dumps({'mode':'slots','public_release':'fixture'}))
@@ -112,7 +112,7 @@ with tempfile.TemporaryDirectory() as d:
     physical2=Path(d)/'physical-sender';physical2.mkdir()
     control2=physical2/'runtime/release-control'
     app2=control2/'runtime-trees/fixture/app'
-    for name in ('Registry.php','Identity.php','VerificationTransport.php','VerificationWorker.php','SenderWorker.php','SenderStore.php','Planner.php','PlanningStore.php','DeliveryStore.php','Simulation.php','MemberReason.php','MessageRenderer.php','MessageAssets.php','MessageImages.php'):
+    for name in ('Registry.php','Identity.php','VerificationTransport.php','VerificationWorker.php','SmtpCapacity.php','SenderWorker.php','SenderStore.php','Planner.php','PlanningStore.php','DeliveryStore.php','Simulation.php','MemberReason.php','MessageRenderer.php','MessageAssets.php','MessageImages.php'):
         rel=Path('server/emailalerts/src')/name
         dst=app2/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     for rel in ('server/widgets/src/RecruitmentNeed.php','server/widgets/src/RecruitmentRadarGreenReadService.php','server/team-points-green/src/RegistrationRoster.php','server/team-points/src/Repository.php'):
@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory() as d:
     sender_fixture('assert_accept')
     run('tls',sender_root=physical2,expected_match=902,lose_ack=True)
     sender_fixture('assert_failure')
-    run('tls',sender_root=physical2,expected_match=903)
+    run('tls',sender_root=physical2,expected_match=[900,903],expected_digest=True)
     sender_fixture('assert_digest')
     sender_fixture('seed_production')
     run('tls',sender_root=physical2,expected_match=901,expected_recipient='other@example.invalid')

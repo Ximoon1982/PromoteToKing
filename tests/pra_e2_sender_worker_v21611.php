@@ -126,7 +126,9 @@ if($action==='assert_failure'){
     // Planner local-time due slot. Existing production enrollment logic unchanged.
     $db=privateDb($root);$db->exec("UPDATE subscriptions SET consented_at='2020-01-01T00:00:00Z'");
     $slot=Planner::slot($s->own(SenderStore::PILOT),$now);mustS($slot!==null,'real local digest slot');
-    $g->exec('UPDATE p2k_g_matches SET registration_locked=1 WHERE match_id IN (900,901,902)');
+    $g->exec('UPDATE p2k_g_matches SET registration_locked=1 WHERE match_id IN (901,902)');
+    // Match 900 was actually accepted in a critical call. Leave it eligible
+    // in the scheduled digest alongside 903, rather than suppressing it.
     $p=new Planner($s,$g);$l=$p->ledger();
     $d->setChannel('critical',false,'admin',$now);
     $d->setChannel('digest',true,'admin',$slot['due']-1);
@@ -134,12 +136,17 @@ if($action==='assert_failure'){
     $res=$p->scheduled($now,microtime(true)+5);
     mustS($res['status']==='completed','real automatic due planning');
     $j=currentJob($s,$now);
-    mustS($j['kind']==='digest'&&array_column($j['matches'],'matchId')===['903'],'scheduled pilot digest, other recipient not admitted');
-    $data['digest']=(int)$j['run_id'];file_put_contents($root.'/fixture.json',json_encode($data));
+    mustS($j['kind']==='digest'&&array_column($j['matches'],'matchId')===['900','903'],'scheduled pilot digest, other recipient not admitted');
+    $data['digest']=(int)$j['run_id'];$data['critical_attempt']=$d->recentAttempts(SenderStore::PILOT,$now)[900]['attempted'];file_put_contents($root.'/fixture.json',json_encode($data));
     echo "PASS ambiguous transport never retries; independent live digest uses actual local schedule and qualifying plan\n";exit;
 }
 if($action==='assert_digest'){
     mustS($d->runState($data['digest'])['state']==='accepted','real scheduled digest accepted');
+    $recent=$d->recentAttempts(SenderStore::PILOT,$now);
+    mustS($recent[900]['attempted']===$data['critical_attempt']&&!isset($recent[903]),'digest does not overwrite prior critical reservation or suppress a new critical call');
+    mustS(count($d->removeRecent(SenderStore::PILOT,[['matchId'=>'900'],['matchId'=>'903']],$now,'digest'))===2,'next digest can retain all relevant matches');
+    mustS(array_column($d->removeRecent(SenderStore::PILOT,[['matchId'=>'900'],['matchId'=>'903']],$now),'matchId')===['903'],'critical-only 24 hour protection');
+    mustS($s->capacity($root)->status($now,24)['recruitment']===3,'accepted and ambiguous SMTP reservations count across all recruitment messages');
     $d->setChannel('all',false,'admin',$now);mustS(!SenderWorker::pending(Registry::CLUB),'emergency stop');
     $safe=json_encode($d->page(1));mustS(!str_contains($safe,'@example.invalid')&&!str_contains($safe,'token_hash')&&!str_contains($safe,'fingerprint'),'safe history');
     mustS($s->delivery()->counts($now)['held']===2,'old held entries unchanged');

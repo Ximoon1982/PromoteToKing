@@ -46,7 +46,7 @@ final class PlanningAdmin
         $matches=$row['matches'];
         if($kind==='critical'&&$run['status']==='previewed'&&$row['status']==='candidate'&&$registry->sender()->recipientAllowed('critical',$row['record_key'])){
             $matches=$registry->sender()->removeRecent($row['record_key'],$matches,time());
-            if(!$matches)\notice('All selected matches for this recipient were attempted in the last 24 hours. No live email is currently expected.',409);
+            if(!$matches)\notice('All selected matches for this recipient were called in critical alerts in the last 24 hours. No live email is currently expected.',409);
         }
         require_once __DIR__.'/MessageImages.php';
         $message=$format==='html'
@@ -187,7 +187,7 @@ final class PlanningAdmin
             echo '<div class="pra-plan-actions">';
             self::action('plan_start','Preview digests now',$csrf,$adminCsrf,['kind'=>'digest_preview']);
             self::action('plan_start','Run due digest planning',$csrf,$adminCsrf,['kind'=>'digest']);
-            echo '</div><p class="muted">Preview ignores schedule timing but honors every eligibility and preference filter. Due planning observes local schedule slots and deduplicates them. A completed empty period creates no digest.</p>';
+            echo '</div><p class="muted">Preview ignores schedule timing but honors every eligibility and preference filter. Due planning observes local schedule slots and deduplicates them. Relevant matches remain in digests regardless of earlier emails. A completed empty period creates no digest.</p>';
             self::digestSummary($registry,$ledger,$sender);
         }else{
             echo '<p class="muted">You decide which matches need a critical call. Only players with current consent, membership, matching preferences and rating, and unlocked, unjoined registration qualify. Automatic digests retain the personalized recommendation model.</p>';
@@ -209,7 +209,7 @@ final class PlanningAdmin
                 echo '<div class="stats"><div><strong>'.\h(count($run['selection'])).'</strong>Selected matches</div><div><strong>'.\h(($counts['candidate']??0)+($counts['planned']??0)).'</strong>Eligible players</div><div><strong>'.\h($sender->eligibleCount($selected)).'</strong>Eligible live recipients</div>';
                 if($dedupe!==null)echo '<div><strong>'.\h($dedupe['sendable']).'</strong>Recipients with new matches</div><div><strong>'.\h($dedupe['duplicate_only']).'</strong>All matches recently attempted</div><div><strong>'.\h($dedupe['suppressed']).'</strong>Recipient-match duplicates</div>';
                 echo '</div>';
-                if($dedupe&&$dedupe['suppressed'])echo '<p class="notice">Recently attempted matches are excluded from live email for 24 hours, including unconfirmed attempts. Counts reflect the current attempt ledger; final eligibility and duplicates are checked again before sending.</p>';
+                if($dedupe&&$dedupe['suppressed'])echo '<p class="notice">Recently attempted critical calls are excluded from later critical alerts for 24 hours, including unconfirmed attempts. Digests do not suppress critical alerts. Counts reflect the current attempt ledger; final eligibility and duplicates are checked again before sending.</p>';
             }
             ob_start();
             if($run['selection']){

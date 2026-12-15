@@ -3,6 +3,9 @@ declare(strict_types=1);
 namespace P2K\EmailAlerts;
 use RuntimeException;
 
+/** Redacted provider rate/quota signal; never retain raw SMTP responses. */
+final class SmtpQuotaException extends RuntimeException {}
+
 /** Operator-provisioned SMTP. No credentials in the repository, web response or log. */
 final class VerificationTransport
 {
@@ -21,6 +24,9 @@ final class VerificationTransport
         if(!preg_match('/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/Di',$c['host'])||filter_var($c['host'],FILTER_VALIDATE_IP))throw new RuntimeException('Invalid SMTP host.');
         if(!in_array([$c['security'],$c['port']??null],[['tls',465],['starttls',587]],true)||!self::address($c['from']))throw new RuntimeException('Invalid SMTP configuration.');
         $c['verification_enabled']=($c['verification_enabled']??false)===true;
+        $limit=$c['hourly_attempt_limit']??24;
+        if(!is_int($limit)||$limit<1||$limit>40)throw new RuntimeException('Invalid SMTP hourly attempt limit.');
+        $c['hourly_attempt_limit']=$limit;
         return $c;
     }
     public static function ready(string $webRoot):string
@@ -96,7 +102,13 @@ final class VerificationTransport
                     if(!is_string($line)||!str_ends_with($line,"\n")||!preg_match('/^(\d{3})([ -])([^\r\n]*)\r?\n$/D',$line,$m))throw new RuntimeException('SMTP response not confirmed.');
                     if($code!==null&&$code!==(int)$m[1])throw new RuntimeException('Invalid SMTP response.');
                     $code=(int)$m[1];$out.=$m[3]."\n";
-                    if($m[2]===' '){if(!in_array($code,$codes,true))throw new RuntimeException('SMTP command not accepted.');return $out;}
+                    if($m[2]===' '){
+                        if(!in_array($code,$codes,true)){
+                            if(in_array($code,[421,452,454],true)||preg_match('/\b(?:quota|rate[ -]limit|sending[ -]limit|too many (?:messages|emails|recipients)|hourly limit)\b/i',$out))throw new SmtpQuotaException('SMTP capacity temporarily unavailable.');
+                            throw new RuntimeException('SMTP command not accepted.');
+                        }
+                        return $out;
+                    }
                 }
                 throw new RuntimeException('SMTP response limit exceeded.');
             };

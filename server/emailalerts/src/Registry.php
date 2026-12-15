@@ -348,6 +348,11 @@ final class Registry
     {
         $this->delivery();require_once __DIR__.'/SenderStore.php';return new SenderStore($this->db);
     }
+    public function capacity(string $webRoot):SmtpCapacity
+    {
+        require_once __DIR__.'/SmtpCapacity.php';
+        return new SmtpCapacity($this->db,self::privateRoot($webRoot));
+    }
     /** Decrypt a current active address only for a reserved live attempt. */
     public function recruitmentAddress(int $planId,string $key,int $revision,int $now):string
     {

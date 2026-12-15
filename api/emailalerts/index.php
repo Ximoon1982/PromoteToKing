@@ -375,6 +375,14 @@ SHELL
             echo '<section id="pra-sender-controls"><h2>Recruitment transmission</h2><p>Critical alerts and automatic digests have independent delivery scopes. An existing pilot stays a pilot on installation. Production delivery is never enabled by an upgrade. Held entries cannot be released for transmission.</p>';
             if($sender){
                 echo '<p>Pilot subscription: '.($sender->pilotReady()?'Verified and configured':'Not available').'</p>';
+                try{
+                    $capacityConfig=VerificationTransport::config($webRoot);
+                    if($capacityConfig){
+                        $cap=$store->capacity($webRoot)->status(time(),$capacityConfig['hourly_attempt_limit']);
+                        echo '<h3>Shared SMTP capacity</h3><dl><dt>Rolling hour reservations</dt><dd>'.h($cap['total']).' / '.h($cap['limit']).'</dd><dt>Verification</dt><dd>'.h($cap['verification']).'</dd><dt>Recruitment</dt><dd>'.h($cap['recruitment']).'</dd><dt>Provider backoff</dt><dd>'.h($cap['paused_until']>time()?gmdate('Y-m-d H:i:s',$cap['paused_until']).' UTC':'Inactive').'</dd></dl><p class="muted">Both email channels share this conservative reservation budget. Failed and ambiguous attempts count. Existing automatic cadence remains unchanged. Limit is configured in protected smtp.json (hourly_attempt_limit, default 24, range 1–40). Other mailbox traffic is not measured.</p>';
+                    }
+                }catch(\Throwable){echo '<p class="notice">Shared SMTP capacity unavailable; live attempts fail closed.</p>';}
+                finally{if(isset($capacityConfig['password']))sodium_memzero($capacityConfig['password']);}
                 $smtpReady=in_array($transportStatus,['Ready — manual pilot only','Configured — verification paused'],true);
                 foreach(['critical'=>'Critical alerts','digest'=>'Automatic digests'] as $k=>$label){
                     $c=$channels[$k];$on=$c['enabled'];

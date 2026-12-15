@@ -33,13 +33,17 @@ final class VerificationWorker
         try{
             $root=self::publicRoot();if(!$root||!is_dir(Registry::privateRoot($root)))return false;
             $store=Registry::open($root);
-            return $store->verificationDue(time())&&VerificationTransport::ready($root)==='Ready — manual pilot only';
+            if(!$store->verificationDue(time()))return false;
+            $cfg=VerificationTransport::config($root);
+            if(!$cfg)return false;
+            try{return $cfg['verification_enabled']&&$store->capacity($root)->available(time(),$cfg['hourly_attempt_limit']);}
+            finally{sodium_memzero($cfg['password']);}
         }catch(\Throwable){return false;}
     }
     public static function maintenance(PDO $green,string $club,float $deadline):array
     {
         if($club!==Registry::CLUB||PHP_SAPI!=='cli')return ['status'=>'not_applicable'];
-        $claim=null;$cfg=null;$store=null;$reserved=false;$status='deferred';
+        $claim=null;$cfg=null;$store=null;$reserved=false;$capacity=null;$status='deferred';
         try{
             if($deadline-microtime(true)<8.0)return ['status'=>'deferred'];
             $root=self::publicRoot();if(!$root||!is_dir(Registry::privateRoot($root)))return ['status'=>'inactive_runtime'];
@@ -56,6 +60,8 @@ final class VerificationWorker
                 catch(\Throwable){$store->deferVerification($row['record_key'],(int)$row['revision'],(int)$row['requested'],time());continue;}
                 if(!$identity['roster_fresh'])return ['status'=>'roster_deferred'];
                 if(!$identity['current_member']){$store->deferVerification($row['record_key'],(int)$row['revision'],(int)$row['requested'],time(),true);continue;}
+                $capacity=$store->capacity($root);
+                if(!$capacity->reserve('verification',time(),$cfg['hourly_attempt_limit']))return ['status'=>'capacity_limited'];
                 if(!$store->reserveVerificationAttempt(time()))return ['status'=>'paused_or_rate_limited'];
                 $reserved=true;
                 $store->bind($identity);$store->membership($row['record_key'],true);
@@ -75,11 +81,13 @@ final class VerificationWorker
                 $status='smtp_accepted';break;
             }
             return ['status'=>$reserved?$status:($rows?'identity_deferred':'idle')];
-        }catch(\Throwable){
+        }catch(\Throwable $e){
+            if($e instanceof SmtpQuotaException&&$capacity)try{$capacity->pause(time());}catch(\Throwable){}
             $status='transport_not_confirmed';
             if($claim&&$store)try{$store->finishVerification($claim['record_key'],$claim['attempt'],false,time(),'scheduler');}catch(\Throwable){}
             return ['status'=>$status];
         }finally{
+            if($capacity)$capacity->release();
             if($reserved&&$store)try{$store->finishVerificationWorker($status,time());}catch(\Throwable){}
             if($claim){sodium_memzero($claim['recipient']);sodium_memzero($claim['token']);}
             if(isset($cfg['password']))sodium_memzero($cfg['password']);

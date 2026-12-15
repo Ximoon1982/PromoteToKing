@@ -14,7 +14,7 @@ final class SenderStore
     public const INTERVAL=300;
     public function __construct(private PDO $db)
     {
-        if((int)$db->query("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('pra_sender_controls','pra_sender_intents','pra_sender_jobs','pra_sender_matches','pra_sender_clock','pra_sender_modes','pra_sender_pilots','pra_sender_monitor')")->fetchColumn()===8&&in_array('audience_count',array_column($db->query('PRAGMA table_info(pra_sender_intents)')->fetchAll(PDO::FETCH_ASSOC),'name'),true))return;
+        if((int)$db->query("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('pra_sender_controls','pra_sender_intents','pra_sender_jobs','pra_sender_matches','pra_sender_clock','pra_sender_modes','pra_sender_pilots','pra_sender_monitor','pra_critical_attempts')")->fetchColumn()===9&&in_array('audience_count',array_column($db->query('PRAGMA table_info(pra_sender_intents)')->fetchAll(PDO::FETCH_ASSOC),'name'),true))return;
         $this->write(function(){
             $this->db->exec("CREATE TABLE IF NOT EXISTS pra_sender_controls(kind TEXT PRIMARY KEY CHECK(kind IN ('critical','digest')),enabled INTEGER NOT NULL DEFAULT 0,epoch INTEGER NOT NULL DEFAULT 0,armed_at INTEGER NOT NULL DEFAULT 0,actor TEXT NOT NULL DEFAULT '');
                 INSERT OR IGNORE INTO pra_sender_controls(kind) VALUES('critical'),('digest');
@@ -29,6 +29,13 @@ final class SenderStore
                 CREATE TABLE IF NOT EXISTS pra_sender_pilots(kind TEXT NOT NULL,record_key TEXT NOT NULL,PRIMARY KEY(kind,record_key));
                 CREATE TABLE IF NOT EXISTS pra_sender_monitor(id INTEGER PRIMARY KEY CHECK(id=1),last_probe INTEGER NOT NULL DEFAULT 0,probe_status TEXT NOT NULL DEFAULT 'never',last_worker INTEGER NOT NULL DEFAULT 0,worker_status TEXT NOT NULL DEFAULT 'never');
                 INSERT OR IGNORE INTO pra_sender_monitor(id) VALUES(1);");
+            // Migrate only known critical attempts. Keep the legacy ledger intact
+            // for rollback and do not let subsequent digests overwrite this history.
+            if(!$this->one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pra_critical_attempts'")){
+                $this->db->exec("CREATE TABLE pra_critical_attempts(record_key TEXT NOT NULL,match_id TEXT NOT NULL,plan_id INTEGER NOT NULL,attempted INTEGER NOT NULL,PRIMARY KEY(record_key,match_id));
+                    CREATE INDEX pra_critical_attempt_age ON pra_critical_attempts(attempted);
+                    INSERT INTO pra_critical_attempts SELECT a.record_key,a.match_id,a.plan_id,a.attempted FROM pra_sender_matches a JOIN pra_sender_jobs j ON j.plan_id=a.plan_id WHERE j.kind='critical'");
+            }
             // Preserve an already enabled E2 singleton pilot, never broaden it.
             foreach(['critical','digest'] as $kind){
                 if($this->one('SELECT 1 FROM pra_sender_modes WHERE kind=?',[$kind]))continue;
@@ -124,12 +131,12 @@ final class SenderStore
      * Same attempt cutoff as the final sender, including unconfirmed attempts. */
     public function criticalPreviewCounts(int $run,int $now):array
     {
-        $sql="WITH per_plan AS (SELECT p.id,COUNT(*) AS matches,SUM(CASE WHEN a.match_id IS NULL THEN 0 ELSE 1 END) AS recent FROM pra_plans p JOIN subscriptions s ON s.username=p.record_key AND s.revision=p.revision JOIN pra_sender_modes m ON m.kind=p.kind JOIN json_each(p.matches) j LEFT JOIN pra_sender_matches a ON a.record_key=p.record_key AND a.match_id=CAST(json_extract(j.value,'$.matchId') AS TEXT) AND a.attempted>? WHERE p.run_id=? AND p.kind='critical' AND p.status IN ('candidate','planned') AND ".self::ACTIVE.' AND '.self::SCOPED." GROUP BY p.id) SELECT COUNT(*) AS eligible,COALESCE(SUM(CASE WHEN recent<matches THEN 1 ELSE 0 END),0) AS sendable,COALESCE(SUM(CASE WHEN recent=matches THEN 1 ELSE 0 END),0) AS duplicate_only,COALESCE(SUM(recent),0) AS suppressed FROM per_plan";
+        $sql="WITH per_plan AS (SELECT p.id,COUNT(*) AS matches,SUM(CASE WHEN a.match_id IS NULL THEN 0 ELSE 1 END) AS recent FROM pra_plans p JOIN subscriptions s ON s.username=p.record_key AND s.revision=p.revision JOIN pra_sender_modes m ON m.kind=p.kind JOIN json_each(p.matches) j LEFT JOIN pra_critical_attempts a ON a.record_key=p.record_key AND a.match_id=CAST(json_extract(j.value,'$.matchId') AS TEXT) AND a.attempted>? WHERE p.run_id=? AND p.kind='critical' AND p.status IN ('candidate','planned') AND ".self::ACTIVE.' AND '.self::SCOPED." GROUP BY p.id) SELECT COUNT(*) AS eligible,COALESCE(SUM(CASE WHEN recent<matches THEN 1 ELSE 0 END),0) AS sendable,COALESCE(SUM(CASE WHEN recent=matches THEN 1 ELSE 0 END),0) AS duplicate_only,COALESCE(SUM(recent),0) AS suppressed FROM per_plan";
         return array_map('intval',$this->one($sql,[$now-86400,$run])??['eligible'=>0,'sendable'=>0,'duplicate_only'=>0,'suppressed'=>0]);
     }
     public function recentAttempts(string $key,int $now):array
     {
-        $q=$this->db->prepare('SELECT a.match_id,a.attempted,j.state FROM pra_sender_matches a LEFT JOIN pra_sender_jobs j ON j.plan_id=a.plan_id WHERE a.record_key=? AND a.attempted>? ORDER BY a.attempted DESC');
+        $q=$this->db->prepare('SELECT a.match_id,a.attempted,j.state FROM pra_critical_attempts a LEFT JOIN pra_sender_jobs j ON j.plan_id=a.plan_id WHERE a.record_key=? AND a.attempted>? ORDER BY a.attempted DESC');
         $q->execute([$key,$now-86400]);return array_column($q->fetchAll(PDO::FETCH_ASSOC),null,'match_id');
     }
     /** A pre-enable preview cannot grant live permission. Held/cancelled queue
@@ -201,6 +208,7 @@ final class SenderStore
                 if(!$this->validSource($j,$now))$this->db->prepare("UPDATE pra_sender_jobs SET state='cancelled',reason='Subscription, plan or authorization changed',updated=? WHERE plan_id=? AND state='queued'")->execute([$now,$j['plan_id']]);
             }
             $this->db->prepare("DELETE FROM pra_sender_matches WHERE rowid IN (SELECT rowid FROM pra_sender_matches WHERE attempted<=? LIMIT 1000)")->execute([$now-86400]);
+            $this->db->prepare("DELETE FROM pra_critical_attempts WHERE rowid IN (SELECT rowid FROM pra_critical_attempts WHERE attempted<=? LIMIT 1000)")->execute([$now-86400]);
             $this->db->prepare("DELETE FROM pra_sender_jobs WHERE plan_id IN (SELECT plan_id FROM pra_sender_jobs WHERE state NOT IN ('queued','sending') AND updated<? LIMIT 100)")->execute([$now-90*86400]);
             $this->db->prepare("DELETE FROM pra_sender_intents WHERE run_id IN (SELECT run_id FROM pra_sender_intents WHERE authorized_at<? LIMIT 100)")->execute([$now-90*86400]);
             foreach(['critical','digest'] as $kind){
@@ -224,24 +232,27 @@ final class SenderStore
         $r=$this->validSource($job,$now);if(!$r)return null;
         $job['matches']=$this->sourceMatches($r);$job['message']=$r['message'];return $job;
     }
-    public function removeRecent(string $key,array $matches,int $now):array
+    public function removeRecent(string $key,array $matches,int $now,string $kind='critical'):array
     {
-        return array_values(array_filter($matches,fn($m)=>!$this->one('SELECT 1 FROM pra_sender_matches WHERE record_key=? AND match_id=? AND attempted>?',[$key,(string)$m['matchId'],$now-86400])));
+        if($kind==='digest')return array_values($matches);
+        if($kind!=='critical')throw new InvalidArgumentException('Invalid delivery channel.');
+        return array_values(array_filter($matches,fn($m)=>!$this->one('SELECT 1 FROM pra_critical_attempts WHERE record_key=? AND match_id=? AND attempted>?',[$key,(string)$m['matchId'],$now-86400])));
     }
     public function cancel(int $id,string $reason,int $now):void
     {
         $this->cli();$this->db->prepare("UPDATE pra_sender_jobs SET state='cancelled',reason=?,updated=? WHERE plan_id=? AND state='queued'")->execute([$reason,$now,$id]);
     }
     /** Atomic claim + match reservations + global cadence. Even an ambiguous
-     * attempt suppresses the same match for this recipient for 24 hours. */
+     * critical attempt suppresses later critical calls for the same recipient/match for 24 hours. Digest slots remain unique. */
     public function claim(int $id,array $matches,int $now):bool
     {
         $this->cli();return $this->write(function()use($id,$matches,$now){
             $j=$this->one("SELECT * FROM pra_sender_jobs WHERE plan_id=? AND state='queued'",[$id]);
             if(!$j||!($r=$this->validSource($j,$now))||!$matches||(int)$this->db->query('SELECT last_attempt FROM pra_sender_clock WHERE id=1')->fetchColumn()>$now-self::INTERVAL)return false;
             $allowed=array_map('strval',array_column($this->sourceMatches($r),'matchId'));$ids=array_map('strval',array_column($matches,'matchId'));
-            if(count($ids)!==count($matches)||count(array_unique($ids))!==count($ids)||array_diff($ids,$allowed)||count($this->removeRecent($j['record_key'],$matches,$now))!==count($matches))return false;
+            if(count($ids)!==count($matches)||count(array_unique($ids))!==count($ids)||array_diff($ids,$allowed)||count($this->removeRecent($j['record_key'],$matches,$now,$j['kind']))!==count($matches))return false;
             foreach($ids as $mid)$this->db->prepare('INSERT INTO pra_sender_matches(record_key,match_id,plan_id,attempted) VALUES(?,?,?,?) ON CONFLICT(record_key,match_id) DO UPDATE SET plan_id=excluded.plan_id,attempted=excluded.attempted')->execute([$j['record_key'],$mid,$id,$now]);
+            if($j['kind']==='critical')foreach($ids as $mid)$this->db->prepare('INSERT INTO pra_critical_attempts(record_key,match_id,plan_id,attempted) VALUES(?,?,?,?) ON CONFLICT(record_key,match_id) DO UPDATE SET plan_id=excluded.plan_id,attempted=excluded.attempted')->execute([$j['record_key'],$mid,$id,$now]);
             $this->db->prepare("UPDATE pra_sender_jobs SET state='sending',updated=? WHERE plan_id=? AND state='queued'")->execute([$now,$id]);
             $this->db->prepare('UPDATE pra_sender_clock SET last_attempt=? WHERE id=1')->execute([$now]);return true;
         });

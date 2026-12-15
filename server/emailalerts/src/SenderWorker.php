@@ -20,12 +20,13 @@ final class SenderWorker
         $sender=null;$status='probe_error';
         try{
             $root=VerificationWorker::publicRoot();if(!$root||!is_dir(Registry::privateRoot($root)))return false;
-            $sender=Registry::open($root)->sender();$controls=$sender->controls();
+            $registry=Registry::open($root);$sender=$registry->sender();$controls=$sender->controls();
             if(!$controls['critical']['enabled']&&!$controls['digest']['enabled']){$status='paused';return false;}
             $cfg=VerificationTransport::config($root);
             if(!$cfg){$status='smtp_unavailable';return false;}
-            sodium_memzero($cfg['password']);
+            $limit=$cfg['hourly_attempt_limit'];sodium_memzero($cfg['password']);
             $sender->refresh(time());$pending=$sender->next(time())!==null;
+            if($pending&&!$registry->capacity($root)->available(time(),$limit)){$status='capacity_limited';return false;}
             $status=$pending?'eligible_work':'idle_or_rate_limited';return $pending;
         }catch(\Throwable){return false;}
         finally{if($sender)try{$sender->monitor('probe',$status,time());}catch(\Throwable){}}
@@ -51,7 +52,7 @@ final class SenderWorker
     public static function maintenance(PDO $green,string $club,float $deadline):array
     {
         if($club!==Registry::CLUB||PHP_SAPI!=='cli')return ['status'=>'not_applicable'];
-        $job=null;$sender=null;$claimed=false;$accepted=false;$recipient=null;$cfg=null;$status='deferred';
+        $job=null;$sender=null;$claimed=false;$accepted=false;$recipient=null;$cfg=null;$capacity=null;$status='deferred';
         $result=static function(string $value)use(&$status):array{$status=$value;return ['status'=>$value];};
         try{
             if($deadline-microtime(true)<9.0)return $result('deferred');
@@ -62,15 +63,17 @@ final class SenderWorker
             if(!$job)return $result('paused_or_idle');
             $matches=self::revalidate($registry,$green,$job,$now,$deadline);
             if($matches===null)return $result('freshness_deferred');
-            $matches=$sender->removeRecent($job['record_key'],$matches,time());
+            $matches=$sender->removeRecent($job['record_key'],$matches,time(),$job['kind']);
             $id=(int)$job['plan_id'];
-            if(!$matches){$sender->cancel($id,'No qualifying matches remain, or recently attempted',time());return $result('no_current_matches');}
+            if(!$matches){$sender->cancel($id,$job['kind']==='critical'?'No qualifying matches remain, or recently called':'No qualifying matches remain',time());return $result('no_current_matches');}
             // Read only already cached club profile URLs, prior to claiming.
             $logos=MessageAssets::logos($matches,$green,null,$deadline-8.0);
             // Optional static CDN bytes, never profile refresh or API traffic.
             // Keep at least 7.5 seconds for the already bounded SMTP path.
             [$logos,$images]=MessageImages::prepare($root,$logos,min($deadline-7.5,microtime(true)+2.5));
             if($deadline-microtime(true)<7.0)return $result('budget_deferred');
+            $capacity=$registry->capacity($root);
+            if(!$capacity->reserve('recruitment',time(),$cfg['hourly_attempt_limit']))return $result('capacity_limited');
             if(!$sender->claim($id,$matches,time()))return $result('claim_deferred');
             $claimed=true;
             $recipient=$registry->recruitmentAddress($id,$job['record_key'],(int)$job['revision'],time());
@@ -93,10 +96,12 @@ final class SenderWorker
             VerificationTransport::sendRecruitment($cfg,$recipient,$message,$current,$deadline);
             $accepted=true;$sender->finish($id,true,time());
             return $result('smtp_accepted');
-        }catch(\Throwable){
+        }catch(\Throwable $e){
+            if($e instanceof SmtpQuotaException&&$capacity)try{$capacity->pause(time());}catch(\Throwable){}
             if($claimed&&$sender&&$job)try{$sender->finish((int)$job['plan_id'],$accepted,time());}catch(\Throwable){}
             return $result($claimed?'transport_not_confirmed':'deferred');
         }finally{
+            if($capacity)$capacity->release();
             if($sender)try{$sender->monitor('worker',$status,time());}catch(\Throwable){}
             if(is_string($recipient))sodium_memzero($recipient);
             if(isset($cfg['password']))sodium_memzero($cfg['password']);
