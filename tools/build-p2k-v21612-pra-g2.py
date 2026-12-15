@@ -5,7 +5,8 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 BASE="496b58473d59857b2bd28d5841690afbd75ddb4c"
 BASE_SHA="2e59d8ecc124a3fa38c15eb54c6f23462d9710e15232e9eb8ecb9df4b90fa6f9"
-OVERLAY=("server/team-points/bin/maintenance.php","api/emailalerts/index.php","server/emailalerts/src/DeliveryLane.php","server/emailalerts/bin/delivery.php","tools/pra-delivery-cron.py",)
+OVERLAY=("server/team-points/bin/maintenance.php","api/emailalerts/index.php","server/emailalerts/src/DeliveryLane.php","server/emailalerts/bin/delivery.php","tools/pra-delivery-cron.py","server/emailalerts/src/Registry.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/VerificationTransport.php","assets/css/emailalerts.css","assets/js/pages/emailalerts-reconnect.js","assets/js/admin/admin-shell.js")
+RECOVERY_OVERLAY=(".htaccess","PublicRouter.php","PreviewRouter.php")
 def sha(b):return hashlib.sha256(b).hexdigest()
 def main():
     source=Path(sys.argv[1])
@@ -30,6 +31,10 @@ def main():
             (paths if manifest=="CANDIDATE_PAYLOAD.sha256" else recovery).add(path)
     assert not set(OVERLAY)&recovery
     for p in OVERLAY:files["payload/"+p]=(ROOT/p).read_bytes();paths.add(p)
+    assert not set(RECOVERY_OVERLAY)&paths
+    for p in RECOVERY_OVERLAY:files["payload/"+p]=(ROOT/p).read_bytes();recovery.add(p)
+    assert len(recovery)==7
+    files["RECOVERY_PLANE.sha256"]="".join(sha(files["payload/"+p])+"  ./"+p+"\n" for p in sorted(recovery)).encode()
     key=f"p2k-2.16.12-{head[:12]}-{sha((head+'|pra-g2').encode())[:16]}"
     ui=files["payload/ui-v2.html"];assert old["cache_key"].encode() in ui
     ui=ui.replace(old["cache_key"].encode(),key.encode())
@@ -63,5 +68,5 @@ def main():
         for path,data in sorted(files.items()):z.writestr(label+"/"+path,data)
     with zipfile.ZipFile(archive) as z:assert z.testzip() is None
     (out/"SHA256SUMS").write_text(sha(archive.read_bytes())+"  "+archive.name+"\n")
-    print("PACKAGE",archive.name,"SHA256",sha(archive.read_bytes()),"payload files",len(paths),flush=True)
+    print("PACKAGE",archive.name,"SHA256",sha(archive.read_bytes()),"payload files",len(paths),"recovery files",len(recovery),flush=True)
 if __name__=="__main__":main()

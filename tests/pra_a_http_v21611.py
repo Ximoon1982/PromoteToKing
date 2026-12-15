@@ -74,21 +74,24 @@ class GreenConfig{
 '''
 with tempfile.TemporaryDirectory() as tmp:
     web=Path(tmp)/"web";web.mkdir()
-    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/DeliveryStore.php","server/emailalerts/src/SenderStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MessageAssets.php","server/emailalerts/src/MessageImages.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/css/emailalerts.css"]:
+    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/SmtpCapacity.php","server/emailalerts/src/DeliveryLane.php","server/emailalerts/src/VerificationWorker.php","server/emailalerts/src/DeliveryStore.php","server/emailalerts/src/SenderStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MessageAssets.php","server/emailalerts/src/MessageImages.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/css/emailalerts.css"]:
         dst=web/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     boot=web/"server/team-points/src/bootstrap.php";boot.parent.mkdir(parents=True);boot.write_text(bootstrap)
     green=web/"server/team-points-green/src/GreenConfig.php";green.parent.mkdir(parents=True,exist_ok=True);green.write_text(green_config)
     with socket.socket() as sock:sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
-    proc=subprocess.Popen(["php","-S",f"127.0.0.1:{port}","-t",str(web)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env={**os.environ,"P2K_PUBLIC_ROOT":str(web)})
+    # Use the actual public router path helper for the alias, while retaining isolated OAuth/Green.
+    router=web/"fixture-router.php"
+    router.write_text("<?php define('P2K_PUBLIC_ROUTER_HELPER_ONLY',true); require "+repr(str(ROOT/"PublicRouter.php"))+"; $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH); if(in_array($path,['/emailalerts','/emailalerts/'],true)){require __DIR__.'/'.p2k_public_relative_path($path);return true;} return false;")
+    proc=subprocess.Popen(["php","-S",f"127.0.0.1:{port}","-t",str(web),str(router)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env={**os.environ,"P2K_PUBLIC_ROOT":str(web)})
     base=f"http://127.0.0.1:{port}/api/emailalerts/"
-    def req(user="",admin="",query="",data=None,preview=False,origin="http://fixture",green_down=False,left=False,renamed=False,stale=False):
+    def req(user="",admin="",query="",data=None,preview=False,origin="http://fixture",green_down=False,left=False,renamed=False,stale=False,short=False):
         h={"X-Fixture-User":user,"X-Fixture-Admin":admin,"Origin":origin}
         if green_down:h["X-Fixture-Green-Down"]="1"
         if left:h["X-Fixture-Left"]="1"
         if renamed:h["X-Fixture-Renamed"]="1"
         if stale:h["X-Fixture-Stale"]="1"
         if preview:h["X-Fixture-Preview"]="1"
-        request=urllib.request.Request(base+query,data=None if data is None else urllib.parse.urlencode(data,doseq=True).encode(),headers=h)
+        request=urllib.request.Request((base.replace('/api/emailalerts/','/emailalerts/') if short else base)+query,data=None if data is None else urllib.parse.urlencode(data,doseq=True).encode(),headers=h)
         try:
             with urllib.request.urlopen(request,timeout=10) as r:return r.status,r.read().decode()
         except urllib.error.HTTPError as e:return e.code,e.read().decode()
@@ -97,6 +100,10 @@ with tempfile.TemporaryDirectory() as tmp:
             try:req();break
             except OSError:time.sleep(.1)
         assert req()[0]==401
+        status,body=req(short=True)
+        assert status==401 and 'return=%2Femailalerts%2F' in body
+        assert req('admin','admin','?pra_admin=1',preview=True,short=True)[0]==200
+        assert req('admin','admin','?pra_admin=1',{'csrf':'fixture-csrf','admin_csrf':'fixture-admin-csrf','action':'initialize'},True,short=True)[0]==403
         assert "Save subscription preferences" not in req()[1]
         assert req(query="?name=admin&oauth=1")[0]==401
         assert req("alpha","admin","?admin=1")[0]==403
@@ -144,7 +151,10 @@ with tempfile.TemporaryDirectory() as tmp:
         token=subprocess.check_output(["php","-r",token_seed,str(web)],text=True)
         st,body=req("beta",data={"csrf":"fixture-csrf","action":"confirm_verification","verification_code":token})
         assert st==200 and "Verified — configure notifications" in body and "Save subscription preferences" in body
-        assert req("beta",data={**data,"revision":"2","email":""})[0]==200
+        assert req("beta",data={**data,"revision":"2","email":""},short=True)[0]==200
+        assert 'Status: <strong>Active' in req("beta",short=True)[1]
+        assert req("beta",data={**data,"revision":"3","csrf":"wrong"},short=True)[0]==403
+        assert req("beta",data={**data,"revision":"3"},origin="http://evil",short=True)[0]==403
         assert "Status: <strong>Active" in req("beta")[1]
         # Stage a synthetic current, completed digest for the real active fixture.
         # Neither the planning preview nor the held queue can send anything.

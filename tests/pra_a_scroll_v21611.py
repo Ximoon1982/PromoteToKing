@@ -21,7 +21,7 @@ parent="""<!doctype html><meta name="viewport" content="width=device-width,initi
 <script>window.P2K_REAL_OAUTH_READY=Promise.resolve(null);P2K_DASHBOARD_MODULES.dashboardBootstrap.create(new Proxy({state:{view:"admin"},byId:id=>document.getElementById(id)||document.createElement("button")},{get:(target,key)=>target[key]||(()=>{})}));</script>"""
 with tempfile.TemporaryDirectory() as tmp:
     web=Path(tmp)/"web";web.mkdir()
-    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/DeliveryStore.php","server/emailalerts/src/SenderStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MessageAssets.php","server/emailalerts/src/MessageImages.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","assets/js/pages/emailalerts-pagination.js","assets/js/shared/match-lineup-model.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/js/pages/emailalerts-timezone.js","assets/css/emailalerts.css","assets/js/pages/emailalerts-frame.js","assets/css/site.css","assets/css/dashboard-v2.css","assets/js/dashboard/dashboard-bootstrap.js","assets/images/p2k-logo.jpg"]:
+    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/SmtpCapacity.php","server/emailalerts/src/DeliveryLane.php","server/emailalerts/src/VerificationWorker.php","server/emailalerts/src/DeliveryStore.php","server/emailalerts/src/SenderStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MessageAssets.php","server/emailalerts/src/MessageImages.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","assets/js/pages/emailalerts-pagination.js","assets/js/shared/match-lineup-model.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/js/pages/emailalerts-timezone.js","assets/css/emailalerts.css","assets/js/pages/emailalerts-frame.js","assets/css/site.css","assets/css/dashboard-v2.css","assets/js/dashboard/dashboard-bootstrap.js","assets/images/p2k-logo.jpg"]:
         dst=web/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     boot=web/"server/team-points/src/bootstrap.php";boot.parent.mkdir(parents=True);boot.write_text(bootstrap)
     green=web/"server/team-points-green/src/GreenConfig.php";green.parent.mkdir(parents=True,exist_ok=True);green.write_text(green_config)
@@ -52,7 +52,10 @@ with tempfile.TemporaryDirectory() as tmp:
     for($i=1;$i<=23;$i++)$s->planning()->begin('digest_preview',[],'','admin',time());'''
     subprocess.check_call(["php","-r",seed,str(web)])
     with socket.socket() as sock:sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
-    proc=subprocess.Popen(["php","-S",f"127.0.0.1:{port}","-t",str(web)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env={**os.environ,"P2K_PUBLIC_ROOT":str(web)})
+    # Use the actual public router path helper for the alias, while retaining isolated OAuth/Green.
+    router=web/"fixture-router.php"
+    router.write_text("<?php define('P2K_PUBLIC_ROUTER_HELPER_ONLY',true); require "+repr(str(ROOT/"PublicRouter.php"))+"; $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH); if(in_array($path,['/emailalerts','/emailalerts/'],true)){require __DIR__.'/'.p2k_public_relative_path($path);return true;} return false;")
+    proc=subprocess.Popen(["php","-S",f"127.0.0.1:{port}","-t",str(web),str(router)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env={**os.environ,"P2K_PUBLIC_ROOT":str(web)})
     origin=f"http://127.0.0.1:{port}"
     try:
         for i in range(50):
@@ -66,7 +69,7 @@ with tempfile.TemporaryDirectory() as tmp:
             f=route.frame_locator("iframe")
             f.get_by_role("heading",name="Recruitment Alerts — Administration").wait_for()
             target=route.locator("iframe").get_attribute("src")
-            assert "pra_admin=1" in target and "embedded=1" in target and "active=1" in target,target
+            assert "/emailalerts/" in target and "pra_admin=1" in target and "embedded=1" in target and "active=1" in target,target
             assert "&admin=1" not in target,target
             assert "pra_admin=1" in route.locator("#adminShellDetailStandalone").get_attribute("href")
             route.close()
@@ -226,7 +229,7 @@ with tempfile.TemporaryDirectory() as tmp:
             wrong.close()
             # A signed-in link performs the real same-origin confirmation POST without a second click.
             member=b.new_page(extra_http_headers={"X-Fixture-User":"alpha"})
-            member.goto(origin+"/api/emailalerts/?verify=1#verify="+alpha_token)
+            member.goto(origin+"/emailalerts/?verify=1#verify="+alpha_token)
             member.get_by_text("Email address verified. Configure your notification preferences to qualify for recruitment delivery.",exact=True).wait_for()
             member.get_by_text("Status: Verified — configure notifications",exact=True).wait_for()
             assert alpha_token not in member.url
@@ -234,8 +237,11 @@ with tempfile.TemporaryDirectory() as tmp:
                 member.set_viewport_size({"width":width,"height":680})
                 member.get_by_role("button",name="Save subscription preferences").wait_for()
                 member.evaluate("scrollTo(0,0)")
-                member.mouse.move(width//2,500);member.mouse.wheel(0,1600)
-                member.wait_for_function("() => window.scrollY>100")
+                if width==390:
+                    member.mouse.move(width//2,500);member.mouse.wheel(0,1600)
+                    member.wait_for_function("() => window.scrollY>100")
+                else:
+                    assert member.evaluate("() => getComputedStyle(document.querySelector('.pra-pref-grid')).gridTemplateColumns.split(' ').length") == 2
                 save=member.get_by_role("button",name="Save subscription preferences")
                 save.scroll_into_view_if_needed();box=save.bounding_box()
                 assert save.is_enabled() and box and 0<=box["y"] and box["y"]+box["height"]<=681
@@ -243,6 +249,21 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert member.evaluate("() => document.documentElement.scrollWidth<=innerWidth+1")
             member.get_by_role("button",name="Save subscription preferences").click()
             member.get_by_text("Status: Active",exact=True).wait_for()
+            member.goto(origin+"/emailalerts/")
+            for width,height in ((1920,1080),(1366,768),(390,680)):
+                member.set_viewport_size({"width":width,"height":height})
+                member.get_by_role("button",name="Save subscription preferences").wait_for()
+                member.evaluate("scrollTo(0,0)")
+                dims=member.evaluate("() => ({height:document.documentElement.scrollHeight,width:document.documentElement.scrollWidth,cols:getComputedStyle(document.querySelector('.pra-pref-grid')).gridTemplateColumns.split(' ').length})")
+                assert dims["width"]<=width+1,dims
+                if width>=1366:
+                    assert dims["cols"]==2 and dims["height"]<=height+2,(width,height,dims)
+                    assert member.get_by_role("button",name="Save subscription preferences").is_visible()
+                    assert member.get_by_role("button",name="Unsubscribe and remove email").is_visible()
+                else:
+                    assert dims["cols"]==1,dims
+                    member.get_by_role("button",name="Unsubscribe and remove email").scroll_into_view_if_needed()
+                print(f"PASS G2 member viewport {width}x{height}: document {dims['width']}x{dims['height']}, columns={dims['cols']}")
             member.goto(origin+"/api/emailalerts/?verify=1#verify="+alpha_token)
             member.get_by_text("This link cannot be used with the current account",exact=False).wait_for()
             member.get_by_text("Status: Active",exact=True).wait_for()
@@ -258,7 +279,7 @@ with tempfile.TemporaryDirectory() as tmp:
             login.click()
             assert beta_token not in guest.url
             guest.set_extra_http_headers({"X-Fixture-User":"beta"})
-            guest.goto(origin+"/api/emailalerts/?verify=1&oauth_result=success")
+            guest.goto(origin+"/emailalerts/?verify=1&oauth_result=success")
             guest.get_by_text("Email address verified. Configure your notification preferences to qualify for recruitment delivery.",exact=True).wait_for()
             guest.get_by_text("Status: Verified — configure notifications",exact=True).wait_for()
             guest.get_by_role("button",name="Save subscription preferences").wait_for()
@@ -269,6 +290,8 @@ with tempfile.TemporaryDirectory() as tmp:
             $s=\P2K\EmailAlerts\Registry::open($argv[1]);echo $s->unsubscribeLink('@pid:101',$s->own('@pid:101')['revision']);'''
             link=subprocess.check_output(["php","-r",link_seed,str(web)],text=True)
             unsubscribe=b.new_page(extra_http_headers={"X-Fixture-Green-Down":"1"})
+            assert link.startswith("https://www.promotetoking.org/emailalerts/?unsubscribe=1#unsubscribe=")
+            # Old unsubscribe email remains operational, canonical POST submits the same token.
             unsubscribe.goto(origin+"/api/emailalerts/?unsubscribe=1#unsubscribe="+link[-64:])
             unsubscribe.get_by_role("button",name="Confirm unsubscribe").wait_for()
             unsubscribe.wait_for_function("() => document.querySelector('#praUnsubscribeCode').value.length===64 && !location.hash")

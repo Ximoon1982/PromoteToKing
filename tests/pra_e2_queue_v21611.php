@@ -10,6 +10,9 @@ $match=['matchId'=>'900','name'=>'Fixture match','reason'=>'Minimum lineup short
 $link='https://www.promotetoking.org/api/emailalerts/?unsubscribe=1#unsubscribe='.str_repeat('a',64);
 $render=MessageRenderer::render('daily','alpha',[$match],'',[],$link);
 mustQueue(str_contains($render['html'],$link)&&str_contains($render['text'],$link),'both formats have valid link');
+$canonical=str_replace('/api/emailalerts/','/emailalerts/',$link);
+$render=MessageRenderer::render('daily','alpha',[$match],'',[],$canonical);
+mustQueue(str_contains($render['html'],$canonical)&&str_contains($render['text'],$canonical)&&str_contains($render['text'],MessageRenderer::MANAGE),'canonical mail links and legacy compatibility');
 mustQueue(!str_contains(MessageRenderer::render('daily','alpha',[$match])['html'],'#unsubscribe='),'previews have no bearer');
 denyQueue(fn()=>MessageRenderer::render('daily','alpha',[$match],'',[],'https://evil.invalid/'),'foreign link denied');
 if(in_array('--pure',$argv,true)){echo "PASS queue renderer safe links and token-free previews\n";exit;}

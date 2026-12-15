@@ -22,7 +22,7 @@ foreach(['html','text'] as $k)checkE(str_contains($r[$k],'42% to 51%')&&str_cont
 $cfg=['host'=>'smtp.example.invalid','port'=>465,'security'=>'tls','username'=>'sender@example.invalid','password'=>'fake-fixture-only','from'=>'sender@example.invalid','verification_enabled'=>true];
 checkE(T::validate($cfg)['verification_enabled'],'TLS config');rejectE(fn()=>T::validate(array_replace($cfg,['port'=>25])),'no plaintext port');
 $token=str_repeat('a',64);$r=T::message('alpha',$token);$mime=T::mime($cfg['from'],'private@example.invalid',$r);
-checkE(str_contains($r['text'],'?verify=1#verify='.$token)&&str_contains($r['html'],'?verify=1#verify='.$token)&&str_contains($mime,'multipart/alternative'),'fragment code and MIME');
+checkE(str_contains($r['text'],'https://www.promotetoking.org/emailalerts/?verify=1#verify='.$token)&&str_contains($r['html'],'?verify=1#verify='.$token)&&str_contains($mime,'multipart/alternative'),'canonical fragment code and MIME');
 rejectE(fn()=>T::mime($cfg['from'],"x@example.invalid\r\nBcc: other@example.invalid",$r),'envelope injection');
 if(in_array('--pure',$argv,true)){echo "PASS E1 presentation and transport pure checks\n";exit;}
 $tmp=sys_get_temp_dir().'/pra-e1-'.bin2hex(random_bytes(6));mkdir($tmp,0700);mkdir($tmp.'/web',0700);
