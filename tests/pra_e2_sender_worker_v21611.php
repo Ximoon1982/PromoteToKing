@@ -95,6 +95,12 @@ if($action==='seed'){
 }
 $s=Registry::open($root);$g=new PDO('sqlite:'.$root.'/green.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
 $d=$s->sender();$data=json_decode(file_get_contents($root.'/fixture.json'),true);$now=time();
+if($action==='process_dedicated'){
+    require $app.'/server/emailalerts/src/DeliveryLane.php';
+    $r=\P2K\EmailAlerts\DeliveryLane::tick($root,static fn()=>$g,microtime(true)+15);
+    mustS($r['channel']==='recruitment','dedicated recruitment channel');
+    echo json_encode($r);exit;
+}
 if($action==='process'){echo json_encode(SenderWorker::maintenance($g,Registry::CLUB,microtime(true)+11));exit;}
 if($action==='assert_accept'){
     mustS($d->runState($data['first'])['state']==='accepted','real SMTP acceptance receipt');
@@ -142,6 +148,10 @@ if($action==='assert_failure'){
 }
 if($action==='assert_digest'){
     mustS($d->runState($data['digest'])['state']==='accepted','real scheduled digest accepted');
+    require $app.'/server/emailalerts/src/DeliveryLane.php';
+    $lane=\P2K\EmailAlerts\DeliveryLane::status($root,$now);
+    mustS($lane['active']&&$lane['channel']==='recruitment'&&$lane['result']==='smtp_accepted','dedicated heartbeat reflects real digest');
+    mustS(\P2K\EmailAlerts\DeliveryLane::acquire($root,false,$now)===null,'healthy dedicated heartbeat excludes maintenance');
     $recent=$d->recentAttempts(SenderStore::PILOT,$now);
     mustS($recent[900]['attempted']===$data['critical_attempt']&&!isset($recent[903]),'digest does not overwrite prior critical reservation or suppress a new critical call');
     mustS(count($d->removeRecent(SenderStore::PILOT,[['matchId'=>'900'],['matchId'=>'903']],$now,'digest'))===2,'next digest can retain all relevant matches');

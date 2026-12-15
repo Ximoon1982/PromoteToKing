@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as d:
     Path(ext).write_text('subjectAltName=DNS:'+HOST+'\nextendedKeyUsage=serverAuth\n')
     openssl('x509','-req','-in',csr,'-CA',ca,'-CAkey',key,'-CAcreateserial','-days','1','-extfile',ext,'-out',cert)
     tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.minimum_version=ssl.TLSVersion.TLSv1_2;tls.load_cert_chain(cert,skey)
-    def run(mode,trust=True,current=True,worker_root=None,sender_root=None,expected_match=None,lose_ack=False,expected_recipient='member@example.invalid',expected_digest=False):
+    def run(mode,trust=True,current=True,worker_root=None,sender_root=None,expected_match=None,lose_ack=False,expected_recipient='member@example.invalid',expected_digest=False,dedicated=False):
         port=465 if mode=='tls' else 587
         listener=socket.socket();listener.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);listener.bind(('127.0.0.1',port));listener.listen(1);listener.settimeout(8)
         transcript=[];fail=[]
@@ -75,9 +75,9 @@ with tempfile.TemporaryDirectory() as d:
         worker=threading.Thread(target=server,daemon=True);worker.start()
         args=['php']+(['-d','openssl.cafile='+ca] if trust else [])+['-r',PHP,str(ROOT),str(port),mode,'yes' if current else 'no']
         if worker_root:
-            args=['php']+(['-d','openssl.cafile='+ca] if trust else [])+[str(ROOT/'tests/pra_e2_verification_worker_v21611.php'),str(worker_root),'process']
+            args=['php']+(['-d','openssl.cafile='+ca] if trust else [])+[str(ROOT/'tests/pra_e2_verification_worker_v21611.php'),str(worker_root),'process_dedicated' if dedicated else 'process']
         if sender_root:
-            args=['php','-d','openssl.cafile='+ca,str(ROOT/'tests/pra_e2_sender_worker_v21611.php'),str(sender_root),'process']
+            args=['php','-d','openssl.cafile='+ca,str(ROOT/'tests/pra_e2_sender_worker_v21611.php'),str(sender_root),'process_dedicated' if dedicated else 'process']
         result=subprocess.run(args,capture_output=True,timeout=25);worker.join(10)
         assert not worker.is_alive() and not fail,(mode,trust,current,fail)
         if sender_root:
@@ -93,7 +93,7 @@ with tempfile.TemporaryDirectory() as d:
     physical=Path(d)/'physical';physical.mkdir()
     control=physical/'runtime/release-control'
     app=control/'runtime-trees/fixture/app'
-    for name in ('Registry.php','Identity.php','VerificationTransport.php','VerificationWorker.php','SmtpCapacity.php'):
+    for name in ('Registry.php','Identity.php','VerificationTransport.php','VerificationWorker.php','SmtpCapacity.php','DeliveryLane.php'):
         rel=Path('server/emailalerts/src')/name
         dst=app/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     (control/'state.json').write_text(json.dumps({'mode':'slots','public_release':'fixture'}))
@@ -102,7 +102,7 @@ with tempfile.TemporaryDirectory() as d:
     def fixture(action):
         subprocess.run(['php',str(ROOT/'tests/pra_e2_verification_worker_v21611.php'),str(physical),action],check=True,timeout=25)
     fixture('seed')
-    run('tls',worker_root=physical)
+    run('tls',worker_root=physical,dedicated=True)
     fixture('assert_accept')
     run('tls',trust=False,worker_root=physical)
     fixture('assert_failure')
@@ -112,7 +112,7 @@ with tempfile.TemporaryDirectory() as d:
     physical2=Path(d)/'physical-sender';physical2.mkdir()
     control2=physical2/'runtime/release-control'
     app2=control2/'runtime-trees/fixture/app'
-    for name in ('Registry.php','Identity.php','VerificationTransport.php','VerificationWorker.php','SmtpCapacity.php','SenderWorker.php','SenderStore.php','Planner.php','PlanningStore.php','DeliveryStore.php','Simulation.php','MemberReason.php','MessageRenderer.php','MessageAssets.php','MessageImages.php'):
+    for name in ('Registry.php','Identity.php','VerificationTransport.php','VerificationWorker.php','SmtpCapacity.php','DeliveryLane.php','SenderWorker.php','SenderStore.php','Planner.php','PlanningStore.php','DeliveryStore.php','Simulation.php','MemberReason.php','MessageRenderer.php','MessageAssets.php','MessageImages.php'):
         rel=Path('server/emailalerts/src')/name
         dst=app2/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     for rel in ('server/widgets/src/RecruitmentNeed.php','server/widgets/src/RecruitmentRadarGreenReadService.php','server/team-points-green/src/RegistrationRoster.php','server/team-points/src/Repository.php'):
@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory() as d:
     sender_fixture('assert_accept')
     run('tls',sender_root=physical2,expected_match=902,lose_ack=True)
     sender_fixture('assert_failure')
-    run('tls',sender_root=physical2,expected_match=[900,903],expected_digest=True)
+    run('tls',sender_root=physical2,expected_match=[900,903],expected_digest=True,dedicated=True)
     sender_fixture('assert_digest')
     sender_fixture('seed_production')
     run('tls',sender_root=physical2,expected_match=901,expected_recipient='other@example.invalid')

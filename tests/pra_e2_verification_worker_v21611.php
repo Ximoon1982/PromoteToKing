@@ -42,6 +42,12 @@ if($action==='seed'){
     echo "PASS worker default pause, private control, pagination, promoted runtime, budget and stale roster\n";exit;
 }
 $s=Registry::open($root);$green=new PDO('sqlite:'.$root.'/green.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+if($action==='process_dedicated'){
+    require $app.'/server/emailalerts/src/DeliveryLane.php';
+    $r=\P2K\EmailAlerts\DeliveryLane::tick($root,static fn()=>$green,microtime(true)+15);
+    must($r['channel']==='verification','dedicated verification channel');
+    echo json_encode($r);exit;
+}
 if($action==='process'){
     $r=VerificationWorker::maintenance($green,Registry::CLUB,microtime(true)+11);
     echo json_encode($r);exit;

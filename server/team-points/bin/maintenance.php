@@ -108,21 +108,29 @@ try{
     // Reserve a bounded SMTP window only when automatic verification is enabled,
     // a queued/expired request exists, and both normal lanes still have a budget.
     // Fair-play and LPPM priorities above remain unchanged.
-    $verificationReserved=false;$recruitmentReserved=false;$laneHardDeadline=$hardDeadline;
+    $verificationReserved=false;$recruitmentReserved=false;$laneHardDeadline=$hardDeadline;$deliveryLane=null;
     $out['verification_transport']=['status'=>'paused_or_idle'];$out['recruitment_transport']=['status'=>'paused_or_idle'];
     if($club==='promote-to-king'&&$hardDeadline-microtime(true)>=30.0){
         try{
             require_once dirname(__DIR__,2).'/emailalerts/src/VerificationWorker.php';
-            if(\P2K\EmailAlerts\VerificationWorker::pending($club)){
-                $verificationReserved=true;$laneHardDeadline=$hardDeadline-\P2K\EmailAlerts\VerificationWorker::BUDGET;
-            }else{
-                require_once dirname(__DIR__,2).'/emailalerts/src/SenderWorker.php';
-                if(\P2K\EmailAlerts\SenderWorker::pending($club)){
-                    $recruitmentReserved=true;$laneHardDeadline=$hardDeadline-\P2K\EmailAlerts\SenderWorker::BUDGET;
+            require_once dirname(__DIR__,2).'/emailalerts/src/DeliveryLane.php';
+            $deliveryRoot=\P2K\EmailAlerts\VerificationWorker::publicRoot();
+            if($deliveryRoot)$deliveryLane=\P2K\EmailAlerts\DeliveryLane::acquire($deliveryRoot,false,time());
+            if($deliveryLane){
+                if(\P2K\EmailAlerts\VerificationWorker::pending($club)){
+                    $verificationReserved=true;$laneHardDeadline=$hardDeadline-\P2K\EmailAlerts\VerificationWorker::BUDGET;
+                }else{
+                    require_once dirname(__DIR__,2).'/emailalerts/src/SenderWorker.php';
+                    if(\P2K\EmailAlerts\SenderWorker::pending($club)){
+                        $recruitmentReserved=true;$laneHardDeadline=$hardDeadline-\P2K\EmailAlerts\SenderWorker::BUDGET;
+                    }
                 }
+            }elseif($deliveryRoot){
+                $out['verification_transport']=$out['recruitment_transport']=['status'=>'dedicated_or_busy'];
             }
         }catch(Throwable){$out['verification_transport']=['status'=>'deferred'];}
     }
+    if(!$verificationReserved&&!$recruitmentReserved&&$deliveryLane){$deliveryLane->release();$deliveryLane=null;}
     foreach($order as $index=>$lane){
         $lanesLeft=count($order)-$index;
         $remaining=max(0.0,$laneHardDeadline-microtime(true)-2.0);
@@ -160,6 +168,7 @@ try{
         }catch(Throwable){$out['recruitment_transport']=['status'=>'deferred'];}
         finally{try{$core->exec('SET SESSION max_statement_time=0');}catch(Throwable){}}
     }
+    if($deliveryLane){$deliveryLane->release();$deliveryLane=null;}
     // PRA-C: planning-only bounded slice in the existing active-release
     // worker. Preserve all earlier maintenance priorities; no extra CRON.
     if($club==='promote-to-king'&&microtime(true)+2.0<$hardDeadline){
