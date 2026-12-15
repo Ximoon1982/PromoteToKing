@@ -257,6 +257,8 @@ with tempfile.TemporaryDirectory() as tmp:
                 dims=member.evaluate("() => ({height:document.documentElement.scrollHeight,width:document.documentElement.scrollWidth,cols:getComputedStyle(document.querySelector('.pra-pref-grid')).gridTemplateColumns.split(' ').length})")
                 assert dims["width"]<=width+1,dims
                 if width>=1366:
+                    print("G2 desktop geometry:",member.evaluate("() => Array.from(document.querySelectorAll('main, main>header, main>h1, main>p, main>form, .pra-preferences, .pra-pref-grid, .pra-pref-column, .pra-preference-actions, main>details, main>section')).map(x=>[x.tagName,x.className,Math.round(x.getBoundingClientRect().height)])"),flush=True)
+                if width>=1366:
                     assert dims["cols"]==2 and dims["height"]<=height+2,(width,height,dims)
                     assert member.get_by_role("button",name="Save subscription preferences").is_visible()
                     assert member.get_by_role("button",name="Unsubscribe and remove email").is_visible()

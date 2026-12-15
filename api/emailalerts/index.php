@@ -39,7 +39,7 @@ function adminPager(array $listing,string $name,string $label,string $anchor,arr
     echo '</nav>';
 }
 function pageStart(string $title,bool $compact=false):void{
-    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.12-pra-g2"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script></head><body><main'.($compact?' class="pra-member"':'').'><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.12-pra-g2-compact"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script></head><body><main'.($compact?' class="pra-member"':'').'><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
 }
 function finish():never{echo '</main></body></html>';exit;}
 function notice(string $message,int $status=200):never{http_response_code($status);pageStart('Personal Recruitment Alerts');echo '<p class="notice">'.h($message).'</p><p><a href="/">Return to dashboard</a></p>';finish();}
@@ -121,7 +121,7 @@ try{
                 http_response_code($e->httpStatus);
                 pageStart('Recruitment Alerts — Administration');
                 echo '<p class="notice">A separate secured administrator session is required. Reconnect using your current Chess.com login.</p>';
-                echo '<p><button id="praReconnect" type="button">Reconnect administrator session</button></p><p id="praReconnectStatus" role="status"></p><script defer src="/assets/js/pages/emailalerts-reconnect.js?v=2.16.11-pra-a3"></script>';
+                echo '<p><button id="praReconnect" type="button">Reconnect administrator session</button></p><p id="praReconnectStatus" role="status"></p><script defer src="/assets/js/pages/emailalerts-reconnect.js?v=2.16.12-pra-g2"></script>';
                 echo '<p><a target="_top" href="/ui-v2.html?ui=v3&amp;view=admin&amp;adminCategory=members&amp;adminDetail=email-alerts">Return to Administration</a></p>';
                 finish();
             }
@@ -528,9 +528,9 @@ SHELL
     if($verified){
     if($own['status']==='verified_unconfigured')echo '<p class="notice">Email address verified. Save your notification preferences to complete registration.</p>';
     echo '<form method="post" action="/emailalerts/" autocomplete="off">';formToken($csrf);
-    echo '<input type="hidden" name="revision" value="'.h($own['revision']).'"><fieldset class="pra-preferences"'.($canSave?'':' disabled').'><legend>Notification preferences</legend><div class="pra-pref-grid"><div class="pra-pref-column"><h2>Reporting frequency</h2>';
+    echo '<input type="hidden" name="revision" value="'.h($own['revision']).'"><fieldset class="pra-preferences"'.($canSave?'':' disabled').'><legend>Notification preferences</legend><div class="pra-pref-grid"><div class="pra-pref-column"><h2>Reporting frequency</h2><div class="pra-frequency-choices">';
     foreach(['daily'=>'Daily digest','weekly'=>'Weekly digest','critical'=>'Administrator-triggered critical calls only'] as $v=>$label)radio('frequency',$v,$label,$p['frequency']);
-    check('critical','1','Also receive administrator-triggered critical calls with daily or weekly digests',$p['critical']);
+    echo '</div>';check('critical','1','Also receive administrator-triggered critical calls with daily or weekly digests',$p['critical']);
     echo '<h2>Match categories</h2><div class="pra-inline-choices">';
     foreach(['league'=>'League only','all'=>'League and friendly','friendly'=>'Friendly only'] as $v=>$label)radio('category',$v,$label,$p['category']);
     echo '</div><h2>Chess variants</h2><div class="pra-inline-choices">';check('variants[]','standard','Standard',in_array('standard',$p['variants'],true));check('variants[]','chess960','Chess960',in_array('chess960',$p['variants'],true));
