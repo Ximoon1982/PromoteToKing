@@ -5,7 +5,9 @@ require_once dirname(__DIR__,2).'/server/emailalerts/src/Registry.php';
 require_once dirname(__DIR__,2).'/server/team-points-green/src/GreenConfig.php';
 require_once dirname(__DIR__,2).'/server/emailalerts/src/Identity.php';
 require_once dirname(__DIR__,2).'/server/emailalerts/src/Simulation.php';
-use P2K\EmailAlerts\{Registry,Identity,Simulation};
+require_once dirname(__DIR__,2).'/server/emailalerts/src/Planner.php';
+require_once dirname(__DIR__,2).'/server/emailalerts/src/PlanningAdmin.php';
+use P2K\EmailAlerts\{Registry,Identity,Simulation,Planner,PlanningAdmin};
 use P2K\TeamPoints\{ApiException,Auth,OAuthSession,PreviewIsolation};
 use P2K\Green\GreenConfig;
 header('Content-Type: text/html; charset=utf-8');
@@ -17,7 +19,7 @@ ini_set('display_errors','0');
 function h(mixed $v):string{return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
 function url(array $q=[]):string{return '/api/emailalerts/'.($q?'?'.http_build_query($q,'','&',PHP_QUERY_RFC3986):'');}
 function pageStart(string $title):void{
-    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.11-pra-b2"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script></head><body><main><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.11-pra-c"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script></head><body><main><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
 }
 function finish():never{echo '</main></body></html>';exit;}
 function notice(string $message,int $status=200):never{http_response_code($status);pageStart('Personal Recruitment Alerts');echo '<p class="notice">'.h($message).'</p><p><a href="/">Return to dashboard</a></p>';finish();}
@@ -120,7 +122,7 @@ try{
             echo '<button class="secondary" name="action" value="unsubscribe">Unsubscribe and remove email</button></form>';finish();
         }
     }
-    $simulation=null;$reconcileResult=null;
+    $simulation=null;$reconcileResult=null;$planRunId=max(0,(int)($_GET['plan_run']??0));
     if($post){
         try{
             $action=$_POST['action']??'';
@@ -136,6 +138,27 @@ try{
                     if(!$row)throw new InvalidArgumentException('Subscriber not found.');
                     $simulation=Simulation::run($row,GreenConfig::core());
                     $message='Simulation complete. No emails generated or sent.';
+                }elseif($store&&is_string($action)&&in_array($action,['plan_automatic','plan_start','plan_step','plan_approve','plan_review','plan_cancel'],true)){
+                    $ledger=$store->planning();$now=time();
+                    if($action==='plan_automatic'){$ledger->setAutomatic(($_POST['enabled']??'')==='1',$user,$now);$message='Automatic planning settings saved. Delivery remains disabled.';}
+                    else{
+                        $planRunId=max(0,(int)($_POST['run_id']??0));
+                        if($action==='plan_cancel'){$ledger->cancel($planRunId,$user,$now);$message='Planning run cancelled. No emails sent.';}
+                        else{
+                            $planner=new Planner($store,GreenConfig::core());
+                            if($action==='plan_start'){
+                                $kind=is_string($_POST['kind']??null)?$_POST['kind']:'';
+                                $ids=is_array($_POST['matches']??null)?$_POST['matches']:[];
+                                $note=is_string($_POST['campaign_message']??null)?$_POST['campaign_message']:'';
+                                $planRunId=$planner->start($kind,$ids,$note,$user,$now);
+                            }elseif($action==='plan_approve'){
+                                if(($_POST['confirm_plan']??'')!=='1')throw new InvalidArgumentException('Explicit approval is required.');
+                                $ledger->approve($planRunId,$user,$now);
+                            }elseif($action==='plan_review')$ledger->startReview($planRunId,$user,$now);
+                            $run=$planner->step($planRunId,$now,microtime(true)+5.0);
+                            $message='Planning run #'.$planRunId.' · '.str_replace('_',' ',$run['status']).'. No emails generated or sent.';
+                        }
+                    }
                 }else throw new InvalidArgumentException('Unknown administrative action or storage unavailable.');
                 $diag=Registry::diagnostics($webRoot);
             }else{
@@ -153,7 +176,7 @@ try{
         echo '<p><a href="'.h(url()).'">Member subscription page</a> · <a href="/?ui=v3&amp;page=administration">Return to Administration</a></p>';
         if($preview)echo '<p class="notice">Candidate preview: isolated read-only display. Production registry and key are not accessed.</p>';
         if($message!=='')echo '<p class="notice" role="status">'.h($message).'</p>';
-        echo '<section><h2>Service status</h2><dl><dt>Private storage</dt><dd>'.($diag['storage_ready']?'Ready':'Not initialized').'</dd><dt>PDO SQLite</dt><dd>'.($diag['sqlite']?'Available':'Unavailable').'</dd><dt>Sodium encryption</dt><dd>'.($diag['sodium']?'Available':'Unavailable').'</dd><dt>Enrollment</dt><dd>'.($diag['enrollment_enabled']?'Open':'Paused').'</dd><dt>Email delivery</dt><dd>Disabled — PRA-B3 simulation only</dd></dl>';
+        echo '<section><h2>Service status</h2><dl><dt>Private storage</dt><dd>'.($diag['storage_ready']?'Ready':'Not initialized').'</dd><dt>PDO SQLite</dt><dd>'.($diag['sqlite']?'Available':'Unavailable').'</dd><dt>Sodium encryption</dt><dd>'.($diag['sodium']?'Available':'Unavailable').'</dd><dt>Enrollment</dt><dd>'.($diag['enrollment_enabled']?'Open':'Paused').'</dd><dt>Email delivery</dt><dd>Disabled — PRA-C planning only</dd></dl>';
         if(!$preview){
             if(!$store){
                 echo '<p>Initialize private storage outside the public web root. The encryption key is generated on the host and never shown.</p>';
@@ -165,7 +188,9 @@ try{
                 echo '<input type="hidden" name="enabled" value="'.($diag['enrollment_enabled']?'0':'1').'"><button name="action" value="enrollment">'.($diag['enrollment_enabled']?'Pause enrollment':'Open pilot enrollment').'</button></form><p>Opening enrollment saves consent and preferences only. Verification and delivery are not implemented yet.</p>';
             }
         }
-        echo '</section><section><h2>Subscriber registry</h2><p>No email addresses, ciphertext, keys or address hashes are exposed by this interface.</p>';
+        echo '</section>';
+        if($store&&!$preview)PlanningAdmin::render($store,$csrf,$adminCsrf,$planRunId?:null);
+        echo '<section><h2>Subscriber registry</h2><p>No email addresses, ciphertext, keys or address hashes are exposed by this interface.</p>';
         if(!$store){echo '<p>No registry data available.</p></section>';finish();}
         $counts=$store->counts();
         echo '<p>Suspended (membership): '.h($counts['suspended_membership']).'</p>';

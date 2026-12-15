@@ -9,3 +9,8 @@ html{overflow-y:auto}main{overflow-wrap:anywhere}
 .pra-diagnostics .scroll{margin-top:12px}
 .pra-comparison{min-width:760px}.pra-comparison td:first-child{min-width:180px}.pra-comparison td:nth-child(3){min-width:180px}
 @media(max-width:500px){.pra-simulation-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* PRA-C planning is scrollable and readable in the existing admin iframe. */
+.pra-plan-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;margin:8px 0}
+.pra-plan-actions form{max-width:100%;margin:0}.pra-plan-actions form:has(input[type=checkbox]){flex:1 1 100%}
+textarea[name=campaign_message]{box-sizing:border-box;display:block;width:100%;margin:6px 0;padding:10px;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--border);border-radius:8px;resize:vertical}

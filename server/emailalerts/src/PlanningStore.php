@@ -14,6 +14,10 @@ final class PlanningStore
     public function __construct(PDO $db)
     {
         $this->db=$db;
+        // Already initialized registries should not take a write lock for
+        // every status read or paused maintenance invocation.
+        $ready=(int)$db->query("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('pra_plan_settings','pra_runs','pra_plans','pra_plan_events','pra_cancel_changed_subscription')")->fetchColumn()===5;
+        if($ready&&$db->query("SELECT 1 FROM pra_plan_settings WHERE club='promote-to-king'")->fetchColumn()!==false)return;
         // Additive and idempotent. Shared transaction/trigger with registry.
         $this->write(function(){
             $this->db->exec("CREATE TABLE IF NOT EXISTS pra_plan_settings (club TEXT PRIMARY KEY,automatic INTEGER NOT NULL DEFAULT 0);
@@ -30,7 +34,7 @@ final class PlanningStore
             $this->db->prepare('INSERT OR IGNORE INTO pra_plan_settings(club,automatic) VALUES (?,0)')->execute([Registry::CLUB]);
         });
     }
-    public function write(callable $fn):mixed
+    private function write(callable $fn):mixed
     {
         $old=umask(0077);
         try{
@@ -99,6 +103,17 @@ final class PlanningStore
             if($done)$this->event($run,$r['actor'],$state,$now);
             return true;
         });
+    }
+    /** Existing run resumes even if the last slice was interrupted.
+     * Avoid creating empty scan histories every five minutes.
+     */
+    public function scheduledRun(int $now):?int
+    {
+        $id=$this->db->query("SELECT id FROM pra_runs WHERE kind='digest' AND status='building' ORDER BY id DESC LIMIT 1")->fetchColumn();
+        if($id!==false)return (int)$id;
+        $last=$this->db->query("SELECT MAX(updated) FROM pra_runs WHERE kind='digest' AND status='completed'")->fetchColumn();
+        if($last!==null&&$last!==false&&(int)$last>$now-900)return null;
+        return $this->begin('digest',[],'','scheduler',$now);
     }
     public function hasSlot(string $key):bool
     {
@@ -178,7 +193,8 @@ final class PlanningStore
     public function maintain(int $now):void
     {
         $this->write(function()use($now){
-            $this->db->prepare("UPDATE pra_plans SET status='cancelled',reason='Planning record expired',updated=? WHERE id IN (SELECT id FROM pra_plans WHERE created<? AND status IN ('candidate','planned','preview_pending','preview_active') LIMIT 100)")->execute([$now,$now-7*86400]);
+            $this->db->prepare("UPDATE pra_runs SET status='cancelled',updated=? WHERE id IN (SELECT id FROM pra_runs WHERE updated<? AND status IN ('building','authorizing','reviewing') LIMIT 20)")->execute([$now,$now-86400]);
+            $this->db->prepare("UPDATE pra_plans SET status='cancelled',reason='Planning record expired',updated=? WHERE id IN (SELECT p.id FROM pra_plans p JOIN pra_runs r ON r.id=p.run_id WHERE (p.created<? OR r.status='cancelled') AND p.status IN ('candidate','planned','preview_pending','preview_active') LIMIT 100)")->execute([$now,$now-7*86400]);
             // Retain a bounded 90-day planning history, preserving dedupe for
             // all live schedule slots and never deleting an unfinished run.
             $this->db->prepare("DELETE FROM pra_plans WHERE id IN (SELECT p.id FROM pra_plans p JOIN pra_runs r ON r.id=p.run_id WHERE r.updated<? AND r.status IN ('completed','previewed','authorized','cancelled') LIMIT 100)")->execute([$now-90*86400]);

@@ -98,7 +98,9 @@ final class Planner
             if($critical?(!$row['preferences']['critical']&&$row['preferences']['frequency']!=='critical'):($row['preferences']['frequency']==='critical')){$skip++;continue;}
             if($r['kind']==='digest'&&!$slot){$skip++;continue;}
             $pending=$row['status']==='pending_verification';
-            $dedupe=$r['kind']==='digest'&&!$pending?$row['record_key'].'|'.$slot['key']:null;
+            // Pending receipts have their own namespace and can never
+            // consume a verified subscriber's future due slot.
+            $dedupe=$r['kind']==='digest'?($pending?'pending|':'').$row['record_key'].'|'.$slot['key']:null;
             if($dedupe!==null&&$this->ledger->hasSlot($dedupe)){$skip++;continue;}
             $result=Simulation::run($row,$this->green,$now,$catalog,$critical,$identity,$memo);
             if($result['counts']===null){$defer++;continue;}
@@ -151,7 +153,8 @@ final class Planner
     {
         if(!$this->ledger->automatic())return ['status'=>'paused'];
         $this->ledger->maintain($now);
-        $id=$this->start('digest',[],'','scheduler',$now);
+        $id=$this->ledger->scheduledRun($now);
+        if($id===null)return ['status'=>'current'];
         $r=$this->step($id,$now,$deadline);
         return ['status'=>$r['status'],'run_id'=>$id,'checked'=>(int)$r['checked'],'deferred'=>(int)$r['deferred'],'counts'=>$this->ledger->counts($id)];
     }
