@@ -27,20 +27,20 @@ final class VerificationWorker
         return $root;
     }
     /** Only reserve lane time when opted in and useful work is present. */
-    public static function pending(string $club):bool
+    public static function pending(string $club,bool $fast=false):bool
     {
         if($club!==Registry::CLUB)return false;
         try{
             $root=self::publicRoot();if(!$root||!is_dir(Registry::privateRoot($root)))return false;
             $store=Registry::open($root);
-            if(!$store->verificationDue(time()))return false;
+            if(!$store->verificationDue(time(),$fast?0:300))return false;
             $cfg=VerificationTransport::config($root);
             if(!$cfg)return false;
-            try{return $cfg['verification_enabled']&&$store->capacity($root)->available(time(),$cfg['hourly_attempt_limit']);}
+            try{$capacity=$store->capacity($root);$p=$capacity->profile($cfg,time());return $cfg['verification_enabled']&&(!$fast||$p['fast'])&&$capacity->available(time(),$p['limit'],$fast);}
             finally{sodium_memzero($cfg['password']);}
         }catch(\Throwable){return false;}
     }
-    public static function maintenance(PDO $green,string $club,float $deadline):array
+    public static function maintenance(PDO $green,string $club,float $deadline,bool $fast=false):array
     {
         if($club!==Registry::CLUB||PHP_SAPI!=='cli')return ['status'=>'not_applicable'];
         $claim=null;$cfg=null;$store=null;$reserved=false;$capacity=null;$status='deferred';
@@ -49,7 +49,7 @@ final class VerificationWorker
             $root=self::publicRoot();if(!$root||!is_dir(Registry::privateRoot($root)))return ['status'=>'inactive_runtime'];
             $store=Registry::open($root);
             $cfg=VerificationTransport::config($root);
-            if(!$cfg||!$cfg['verification_enabled']||!$store->verificationDue(time()))return ['status'=>'paused_or_idle'];
+            if(!$cfg||!$cfg['verification_enabled']||!$store->verificationDue(time(),$fast?0:300))return ['status'=>'paused_or_idle'];
             $store->verificationSweep(time());
             if(!Identity::rosterFresh($green,time()))return ['status'=>'roster_deferred'];
             $store->initialVerificationBackfill(time());
@@ -61,22 +61,24 @@ final class VerificationWorker
                 if(!$identity['roster_fresh'])return ['status'=>'roster_deferred'];
                 if(!$identity['current_member']){$store->deferVerification($row['record_key'],(int)$row['revision'],(int)$row['requested'],time(),true);continue;}
                 $capacity=$store->capacity($root);
-                if(!$capacity->reserve('verification',time(),$cfg['hourly_attempt_limit']))return ['status'=>'capacity_limited'];
-                if(!$store->reserveVerificationAttempt(time()))return ['status'=>'paused_or_rate_limited'];
+                $p=$capacity->profile($cfg,time());
+                if(($fast&&!$p['fast'])||!$capacity->reserve('verification',time(),$p['limit'],$fast,'verification',$cfg,$p['policy_key']))return ['status'=>'capacity_limited'];
+                if(!$store->reserveVerificationAttempt(time(),$fast?0:300))return ['status'=>'paused_or_rate_limited'];
                 $reserved=true;
                 $store->bind($identity);$store->membership($row['record_key'],true);
                 $claim=$store->claimVerification($row['record_key'],time());
                 if(!$claim){$status='no_current_request';break;}
-                $current=static function()use($root,$store,$claim,$green,$identity,$cfg,$deadline):bool{
+                $current=static function()use($root,$store,$claim,$green,$identity,$cfg,$deadline,$capacity,$p,$fast):bool{
                     if(microtime(true)>=$deadline||self::publicRoot()!==$root||!$store->verificationWorkerState()['enabled']||!$store->verificationStillCurrent($claim['record_key'],$claim['revision'],$claim['attempt'],time()))return false;
                     $live=VerificationTransport::config($root);
-                    try{if($live!==$cfg||!$live['verification_enabled'])return false;}
+                    try{if($live!==$cfg||!$live['verification_enabled']||!$capacity->policyCurrent($live,$p['policy_key'],$p['limit'],$fast,time()))return false;}
                     finally{if(isset($live['password']))sodium_memzero($live['password']);}
                     $i=Identity::resolve($green,$identity['player_id'],null,time());
                     return $i['roster_fresh']&&$i['current_member'];
                 };
                 if(!$current())throw new \RuntimeException('Request changed.');
                 VerificationTransport::send($cfg,$claim['recipient'],VerificationTransport::message($claim['username'],$claim['token']),$current,$deadline);
+                try{$capacity->outcome(true,time());}catch(\Throwable){}
                 $store->finishVerification($claim['record_key'],$claim['attempt'],true,time(),'scheduler');
                 $status='smtp_accepted';break;
             }

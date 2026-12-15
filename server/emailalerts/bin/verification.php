@@ -40,16 +40,18 @@ try{
     if(!$identity['roster_fresh']||!$identity['current_member'])throw new RuntimeException('Current membership unavailable.');
     $store->bind($identity);$store->membership($key,true);
     $capacity=$store->capacity($root);
-    if(!$capacity->reserve('verification',time(),$cfg['hourly_attempt_limit']))throw new RuntimeException('SMTP capacity unavailable.');
+    $p=$capacity->profile($cfg,time());
+    if(!$capacity->reserve('verification',time(),$p['limit'],false,'verification',$cfg,$p['policy_key']))throw new RuntimeException('SMTP capacity unavailable.');
     $claim=$store->claimVerification($key,time());
     if(!$claim){echo "No current queued verification request. No email sent.\n";exit(3);}
-    VerificationTransport::send($cfg,$claim['recipient'],VerificationTransport::message($claim['username'],$claim['token']),static function()use($store,$claim,$green,$identity,$isPublic,$root,$cfg):bool{
+    VerificationTransport::send($cfg,$claim['recipient'],VerificationTransport::message($claim['username'],$claim['token']),static function()use($store,$claim,$green,$identity,$isPublic,$root,$cfg,$capacity,$p):bool{
         $live=VerificationTransport::config($root);
-        try{if($live!==$cfg||!$live['verification_enabled'])return false;}
+        try{if($live!==$cfg||!$live['verification_enabled']||!$capacity->policyCurrent($live,$p['policy_key'],$p['limit'],false,time()))return false;}
         finally{if(isset($live['password']))sodium_memzero($live['password']);}
         $i=Identity::resolve($green,$identity['player_id'],null,time());
         return $isPublic()&&$i['roster_fresh']&&$i['current_member']&&$store->verificationStillCurrent($claim['record_key'],$claim['revision'],$claim['attempt'],time());
     });
+    try{$capacity->outcome(true,time());}catch(Throwable){}
     $store->finishVerification($key,$claim['attempt'],true,time());
     echo "SMTP accepted the requested verification message. Recruitment delivery remains disabled.\n";
 }catch(Throwable $e){

@@ -104,7 +104,7 @@ final class VerificationTransport
                     $code=(int)$m[1];$out.=$m[3]."\n";
                     if($m[2]===' '){
                         if(!in_array($code,$codes,true)){
-                            if(in_array($code,[421,452,454],true)||preg_match('/\b(?:quota|rate[ -]limit|sending[ -]limit|too many (?:messages|emails|recipients)|hourly limit)\b/i',$out))throw new SmtpQuotaException('SMTP capacity temporarily unavailable.');
+                            if(in_array($code,[421,452,454],true)||preg_match('/\b(?:quota|rate[ -]limit|send(?:ing)?[ -]limit|too many (?:messages|emails|recipients)|hourly limit)\b/i',$out))throw new SmtpQuotaException('SMTP capacity temporarily unavailable.');
                             throw new RuntimeException('SMTP command not accepted.');
                         }
                         return $out;

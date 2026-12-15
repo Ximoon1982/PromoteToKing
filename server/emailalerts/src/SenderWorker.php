@@ -14,7 +14,7 @@ require_once __DIR__.'/MessageImages.php';
 final class SenderWorker
 {
     public const BUDGET=13.0;
-    public static function pending(string $club):bool
+    public static function pending(string $club,bool $fast=false):bool
     {
         if($club!==Registry::CLUB)return false;
         $sender=null;$status='probe_error';
@@ -24,9 +24,10 @@ final class SenderWorker
             if(!$controls['critical']['enabled']&&!$controls['digest']['enabled']){$status='paused';return false;}
             $cfg=VerificationTransport::config($root);
             if(!$cfg){$status='smtp_unavailable';return false;}
-            $limit=$cfg['hourly_attempt_limit'];sodium_memzero($cfg['password']);
-            $sender->refresh(time());$pending=$sender->next(time())!==null;
-            if($pending&&!$registry->capacity($root)->available(time(),$limit)){$status='capacity_limited';return false;}
+            $capacity=$registry->capacity($root);$p=$capacity->profile($cfg,time());sodium_memzero($cfg['password']);
+            if($fast&&!$p['fast']){$status='capacity_limited';return false;}
+            $sender->refresh(time());$pending=$sender->next(time(),$fast?0:SenderStore::INTERVAL)!==null;
+            if($pending&&!$capacity->available(time(),$p['limit'],$fast)){$status='capacity_limited';return false;}
             $status=$pending?'eligible_work':'idle_or_rate_limited';return $pending;
         }catch(\Throwable){return false;}
         finally{if($sender)try{$sender->monitor('probe',$status,time());}catch(\Throwable){}}
@@ -49,7 +50,7 @@ final class SenderWorker
         if(microtime(true)>=$deadline||$result['counts']===null)return null;
         return array_values(array_filter($result['matches'],static fn($m)=>in_array((string)$m['matchId'],$ids,true)));
     }
-    public static function maintenance(PDO $green,string $club,float $deadline):array
+    public static function maintenance(PDO $green,string $club,float $deadline,bool $fast=false):array
     {
         if($club!==Registry::CLUB||PHP_SAPI!=='cli')return ['status'=>'not_applicable'];
         $job=null;$sender=null;$claimed=false;$accepted=false;$recipient=null;$cfg=null;$capacity=null;$status='deferred';
@@ -59,7 +60,7 @@ final class SenderWorker
             $root=VerificationWorker::publicRoot();if(!$root||!is_dir(Registry::privateRoot($root)))return $result('inactive_runtime');
             $registry=Registry::open($root);$sender=$registry->sender();$cfg=VerificationTransport::config($root);
             if(!$cfg)return $result('smtp_unavailable');
-            $now=time();$sender->refresh($now);$job=$sender->next($now);
+            $now=time();$sender->refresh($now);$job=$sender->next($now,$fast?0:SenderStore::INTERVAL);
             if(!$job)return $result('paused_or_idle');
             $matches=self::revalidate($registry,$green,$job,$now,$deadline);
             if($matches===null)return $result('freshness_deferred');
@@ -73,8 +74,9 @@ final class SenderWorker
             [$logos,$images]=MessageImages::prepare($root,$logos,min($deadline-7.5,microtime(true)+2.5));
             if($deadline-microtime(true)<7.0)return $result('budget_deferred');
             $capacity=$registry->capacity($root);
-            if(!$capacity->reserve('recruitment',time(),$cfg['hourly_attempt_limit']))return $result('capacity_limited');
-            if(!$sender->claim($id,$matches,time()))return $result('claim_deferred');
+            $p=$capacity->profile($cfg,time());
+            if(($fast&&!$p['fast'])||!$capacity->reserve('recruitment',time(),$p['limit'],$fast,$job['kind'],$cfg,$p['policy_key']))return $result('capacity_limited');
+            if(!$sender->claim($id,$matches,time(),$fast?0:SenderStore::INTERVAL))return $result('claim_deferred');
             $claimed=true;
             $recipient=$registry->recruitmentAddress($id,$job['record_key'],(int)$job['revision'],time());
             $row=$registry->own($job['record_key']);
@@ -82,10 +84,10 @@ final class SenderWorker
             $link=$registry->unsubscribeLink($job['record_key'],(int)$job['revision']);
             $message=MessageImages::embed(MessageRenderer::render($kind,$row['username'],$matches,$job['message'],$logos,$link,isset($images[MessageRenderer::LOGO])),$images);
             $ids=array_map('strval',array_column($matches,'matchId'));sort($ids);
-            $current=static function()use($root,$sender,$id,$registry,$green,$job,$matches,$ids,$cfg,$deadline):bool{
+            $current=static function()use($root,$sender,$id,$registry,$green,$job,$matches,$ids,$cfg,$deadline,$capacity,$p,$fast):bool{
                 if(microtime(true)>=$deadline||VerificationWorker::publicRoot()!==$root||!$sender->stillCurrent($id,time()))return false;
                 $live=VerificationTransport::config($root);
-                try{if(!$live||$live!==$cfg)return false;}
+                try{if(!$live||$live!==$cfg||!$capacity->policyCurrent($live,$p['policy_key'],$p['limit'],$fast,time()))return false;}
                 finally{if(isset($live['password']))sodium_memzero($live['password']);}
                 $restricted=$job;$restricted['matches']=$matches;
                 $fresh=self::revalidate($registry,$green,$restricted,time(),$deadline);
@@ -94,7 +96,7 @@ final class SenderWorker
                 return $freshIds===$ids&&microtime(true)<$deadline&&$sender->stillCurrent($id,time());
             };
             VerificationTransport::sendRecruitment($cfg,$recipient,$message,$current,$deadline);
-            $accepted=true;$sender->finish($id,true,time());
+            $accepted=true;try{$capacity->outcome(true,time());}catch(\Throwable){}$sender->finish($id,true,time());
             return $result('smtp_accepted');
         }catch(\Throwable $e){
             if($e instanceof SmtpQuotaException&&$capacity)try{$capacity->pause(time());}catch(\Throwable){}
