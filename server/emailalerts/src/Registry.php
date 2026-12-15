@@ -410,7 +410,7 @@ final class Registry
         $key=self::recordKey($key);
         $this->write(function()use($key,$attempt,$accepted,$now){
             // No automatic retries. A lost final SMTP acknowledgement is ambiguous.
-            $q=$this->db->prepare("UPDATE pra_verification SET state=?,updated=?,reason=?,attempt=NULL,token_hash=CASE WHEN ?=1 THEN token_hash ELSE NULL END WHERE record_key=? AND attempt=? AND state='sending'");
+            $q=$this->db->prepare("UPDATE pra_verification SET state=?,updated=?,reason=?,attempt=NULL,token_hash=CASE WHEN CAST(? AS INTEGER)=1 THEN token_hash ELSE NULL END WHERE record_key=? AND attempt=? AND state='sending'");
             $q->execute([$accepted?'sent':'failed',$now,$accepted?'smtp_accepted':'transport_not_confirmed',(int)$accepted,$key,$attempt]);
             if($q->rowCount())$this->event($key,$accepted?'verification_mail_accepted':'verification_mail_not_confirmed','operator',null,null);
         });
