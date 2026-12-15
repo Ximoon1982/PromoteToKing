@@ -6,8 +6,9 @@ require_once __DIR__.'/VerificationWorker.php';
 require_once __DIR__.'/SenderStore.php';
 require_once __DIR__.'/Planner.php';
 require_once __DIR__.'/MessageRenderer.php';
+require_once __DIR__.'/MessageAssets.php';
 
-/** One live pilot attempt in the existing SMTP maintenance window. Verification
+/** One live attempt in the existing SMTP maintenance window. Verification
  * retains priority. No new cron, external acquisition or retry. */
 final class SenderWorker
 {
@@ -15,15 +16,18 @@ final class SenderWorker
     public static function pending(string $club):bool
     {
         if($club!==Registry::CLUB)return false;
+        $sender=null;$status='probe_error';
         try{
             $root=VerificationWorker::publicRoot();if(!$root||!is_dir(Registry::privateRoot($root)))return false;
             $sender=Registry::open($root)->sender();$controls=$sender->controls();
-            if(!$controls['critical']['enabled']&&!$controls['digest']['enabled'])return false;
+            if(!$controls['critical']['enabled']&&!$controls['digest']['enabled']){$status='paused';return false;}
             $cfg=VerificationTransport::config($root);
-            if(!$cfg)return false;
+            if(!$cfg){$status='smtp_unavailable';return false;}
             sodium_memzero($cfg['password']);
-            $sender->refresh(time());return $sender->next(time())!==null;
+            $sender->refresh(time());$pending=$sender->next(time())!==null;
+            $status=$pending?'eligible_work':'idle_or_rate_limited';return $pending;
         }catch(\Throwable){return false;}
+        finally{if($sender)try{$sender->monitor('probe',$status,time());}catch(\Throwable){}}
     }
     /** Fresh Green data; strictly intersect the immutable reviewed plan.
      * No additional recipient or match can be admitted. */
@@ -31,7 +35,7 @@ final class SenderWorker
     {
         if(microtime(true)>=$deadline)return null;
         $row=$registry->own($job['record_key']);
-        if(!$row||$row['record_key']!==SenderStore::PILOT||$row['status']!=='active'||!$row['configured']||!$row['email_set']||!$row['consent_version']||$row['revision']!==(int)$job['revision'])return [];
+        if(!$row||!$registry->sender()->recipientAllowed($job['kind'],$row['record_key'])||$row['status']!=='active'||!$row['configured']||!$row['email_set']||!$row['consent_version']||$row['revision']!==(int)$job['revision'])return [];
         $identity=Identity::resolve($green,$row['player_id'],null,$now);
         if(!$identity['roster_fresh'])return null;
         if(!$identity['current_member'])return [];
@@ -46,27 +50,30 @@ final class SenderWorker
     public static function maintenance(PDO $green,string $club,float $deadline):array
     {
         if($club!==Registry::CLUB||PHP_SAPI!=='cli')return ['status'=>'not_applicable'];
-        $job=null;$sender=null;$claimed=false;$accepted=false;$recipient=null;$cfg=null;
+        $job=null;$sender=null;$claimed=false;$accepted=false;$recipient=null;$cfg=null;$status='deferred';
+        $result=static function(string $value)use(&$status):array{$status=$value;return ['status'=>$value];};
         try{
-            if($deadline-microtime(true)<9.0)return ['status'=>'deferred'];
-            $root=VerificationWorker::publicRoot();if(!$root||!is_dir(Registry::privateRoot($root)))return ['status'=>'inactive_runtime'];
+            if($deadline-microtime(true)<9.0)return $result('deferred');
+            $root=VerificationWorker::publicRoot();if(!$root||!is_dir(Registry::privateRoot($root)))return $result('inactive_runtime');
             $registry=Registry::open($root);$sender=$registry->sender();$cfg=VerificationTransport::config($root);
-            if(!$cfg)return ['status'=>'smtp_unavailable'];
+            if(!$cfg)return $result('smtp_unavailable');
             $now=time();$sender->refresh($now);$job=$sender->next($now);
-            if(!$job)return ['status'=>'paused_or_idle'];
+            if(!$job)return $result('paused_or_idle');
             $matches=self::revalidate($registry,$green,$job,$now,$deadline);
-            if($matches===null)return ['status'=>'freshness_deferred'];
+            if($matches===null)return $result('freshness_deferred');
             $matches=$sender->removeRecent($job['record_key'],$matches,time());
             $id=(int)$job['plan_id'];
-            if(!$matches){$sender->cancel($id,'No qualifying matches remain, or recently attempted',time());return ['status'=>'no_current_matches'];}
-            if($deadline-microtime(true)<7.0)return ['status'=>'budget_deferred'];
-            if(!$sender->claim($id,$matches,time()))return ['status'=>'claim_deferred'];
+            if(!$matches){$sender->cancel($id,'No qualifying matches remain, or recently attempted',time());return $result('no_current_matches');}
+            // Read only already cached club profile URLs, prior to claiming.
+            $logos=MessageAssets::logos($matches,$green,null,$deadline-8.0);
+            if($deadline-microtime(true)<7.0)return $result('budget_deferred');
+            if(!$sender->claim($id,$matches,time()))return $result('claim_deferred');
             $claimed=true;
             $recipient=$registry->recruitmentAddress($id,$job['record_key'],(int)$job['revision'],time());
             $row=$registry->own($job['record_key']);
             $kind=$job['kind']==='critical'?'critical':$row['preferences']['frequency'];
             $link=$registry->unsubscribeLink($job['record_key'],(int)$job['revision']);
-            $message=MessageRenderer::render($kind,$row['username'],$matches,$job['message'],[],$link);
+            $message=MessageRenderer::render($kind,$row['username'],$matches,$job['message'],$logos,$link);
             $ids=array_map('strval',array_column($matches,'matchId'));sort($ids);
             $current=static function()use($root,$sender,$id,$registry,$green,$job,$matches,$ids,$cfg,$deadline):bool{
                 if(microtime(true)>=$deadline||VerificationWorker::publicRoot()!==$root||!$sender->stillCurrent($id,time()))return false;
@@ -81,11 +88,12 @@ final class SenderWorker
             };
             VerificationTransport::sendRecruitment($cfg,$recipient,$message,$current,$deadline);
             $accepted=true;$sender->finish($id,true,time());
-            return ['status'=>'smtp_accepted'];
+            return $result('smtp_accepted');
         }catch(\Throwable){
             if($claimed&&$sender&&$job)try{$sender->finish((int)$job['plan_id'],$accepted,time());}catch(\Throwable){}
-            return ['status'=>$claimed?'transport_not_confirmed':'deferred'];
+            return $result($claimed?'transport_not_confirmed':'deferred');
         }finally{
+            if($sender)try{$sender->monitor('worker',$status,time());}catch(\Throwable){}
             if(is_string($recipient))sodium_memzero($recipient);
             if(isset($cfg['password']))sodium_memzero($cfg['password']);
         }

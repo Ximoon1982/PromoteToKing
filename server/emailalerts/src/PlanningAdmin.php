@@ -28,20 +28,10 @@ final class PlanningAdmin
     /** Cached presentation metadata only. No gateway or profile refresh. */
     private static function logos(array $matches):array
     {
-        $ids=array_values(array_unique(array_filter(array_map(static fn($m)=>(int)($m['matchId']??0),$matches))));
-        $out=[];
         try{
-            $green=GreenConfig::core();
-            $repo=new \P2K\TeamPoints\Repository(\P2K\TeamPoints\PublicReadDatabase::core());
-            foreach(array_chunk($ids,25) as $chunk){
-                $q=$green->prepare('SELECT match_id,opponent_url FROM p2k_g_matches WHERE match_id IN ('.implode(',',array_fill(0,count($chunk),'?')).')');$q->execute($chunk);
-                $slugs=[];
-                foreach($q->fetchAll(\PDO::FETCH_ASSOC) as $m){$slug=\P2K\TeamPoints\Repository::chessClubSlugFromUrl((string)$m['opponent_url']);if($slug!=='')$slugs[(string)$m['match_id']]=$slug;}
-                $profiles=$repo->opponentProfileSnapshots(Registry::CLUB,array_values($slugs));
-                foreach($slugs as $id=>$slug)$out[$id]=MessageRenderer::logo((string)($profiles[$slug]['icon_url']??''));
-            }
-        }catch(\Throwable){} // Cache absence must not prevent rendering the message.
-        return $out;
+            require_once __DIR__.'/MessageAssets.php';
+            return MessageAssets::logos($matches,GreenConfig::core(),\P2K\TeamPoints\PublicReadDatabase::core());
+        }catch(\Throwable){return [];}
     }
     public static function preview(Registry $registry,int $runId,int $planId,string $format):never
     {
@@ -112,14 +102,18 @@ final class PlanningAdmin
             echo '</tbody></table></div><h3>2. Write message</h3><label>Administrator message (optional, plain text, maximum 1000 bytes)<textarea name="campaign_message" rows="3" maxlength="1000">'.\h($draft['message']??'').'</textarea></label><button name="action" value="plan_start">Preview eligible players</button></form>';
         }catch(\Throwable){echo '<p>Green match catalogue unavailable. No campaign was created.</p>';}
     }
-    private static function recipientTable(array $listing,array $run,int $selected,string $page,string $label,string $anchor,bool $critical):void
+    private static function recipientTable(array $listing,array $run,int $selected,string $page,string $label,string $anchor,bool $critical,SenderStore $sender):void
     {
         if(!$listing['rows'])echo '<p>No eligible recipients in this view.</p>';
         else{
             echo '<div class="scroll"><table><thead><tr><th>Username</th><th>State</th><th>Matches and reasons</th></tr></thead><tbody>';
             foreach($listing['rows'] as $row){
                 $eligible=in_array($row['status'],['candidate','planned'],true);
-                $labelText=$critical&&$eligible?($row['record_key']===SenderStore::PILOT?'Eligible pilot recipient':'Eligible — outside live pilot'):self::status($row['status']);
+                $labelText=self::status($row['status']);
+                if($critical&&$eligible){
+                    $channel=$sender->controls()['critical'];
+                    $labelText=$sender->recipientAllowed('critical',$row['record_key'])?($channel['mode']==='pilot'?'Eligible pilot recipient':'Eligible live recipient'):($channel['enabled']?'Eligible — outside current live scope':'Eligible — delivery paused');
+                }
                 echo '<tr><td>'.\h($row['username']).'</td><td>'.\h($labelText).($eligible||$row['reason']===$labelText?'':'<br><small>'.\h($row['reason']).'</small>').'</td><td>';
                 echo '<div data-pra-paginate="Matches for recipient">';
                 foreach($row['matches'] as $m)echo '<p><a href="'.\h($m['url']).'">'.\h($m['name']).'</a><br>'.\h($m['localTime']).'<br><small>'.\h($m['reason']).'</small></p>';
@@ -134,12 +128,40 @@ final class PlanningAdmin
         }
         \adminPager($listing,$page,$label,$anchor,['plan_run'=>$selected]);
     }
+    /** Redacted aggregate status, not proof of inbox delivery. */
+    public static function deliverySummary(SenderStore $sender,int $now,?string $kind=null):void
+    {
+        $counts=$sender->counts($now,null,$kind);$worker=$sender->workerStatus();
+        echo '<section><h3>'.($kind==='digest'?'Digest delivery':'Recruitment delivery monitor').'</h3><div class="stats">';
+        foreach(['queued'=>'Queued','sending'=>'Sending','accepted'=>'SMTP accepted','not_confirmed'=>'Not confirmed','cancelled'=>'Cancelled','expired'=>'Expired'] as $key=>$label)echo '<div><strong>'.\h($counts[$key]).'</strong>'.\h($label).'</div>';
+        echo '<div><strong>'.\h($sender->awaiting($now,null,$kind)).'</strong>Awaiting admission</div></div><p class="muted">Delivery ledger (90-day retention). Last worker probe: '.\h($worker['last_probe']?self::time((int)$worker['last_probe']):'Never').' · '.\h(str_replace('_',' ',$worker['probe_status'])).'. Last processing result: '.\h($worker['last_worker']?self::time((int)$worker['last_worker']):'Never').' · '.\h(str_replace('_',' ',$worker['worker_status'])).'. Last SMTP attempt: '.\h($worker['last_attempt']?self::time((int)$worker['last_attempt']):'Never').'.</p><p class="muted">At most one recruitment attempt per five minutes; verification takes priority and maintenance budget can defer work. SMTP accepted is not proof of inbox delivery. Unconfirmed attempts are never retried.</p></section>';
+    }
+    private static function digestSummary(Registry $registry,PlanningStore $ledger,SenderStore $sender):void
+    {
+        $now=time();$check=$ledger->digestCheck();
+        echo '<h3>Schedule monitor</h3><dl><dt>Last due-period check / planning progress</dt><dd>'.\h($check['checked_at']?self::time((int)$check['checked_at']):'Never').'</dd><dt>Result</dt><dd>'.\h(str_replace('_',' ',$check['status'])).'</dd><dt>Subscribers checked for due periods</dt><dd>'.\h($check['scanned']).($check['complete']?'':' (bounded / incomplete)').'</dd><dt>Unconsumed due periods</dt><dd>'.\h($check['due']).($check['complete']?'':' (lower bound)').'</dd><dt>Earliest next schedule observed (UTC)</dt><dd>'.\h($check['next_due']?self::time((int)$check['next_due']):'Not established').'</dd></dl>';
+        if($check['run_id'])try{
+            $r=$ledger->run((int)$check['run_id']);$c=$ledger->counts((int)$r['id']);$d=$sender->counts($now,(int)$r['id'],'digest');
+            echo '<p>Run <a href="'.\h(\adminUrl(['plan_run'=>$r['id']])).'">#'.\h($r['id']).'</a> · '.\h($r['checked']).' checked · '.\h($c['planned']??0).' eligible plans · '.\h($c['empty']??0).' empty periods · '.\h($r['deferred']).' deferred · '.\h($d['queued']).' queued · '.\h($d['accepted']).' SMTP accepted.</p>';
+        }catch(\Throwable){}
+        echo '<p class="muted">No Green reads or new planning runs are needed when a complete private due-period check finds no work. Large or incomplete checks fall back to the resumable planner.</p>';
+        $page=\adminPageNumber('digest_schedule_page');$list=$registry->list('',$page,10);$last=max(1,(int)ceil($list['total']/10));if($page>$last)$list=$registry->list('',$last,10);
+        echo '<details id="pra-digest-schedule" open><summary>Subscriber schedules</summary><div class="scroll"><table><thead><tr><th>Subscriber</th><th>Frequency / delivery scope</th><th>Next scheduled local time</th></tr></thead><tbody>';
+        foreach($list['rows'] as $row){
+            $p=$row['preferences'];$due=$row['status']==='active'&&$row['configured']?Planner::nextDue($row,$now):null;
+            $local=$due===null?'—':(new \DateTimeImmutable('@'.$due))->setTimezone(new \DateTimeZone($p['timezone']?:'UTC'))->format('D, j M Y H:i T');
+            $scope=$sender->recipientAllowed('digest',$row['record_key'])&&$due!==null?'Live scope':'Not in live digest scope';
+            echo '<tr><td>'.\h($row['username']).'<br><small>'.\h(str_replace('_',' ',$row['status'])).'</small></td><td>'.\h($p['frequency']).'<br><small>'.\h($scope).'</small></td><td>'.\h($local).'</td></tr>';
+        }
+        echo '</tbody></table></div>';\adminPager($list,'digest_schedule_page','Subscriber schedules','pra-digest-schedule');echo '</details>';
+        self::deliverySummary($sender,$now,'digest');
+    }
     public static function render(Registry $registry,string $csrf,string $adminCsrf,?int $selected,string $tab='digests'):void
     {
         $ledger=$registry->planning();$sender=$registry->sender();$controls=$sender->controls();$critical=$tab==='critical';
         $run=null;
         if($selected)try{$run=$ledger->run($selected);}catch(\InvalidArgumentException){$selected=null;}
-        echo '<section><h2>'.($critical?'Critical alerts':'Notification planning — Digests').'</h2><p class="notice">'.($controls[$critical?'critical':'digest']['enabled']?'Live delivery enabled for ximoon only.':'Live delivery paused. Preview and held staging only.').' <a href="'.\h(\adminUrl(['tab'=>'settings','plan_run'=>null,'campaign_select'=>null])).'">Delivery settings</a></p>';
+        echo '<section><h2>'.($critical?'Critical alerts':'Notification planning — Digests').'</h2><p class="notice">'.($controls[$critical?'critical':'digest']['enabled']?\h(SenderStore::modeLabel($controls[$critical?'critical':'digest'])):'Live delivery paused. Preview and held staging only.').' <a href="'.\h(\adminUrl(['tab'=>'settings','plan_run'=>null,'campaign_select'=>null])).'">Delivery settings</a></p>';
         if(!$critical){
             echo '<dl><dt>Automatic digest planning</dt><dd>'.($ledger->automatic()?'Enabled':'Paused').'</dd><dt>Schedule</dt><dd>Daily 08:00 / weekly Monday 08:00, subscriber local time (UTC fallback)</dd><dt>Recruitment window</dt><dd>Next seven days</dd></dl>';
             self::action('plan_automatic',$ledger->automatic()?'Pause automatic planning':'Enable automatic planning',$csrf,$adminCsrf,['enabled'=>$ledger->automatic()?'0':'1']);
@@ -147,7 +169,9 @@ final class PlanningAdmin
             self::action('plan_start','Preview digests now',$csrf,$adminCsrf,['kind'=>'digest_preview']);
             self::action('plan_start','Run due digest planning',$csrf,$adminCsrf,['kind'=>'digest']);
             echo '</div><p class="muted">Preview ignores schedule timing but honors every eligibility and preference filter. Due planning observes local schedule slots and deduplicates them. A completed empty period creates no digest.</p>';
+            self::digestSummary($registry,$ledger,$sender);
         }else{
+            echo '<p class="muted">You decide which matches need a critical call. Only players with current consent, membership, matching preferences and rating, and unlocked, unjoined registration qualify. Automatic digests retain the personalized recommendation model.</p>';
             $edit=($_GET['campaign_select']??'')==='1';
             $editable=$run&&in_array($run['status'],['building','previewed'],true);
             if(!$selected||($edit&&$editable)){self::picker($registry,$csrf,$adminCsrf,$edit&&$editable?$run:null);$selected=null;}
@@ -161,7 +185,7 @@ final class PlanningAdmin
             try{$run=$ledger->run($selected);}catch(\InvalidArgumentException){echo '<p>Planning run unavailable.</p></section>';return;}
             $counts=$ledger->counts($selected);
             echo '<h3 id="pra-run-details">'.($critical?'2. Review audience':'Run details').' — #'.\h($selected).'</h3><p><strong>'.\h(self::status($run['status'])).'</strong> · Created by '.\h($run['actor']).' · '.\h(self::time((int)$run['created'])).'</p>';
-            if($critical)echo '<div class="stats"><div><strong>'.\h(count($run['selection'])).'</strong>Selected matches</div><div><strong>'.\h(($counts['candidate']??0)+($counts['planned']??0)).'</strong>Eligible players</div><div><strong>'.\h($sender->pilotPlan($selected)?1:0).'</strong>Eligible pilot recipients</div></div>';
+            if($critical)echo '<div class="stats"><div><strong>'.\h(count($run['selection'])).'</strong>Selected matches</div><div><strong>'.\h(($counts['candidate']??0)+($counts['planned']??0)).'</strong>Eligible players</div><div><strong>'.\h($sender->eligibleCount($selected)).'</strong>Eligible live recipients</div></div>';
             ob_start();
             if($run['selection']){
                 $names=$ledger->campaignNames($selected);
@@ -188,33 +212,41 @@ final class PlanningAdmin
             }
             $planPage=$ledger->adminPage($critical?'eligible_plans':'plans',\adminPageNumber('plans_page'),$selected);
             echo '<h4 id="pra-recipient-plans">'.($critical?'Eligible recipients':'Recipient plans and previews').'</h4>';
-            self::recipientTable($planPage,$run,$selected,'plans_page','Recipient plans','pra-recipient-plans',$critical);
+            self::recipientTable($planPage,$run,$selected,'plans_page','Recipient plans','pra-recipient-plans',$critical,$sender);
             echo '<div class="pra-plan-actions">';
             if($run['kind']==='critical'&&$run['status']==='previewed'){
                 if($sender->canAuthorize($run,time())){
                     self::startForm($csrf,$adminCsrf,['run_id'=>$selected,'sender_epoch'=>(int)$controls['critical']['epoch']],$selected);
-                    echo '<label class="choice"><input type="checkbox" name="confirm_plan" value="1" required> I authorize this campaign to the eligible ximoon pilot only. Eligibility will be checked again before transmission.</label><button name="action" value="plan_send">Send critical alert</button></form>';
+                    $liveCount=$sender->eligibleCount($selected);
+                    echo '<p><strong>'.\h($liveCount).' live recipient(s)</strong> · '.\h(SenderStore::modeLabel($controls['critical'])).'</p>';
+                    if($liveCount>12)echo '<p class="notice">The current delivery ceiling is at most 12 attempts per hour, shared with other recruitment work. Some recipients may expire before transmission; consider a smaller audience or phased activation.</p>';
+                    echo '<label class="choice"><input type="checkbox" name="confirm_plan" value="1" required> I authorize this campaign to the '.\h($liveCount).' currently eligible recipients in the selected live scope. Eligibility will be checked again before transmission.</label><button name="action" value="plan_send">Send critical alert</button></form>';
                 }else{
-                    if($controls['critical']['enabled'])echo '<p>No current live pilot authorization is possible for this preview. A fresh preview with an eligible ximoon is required.</p>';
+                    if($controls['critical']['enabled'])echo '<p>No current live authorization is possible for this preview. Create a fresh preview with recipients in the enabled scope.</p>';
                     self::startForm($csrf,$adminCsrf,['run_id'=>$selected,'stage_after_approval'=>'1'],$selected);
                     echo '<label class="choice"><input type="checkbox" name="confirm_plan" value="1" required> Authorize this reviewed audience only. Pending members remain preview-only; no emails will be sent.</label><button name="action" value="plan_approve">Authorize &amp; stage (no sending)</button></form>';
                 }
             }
-            if($sender->hasIntent($selected)){
-                $live=$sender->runState($selected);
-                echo '<p role="status"><strong>Live pilot delivery:</strong> '.\h($live?str_replace('_',' ',$live['state']).' — '.$live['reason']:($run['status']==='cancelled'?'Cancelled':($run['status']==='authorized'?$sender->admissionStatus($run,time()):'Awaiting completed audience revalidation'))).' · <a href="'.\h(\adminUrl(['tab'=>$tab,'plan_run'=>$selected])).'">Refresh status</a></p>';
+            if($sender->hasIntent($selected)||($run['kind']==='digest'&&$run['status']==='completed'&&$controls['digest']['enabled'])){
+                $now=time();$live=$sender->counts($now,$selected);$awaiting=$sender->awaiting($now,$selected);
+                $state=$run['status']==='cancelled'?'Cancelled':($run['kind']==='critical'?($run['status']==='authorized'?$sender->admissionStatus($run,$now):'Awaiting completed audience revalidation'):'Scheduled live scope; only post-activation due plans can be admitted');
+                echo '<p role="status"><strong>Live delivery:</strong> '.\h($state).' · <a href="'.\h(\adminUrl(['tab'=>$tab,'plan_run'=>$selected])).'">Refresh status</a></p>';
+                if($sender->hasIntent($selected))echo '<p>Initially authorized: '.\h($sender->audienceCount($selected)).' · Not admitted: '.\h(max(0,$sender->audienceCount($selected)-array_sum($live))).' (includes eligibility removals and unadmitted plans).</p>';
+                echo '<div class="stats"><div><strong>'.\h($awaiting).'</strong>Awaiting admission</div>';
+                foreach(['queued'=>'Queued','sending'=>'Sending','accepted'=>'SMTP accepted','not_confirmed'=>'Not confirmed','cancelled'=>'Cancelled','expired'=>'Expired'] as $key=>$label)echo '<div><strong>'.\h($live[$key]).'</strong>'.\h($label).'</div>';
+                echo '</div>';
             }elseif(in_array($run['status'],['completed','authorized'],true)){
                 self::startForm($csrf,$adminCsrf,['run_id'=>$selected],$selected);
                 echo '<label class="choice"><input type="checkbox" name="confirm_delivery" value="1" required> Confirm staging (up to 50 additional held entries; no sending)</label><button name="action" value="delivery_stage">Stage held recipients</button> <button class="secondary" name="action" value="delivery_cancel">Cancel held recipients</button></form>';
                 self::action('plan_review','Revalidate existing plans',$csrf,$adminCsrf,['run_id'=>$selected],$selected);
             }
             if($run['status']!=='cancelled')self::action('plan_cancel','Cancel planning run',$csrf,$adminCsrf,['run_id'=>$selected],$selected);
-            echo '</div><p class="muted">Revalidation can only remove matches or cancel plans, not enlarge the audience. Only explicitly authorized pilot delivery may transmit.</p>';
+            echo '</div><p class="muted">Revalidation can only remove matches or cancel plans, not enlarge the audience. Only explicitly authorized live delivery may transmit.</p>';
             echo '<details id="pra-campaign-summary"><summary>Selected matches, message and planning details</summary>'.$summary.'</details>';
             if($critical){
                 $otherPage=$ledger->adminPage('other_plans',\adminPageNumber('other_plans_page'),$selected);
                 echo '<details id="pra-other-plans"'.(isset($_GET['other_plans_page'])?' open':'').'><summary>Preview-only, cancelled or empty plans ('.\h($otherPage['total']).')</summary>';
-                self::recipientTable($otherPage,$run,$selected,'other_plans_page','Other recipient plans','pra-other-plans',true);
+                self::recipientTable($otherPage,$run,$selected,'other_plans_page','Other recipient plans','pra-other-plans',true,$sender);
                 echo '</details>';
             }
             if($run['kind']==='critical'){
@@ -238,7 +270,9 @@ final class PlanningAdmin
             \adminPager($eventPage,'events_page','Planning history','pra-planning-history',['plan_run'=>$selected]);
             echo '</details>';
         }
-        $runPage=$ledger->adminPage($critical?'critical_runs':'digest_runs',\adminPageNumber('runs_page'));
+        $showAll=($_GET['all_runs']??'')==='1';
+        if(!$critical)echo '<p><a href="'.\h(\adminUrl(['all_runs'=>$showAll?null:'1','runs_page'=>null])).'">'.($showAll?'Hide routine empty runs':'Show all planning runs, including routine empty checks').'</a></p>';
+        $runPage=$ledger->adminPage($critical?'critical_runs':($showAll?'digest_runs':'digest_runs_actionable'),\adminPageNumber('runs_page'));
         echo '<details id="pra-planning-runs"'.(isset($_GET['runs_page'])||!$critical?' open':'').'><summary>Recent planning runs</summary><div class="scroll"><table><thead><tr><th>Run</th><th>State</th><th>Checked</th><th>Updated (UTC)</th></tr></thead><tbody>';
         foreach($runPage['rows'] as $historyRun){
             echo '<tr><td><a href="'.\h(\adminUrl(['plan_run'=>$historyRun['id'],'campaign_select'=>null,'plans_page'=>null,'other_plans_page'=>null,'diagnostics_page'=>null,'events_page'=>null],'pra-run-details')).'">#'.\h($historyRun['id']).' · '.\h(self::kind($historyRun['kind'])).'</a></td><td>'.\h(self::status($historyRun['status'])).'</td><td>'.\h($historyRun['checked']).'</td><td>'.\h(self::time((int)$historyRun['updated'])).'</td></tr>';

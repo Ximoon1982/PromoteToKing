@@ -5,7 +5,7 @@ use PDO;
 use InvalidArgumentException;
 use RuntimeException;
 
-/** Live transmission is a separate, opt-in, pilot-only ledger.
+/** Live transmission is a separate, opt-in, scope-controlled ledger.
  * Legacy held entries never become sendable. All attempt reservations are terminal
  * on ambiguity, including worker death. No addresses, messages or tokens are stored. */
 final class SenderStore
@@ -14,7 +14,7 @@ final class SenderStore
     public const INTERVAL=300;
     public function __construct(private PDO $db)
     {
-        if((int)$db->query("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('pra_sender_controls','pra_sender_intents','pra_sender_jobs','pra_sender_matches','pra_sender_clock')")->fetchColumn()===5)return;
+        if((int)$db->query("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('pra_sender_controls','pra_sender_intents','pra_sender_jobs','pra_sender_matches','pra_sender_clock','pra_sender_modes','pra_sender_pilots','pra_sender_monitor')")->fetchColumn()===8&&in_array('audience_count',array_column($db->query('PRAGMA table_info(pra_sender_intents)')->fetchAll(PDO::FETCH_ASSOC),'name'),true))return;
         $this->write(function(){
             $this->db->exec("CREATE TABLE IF NOT EXISTS pra_sender_controls(kind TEXT PRIMARY KEY CHECK(kind IN ('critical','digest')),enabled INTEGER NOT NULL DEFAULT 0,epoch INTEGER NOT NULL DEFAULT 0,armed_at INTEGER NOT NULL DEFAULT 0,actor TEXT NOT NULL DEFAULT '');
                 INSERT OR IGNORE INTO pra_sender_controls(kind) VALUES('critical'),('digest');
@@ -24,7 +24,20 @@ final class SenderStore
                 CREATE TABLE IF NOT EXISTS pra_sender_jobs(plan_id INTEGER PRIMARY KEY,run_id INTEGER NOT NULL,record_key TEXT NOT NULL,revision INTEGER NOT NULL,kind TEXT NOT NULL,epoch INTEGER NOT NULL,fingerprint TEXT NOT NULL,created INTEGER NOT NULL,expires INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('queued','sending','accepted','not_confirmed','cancelled','expired')),updated INTEGER NOT NULL,reason TEXT NOT NULL DEFAULT '');
                 CREATE INDEX IF NOT EXISTS pra_sender_pending ON pra_sender_jobs(state,kind,created);
                 CREATE TABLE IF NOT EXISTS pra_sender_matches(record_key TEXT NOT NULL,match_id TEXT NOT NULL,plan_id INTEGER NOT NULL,attempted INTEGER NOT NULL,PRIMARY KEY(record_key,match_id));
-                CREATE INDEX IF NOT EXISTS pra_sender_attempt_age ON pra_sender_matches(attempted);");
+                CREATE INDEX IF NOT EXISTS pra_sender_attempt_age ON pra_sender_matches(attempted);
+                CREATE TABLE IF NOT EXISTS pra_sender_modes(kind TEXT PRIMARY KEY,mode TEXT NOT NULL CHECK(mode IN ('paused','pilot','production')),epoch INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS pra_sender_pilots(kind TEXT NOT NULL,record_key TEXT NOT NULL,PRIMARY KEY(kind,record_key));
+                CREATE TABLE IF NOT EXISTS pra_sender_monitor(id INTEGER PRIMARY KEY CHECK(id=1),last_probe INTEGER NOT NULL DEFAULT 0,probe_status TEXT NOT NULL DEFAULT 'never',last_worker INTEGER NOT NULL DEFAULT 0,worker_status TEXT NOT NULL DEFAULT 'never');
+                INSERT OR IGNORE INTO pra_sender_monitor(id) VALUES(1);");
+            // Preserve an already enabled E2 singleton pilot, never broaden it.
+            foreach(['critical','digest'] as $kind){
+                if($this->one('SELECT 1 FROM pra_sender_modes WHERE kind=?',[$kind]))continue;
+                $old=$this->one('SELECT enabled,epoch FROM pra_sender_controls WHERE kind=?',[$kind]);
+                $mode=!empty($old['enabled'])?'pilot':'paused';
+                $this->db->prepare('INSERT INTO pra_sender_modes(kind,mode,epoch) VALUES(?,?,?)')->execute([$kind,$mode,$old['epoch']]);
+                if($mode==='pilot')$this->db->prepare('INSERT OR IGNORE INTO pra_sender_pilots(kind,record_key) VALUES(?,?)')->execute([$kind,self::PILOT]);
+            }
+            if(!in_array('audience_count',array_column($this->db->query('PRAGMA table_info(pra_sender_intents)')->fetchAll(PDO::FETCH_ASSOC),'name'),true))$this->db->exec('ALTER TABLE pra_sender_intents ADD COLUMN audience_count INTEGER NOT NULL DEFAULT 1');
         });
     }
     private function write(callable $fn):mixed
@@ -35,21 +48,77 @@ final class SenderStore
     private function one(string $sql,array $args=[]):?array
     {$q=$this->db->prepare($sql);$q->execute($args);$row=$q->fetch(PDO::FETCH_ASSOC);return $row?:null;}
     public function controls():array
-    {return array_column($this->db->query('SELECT * FROM pra_sender_controls')->fetchAll(PDO::FETCH_ASSOC),null,'kind');}
-    public function pilotReady():bool
-    {return $this->one("SELECT 1 FROM subscriptions WHERE club=? AND username=? AND player_id='97178750' AND status='active' AND onboarding=0 AND consent_version IS NOT NULL AND email_cipher LIKE 'v2:%'",[Registry::CLUB,self::PILOT])!==null;}
-    public function setChannel(string $kind,bool $enabled,string $actor,int $now):void
     {
-        if(!in_array($kind,['critical','digest','all'],true)||($kind==='all'&&$enabled))throw new InvalidArgumentException('Invalid delivery channel.');
+        $rows=array_column($this->db->query("SELECT c.*,c.enabled AS legacy_enabled,m.epoch AS scope_epoch,CASE WHEN m.epoch=c.epoch THEN m.mode ELSE 'paused' END AS mode FROM pra_sender_controls c JOIN pra_sender_modes m ON m.kind=c.kind")->fetchAll(PDO::FETCH_ASSOC),null,'kind');
+        foreach($rows as $kind=>&$row){
+            $row['enabled']=$row['mode']!=='paused';
+            $q=$this->db->prepare('SELECT p.record_key,COALESCE(s.display_username,p.record_key) AS username FROM pra_sender_pilots p LEFT JOIN subscriptions s ON s.club=? AND s.username=p.record_key WHERE p.kind=? ORDER BY p.record_key');
+            $q->execute([Registry::CLUB,$kind]);$row['pilots']=$q->fetchAll(PDO::FETCH_ASSOC);
+        }
+        unset($row);return $rows;
+    }
+    public static function modeLabel(array $channel):string
+    {
+        return match($channel['mode']??'paused'){
+            'pilot'=>'Enabled for pilot — '.implode(', ',array_column($channel['pilots'],'username')),
+            'production'=>'Production — all qualifying subscribers',
+            default=>'Paused'
+        };
+    }
+    private const ACTIVE="s.club='promote-to-king' AND s.player_id IS NOT NULL AND s.username='@pid:'||s.player_id AND s.status='active' AND s.onboarding=0 AND s.consent_version IS NOT NULL AND s.email_cipher LIKE 'v2:%'";
+    private const SCOPED="m.epoch=(SELECT c0.epoch FROM pra_sender_controls c0 WHERE c0.kind=m.kind) AND (m.mode='production' OR (m.mode='pilot' AND EXISTS(SELECT 1 FROM pra_sender_pilots z WHERE z.kind=m.kind AND z.record_key=s.username)))";
+    private function activeKey(string $key):bool
+    {return $this->one('SELECT 1 FROM subscriptions s WHERE '.self::ACTIVE.' AND s.username=?',[$key])!==null;}
+    public function pilotReady():bool{return $this->activeKey(self::PILOT);}
+    /** Exact names or stable IDs, never addresses or fuzzy identity guesses. */
+    public function resolvePilots(string $input):array
+    {
+        if(strlen($input)>1600)throw new InvalidArgumentException('Choose at most 20 pilot accounts.');
+        $names=preg_split('/[\s,;]+/',strtolower(trim($input)),-1,PREG_SPLIT_NO_EMPTY);
+        if(!$names||count($names)>20)throw new InvalidArgumentException('Choose one to 20 verified pilot accounts.');
+        $out=[];
+        foreach($names as $name){
+            $q=$this->db->prepare('SELECT s.username FROM subscriptions s WHERE '.self::ACTIVE.' AND (LOWER(s.display_username)=? OR s.username=? OR s.player_id=?)');$q->execute([$name,$name,$name]);
+            $keys=$q->fetchAll(PDO::FETCH_COLUMN);
+            if(count($keys)!==1)throw new InvalidArgumentException('Every pilot account must uniquely identify a verified, configured subscriber.');
+            $out[]=$keys[0];
+        }
+        return array_values(array_unique($out));
+    }
+    public function recipientAllowed(string $kind,string $key):bool
+    {
+        return $this->one('SELECT 1 FROM subscriptions s JOIN pra_sender_modes m ON m.kind=? WHERE '.self::ACTIVE.' AND '.self::SCOPED.' AND s.username=?',[$kind,$key])!==null;
+    }
+    /** Legacy exact-pilot opt-in, retained for earlier protected tests/forms. */
+    public function setChannel(string $kind,bool $enabled,string $actor,int $now):void
+    {$this->setMode($kind,$enabled?'pilot':'paused',$enabled?[self::PILOT]:[],$actor,$now);}
+    public function setMode(string $kind,string $mode,array $pilots,string $actor,int $now):void
+    {
+        if(!in_array($kind,['critical','digest','all'],true)||!in_array($mode,['paused','pilot','production'],true)||($kind==='all'&&$mode!=='paused'))throw new InvalidArgumentException('Invalid delivery channel or mode.');
+        if($mode!=='pilot')$pilots=[];
+        $pilots=array_values(array_unique($pilots));sort($pilots);
+        if($mode==='pilot'&&(!$pilots||count($pilots)>20))throw new InvalidArgumentException('Choose one to 20 verified pilot accounts.');
         $actor=Registry::username($actor);
-        $this->write(function()use($kind,$enabled,$actor,$now){
-            if($enabled&&!$this->pilotReady())throw new InvalidArgumentException('The verified and configured ximoon pilot is not available.');
+        $this->write(function()use($kind,$mode,$pilots,$actor,$now){
+            foreach($pilots as $key)if(!$this->activeKey($key))throw new InvalidArgumentException('A selected pilot is not currently verified and configured.');
             foreach($kind==='all'?['critical','digest']:[$kind] as $k){
-                $c=$this->controls()[$k];if((bool)$c['enabled']===$enabled)continue;
-                $this->db->prepare('UPDATE pra_sender_controls SET enabled=?,epoch=epoch+1,armed_at=?,actor=? WHERE kind=?')->execute([(int)$enabled,$now,$actor,$k]);
-                $this->db->prepare("UPDATE pra_sender_jobs SET state='cancelled',reason='Delivery control changed',updated=? WHERE kind=? AND state='queued'")->execute([$now,$k]);
+                $c=$this->controls()[$k];$before=array_column($c['pilots'],'record_key');sort($before);
+                if($c['mode']===$mode&&$before===$pilots&&(int)$c['scope_epoch']===(int)$c['epoch']&&($mode!=='paused'||!(bool)$c['legacy_enabled']))continue;
+                // Old E2 code, if restored, may send only the original singleton pilot.
+                // Keep its legacy switch off for any broader scope.
+                $legacy=$mode==='pilot'&&$pilots===[self::PILOT];
+                $this->db->prepare('UPDATE pra_sender_controls SET enabled=?,epoch=epoch+1,armed_at=?,actor=? WHERE kind=?')->execute([(int)$legacy,$now,$actor,$k]);
+                $this->db->prepare('UPDATE pra_sender_modes SET mode=?,epoch=? WHERE kind=?')->execute([$mode,(int)$c['epoch']+1,$k]);
+                $this->db->prepare('DELETE FROM pra_sender_pilots WHERE kind=?')->execute([$k]);
+                foreach($pilots as $key)$this->db->prepare('INSERT INTO pra_sender_pilots(kind,record_key) VALUES(?,?)')->execute([$k,$key]);
+                $this->db->prepare("UPDATE pra_sender_jobs SET state='cancelled',reason='Delivery scope changed',updated=? WHERE kind=? AND state='queued'")->execute([$now,$k]);
             }
         });
+    }
+    public function eligibleCount(int $run,string $kind='critical'):int
+    {
+        $r=$this->one("SELECT COUNT(*) AS n FROM pra_plans p JOIN subscriptions s ON s.username=p.record_key AND s.revision=p.revision JOIN pra_sender_modes m ON m.kind=p.kind WHERE p.run_id=? AND p.kind=? AND p.status IN ('candidate','planned') AND p.matches<>'[]' AND ".self::ACTIVE.' AND '.self::SCOPED,[$run,$kind]);
+        return (int)($r['n']??0);
     }
     /** A pre-enable preview cannot grant live permission. Held/cancelled queue
      * entries, existing authorized runs and replayed forms cannot be released. */
@@ -60,15 +129,17 @@ final class SenderStore
     public function canAuthorize(array $run,int $now):bool
     {
         $c=$this->controls()['critical'];
-        return (bool)$c['enabled']&&$this->pilotReady()&&$run['kind']==='critical'&&$run['status']==='previewed'&&$this->pilotPlan((int)$run['id'])!==null&&(int)$run['created']>(int)$c['armed_at']&&(int)$run['updated']>=$now-3600&&(int)$run['updated']<=$now;
+        return (bool)$c['enabled']&&$run['kind']==='critical'&&$run['status']==='previewed'&&$this->eligibleCount((int)$run['id'])>0&&(int)$run['created']>(int)$c['armed_at']&&(int)$run['updated']>=$now-3600&&(int)$run['updated']<=$now;
     }
     public function authorize(int $id,int $expectedEpoch,string $actor,int $now):void
     {
         $actor=Registry::username($actor);
         $this->write(function()use($id,$expectedEpoch,$actor,$now){
             $c=$this->controls()['critical'];$r=$this->one("SELECT * FROM pra_runs WHERE id=?",[$id]);
-            if(!$c['enabled']||(int)$c['epoch']!==$expectedEpoch||!$this->pilotReady()||!$r||$r['kind']!=='critical'||$r['status']!=='authorizing'||(int)$r['created']<=(int)$c['armed_at']||$r['authorized_by']!==$actor||(int)$r['authorized_at']!==$now)throw new InvalidArgumentException('Live authorization changed. Create a fresh preview.');
-            $this->db->prepare('INSERT INTO pra_sender_intents(run_id,epoch,authorized_at,actor) VALUES(?,?,?,?)')->execute([$id,$expectedEpoch,$now,$actor]);
+            if(!$c['enabled']||(int)$c['epoch']!==$expectedEpoch||!$r||$r['kind']!=='critical'||$r['status']!=='authorizing'||(int)$r['created']<=(int)$c['armed_at']||$r['authorized_by']!==$actor||(int)$r['authorized_at']!==$now)throw new InvalidArgumentException('Live authorization changed. Create a fresh preview.');
+            $count=$this->eligibleCount($id);
+            if($count<1)throw new InvalidArgumentException('No current recipients in the selected live scope.');
+            $this->db->prepare('INSERT INTO pra_sender_intents(run_id,epoch,authorized_at,actor,audience_count) VALUES(?,?,?,?,?)')->execute([$id,$expectedEpoch,$now,$actor,$count]);
         });
     }
     public function hasIntent(int $id):bool{return $this->one('SELECT 1 FROM pra_sender_intents WHERE run_id=?',[$id])!==null;}
@@ -77,15 +148,19 @@ final class SenderStore
         $c=$this->controls()['critical'];$i=$this->one('SELECT * FROM pra_sender_intents WHERE run_id=?',[$run['id']]);
         if(!$i||!$c['enabled']||(int)$i['epoch']!==(int)$c['epoch'])return 'Authorization paused or revoked';
         if((int)$i['authorized_at']<=$now-3600)return 'Authorization expired';
-        if(!$this->pilotPlan((int)$run['id']))return 'No eligible pilot recipient after revalidation';
-        return 'Authorized; awaiting maintenance admission';
+        $id=(int)$run['id'];$counts=$this->counts($now,$id);
+        if($this->awaiting($now,$id)>0)return 'Authorized; awaiting maintenance admission';
+        if($counts['queued']||$counts['sending'])return 'Delivery queued or in progress';
+        if(array_sum($counts)>0)return 'Recorded delivery processing complete';
+        if(!$this->eligibleCount($id))return 'No eligible live recipients after revalidation';
+        return 'No current admissible plan';
     }
     private const SOURCE="SELECT p.id AS plan_id,p.run_id,p.record_key,p.revision,p.kind,p.matches,p.due,p.created AS plan_created,p.updated AS plan_updated,r.updated AS run_updated,r.message,r.selection,r.authorized_at,c.epoch,c.armed_at
         FROM pra_plans p JOIN pra_runs r ON r.id=p.run_id AND r.kind=p.kind
-        JOIN pra_sender_controls c ON c.kind=p.kind AND c.enabled=1
+        JOIN pra_sender_controls c ON c.kind=p.kind JOIN pra_sender_modes m ON m.kind=p.kind
         JOIN subscriptions s ON s.username=p.record_key AND s.club='promote-to-king' AND s.revision=p.revision
         LEFT JOIN pra_sender_intents i ON i.run_id=r.id
-        WHERE p.record_key='@pid:97178750' AND s.player_id='97178750' AND s.status='active' AND s.onboarding=0 AND s.consent_version IS NOT NULL AND s.email_cipher LIKE 'v2:%'
+        WHERE ".self::ACTIVE." AND ".self::SCOPED."
         AND p.status='planned' AND p.matches<>'[]' AND p.created>? AND p.created<=? AND p.due>? AND p.due<=?
         AND NOT EXISTS(SELECT 1 FROM pra_delivery_queue h WHERE h.plan_id=p.id)
         AND ((p.kind='digest' AND r.status='completed' AND p.created>c.armed_at AND p.due>c.armed_at)
@@ -103,7 +178,7 @@ final class SenderStore
         $r=$this->source((int)$job['plan_id'],$now);
         return $r&&hash_equals($job['fingerprint'],self::fingerprint($r))?$r:null;
     }
-    /** Admit at most one plan per channel per maintenance tick, only after
+    /** Admit at most 25 plans per channel per maintenance tick, only after
      * explicit live authorization or an armed future scheduled digest. */
     public function refresh(int $now):void
     {
@@ -117,10 +192,13 @@ final class SenderStore
             $this->db->prepare("DELETE FROM pra_sender_jobs WHERE plan_id IN (SELECT plan_id FROM pra_sender_jobs WHERE state NOT IN ('queued','sending') AND updated<? LIMIT 100)")->execute([$now-90*86400]);
             $this->db->prepare("DELETE FROM pra_sender_intents WHERE run_id IN (SELECT run_id FROM pra_sender_intents WHERE authorized_at<? LIMIT 100)")->execute([$now-90*86400]);
             foreach(['critical','digest'] as $kind){
-                $r=$this->one(self::SOURCE." AND p.kind=? AND NOT EXISTS(SELECT 1 FROM pra_sender_jobs j WHERE j.plan_id=p.id) ORDER BY p.id LIMIT 1",[...self::args($now),$kind]);
-                if(!$r||!$this->sourceMatches($r))continue;
-                $expires=min((int)$r['plan_created']+86400,(int)$r['due']+86400,$kind==='critical'?(int)$r['authorized_at']+3600:PHP_INT_MAX);
-                $this->db->prepare("INSERT OR IGNORE INTO pra_sender_jobs(plan_id,run_id,record_key,revision,kind,epoch,fingerprint,created,expires,state,updated) VALUES(?,?,?,?,?,?,?,?,?,'queued',?)")->execute([$r['plan_id'],$r['run_id'],$r['record_key'],$r['revision'],$kind,$r['epoch'],self::fingerprint($r),$now,$expires,$now]);
+                $q=$this->db->prepare(self::SOURCE." AND p.kind=? AND NOT EXISTS(SELECT 1 FROM pra_sender_jobs j WHERE j.plan_id=p.id) ORDER BY p.id LIMIT 25");
+                $q->execute([...self::args($now),$kind]);
+                foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){
+                    if(!$this->sourceMatches($r))continue;
+                    $expires=min((int)$r['plan_created']+86400,(int)$r['due']+86400,$kind==='critical'?(int)$r['authorized_at']+3600:PHP_INT_MAX);
+                    $this->db->prepare("INSERT OR IGNORE INTO pra_sender_jobs(plan_id,run_id,record_key,revision,kind,epoch,fingerprint,created,expires,state,updated) VALUES(?,?,?,?,?,?,?,?,?,'queued',?)")->execute([$r['plan_id'],$r['run_id'],$r['record_key'],$r['revision'],$kind,$r['epoch'],self::fingerprint($r),$now,$expires,$now]);
+                }
             }
         });
     }
@@ -129,7 +207,7 @@ final class SenderStore
     {
         $this->cli();$last=(int)$this->db->query('SELECT last_attempt FROM pra_sender_clock WHERE id=1')->fetchColumn();
         if($last>$now-self::INTERVAL)return null;
-        $job=$this->one("SELECT * FROM pra_sender_jobs WHERE state='queued' AND expires>? ORDER BY CASE kind WHEN 'critical' THEN 0 ELSE 1 END,created,plan_id LIMIT 1",[$now]);
+        $job=$this->one("SELECT * FROM pra_sender_jobs WHERE state='queued' AND expires>? ORDER BY expires,created,plan_id LIMIT 1",[$now]);
         if(!$job)return null;
         $r=$this->validSource($job,$now);if(!$r)return null;
         $job['matches']=$this->sourceMatches($r);$job['message']=$r['message'];return $job;
@@ -164,10 +242,39 @@ final class SenderStore
     {
         $this->cli();$this->db->prepare("UPDATE pra_sender_jobs SET state=?,reason=?,updated=? WHERE plan_id=? AND state='sending'")->execute([$accepted?'accepted':'not_confirmed',$accepted?'SMTP accepted':'Transport not confirmed; never retried',$now,$id]);
     }
+    public function monitor(string $phase,string $status,int $now):void
+    {
+        $this->cli();
+        if(!in_array($phase,['probe','worker'],true)||!preg_match('/^[a-z_]{1,48}$/D',$status))return;
+        $column='last_'.$phase;$result=$phase.'_status';
+        $this->db->prepare("UPDATE pra_sender_monitor SET $column=?,$result=? WHERE id=1")->execute([$now,$status]);
+    }
+    public function workerStatus():array
+    {
+        return $this->one('SELECT last_probe,probe_status,last_worker,worker_status FROM pra_sender_monitor WHERE id=1')+['last_attempt'=>(int)$this->db->query('SELECT last_attempt FROM pra_sender_clock WHERE id=1')->fetchColumn()];
+    }
+    public function counts(int $now,?int $run=null,?string $kind=null):array
+    {
+        $where=[];$args=[$now,$now-900];
+        if($run!==null){$where[]='run_id=?';$args[]=$run;}
+        if($kind!==null){$where[]='kind=?';$args[]=$kind;}
+        $q=$this->db->prepare("SELECT CASE WHEN state='queued' AND expires<=? THEN 'expired' WHEN state='sending' AND updated<? THEN 'not_confirmed' ELSE state END AS effective,COUNT(*) AS n FROM pra_sender_jobs".($where?' WHERE '.implode(' AND ',$where):'').' GROUP BY effective');
+        $q->execute($args);
+        return array_replace(array_fill_keys(['queued','sending','accepted','not_confirmed','cancelled','expired'],0),array_map('intval',array_column($q->fetchAll(PDO::FETCH_ASSOC),'n','effective')));
+    }
+    public function awaiting(int $now,?int $run=null,?string $kind=null):int
+    {
+        $sql=self::SOURCE.' AND NOT EXISTS(SELECT 1 FROM pra_sender_jobs j WHERE j.plan_id=p.id)';$args=self::args($now);
+        if($run!==null){$sql.=' AND p.run_id=?';$args[]=$run;}
+        if($kind!==null){$sql.=' AND p.kind=?';$args[]=$kind;}
+        return (int)($this->one('SELECT COUNT(*) AS n FROM ('.$sql.')',$args)['n']??0);
+    }
+    public function audienceCount(int $run):int
+    {return (int)($this->one('SELECT audience_count FROM pra_sender_intents WHERE run_id=?',[$run])['audience_count']??0);}
     public function page(int $page):array
     {
         $total=(int)$this->db->query('SELECT COUNT(*) FROM pra_sender_jobs')->fetchColumn();$page=max(1,min(max(1,(int)ceil($total/10)),$page));
-        $q=$this->db->prepare("SELECT j.plan_id,j.run_id,j.kind,j.created,j.expires,j.updated,j.state,j.reason,COALESCE(s.display_username,j.record_key) AS username FROM pra_sender_jobs j LEFT JOIN subscriptions s ON s.club=? AND s.username=j.record_key ORDER BY j.created DESC,j.plan_id DESC LIMIT 10 OFFSET ?");
+        $q=$this->db->prepare("SELECT j.plan_id,j.run_id,j.kind,j.created,j.expires,j.updated,CASE WHEN j.state='queued' AND j.expires<=CAST(strftime('%s','now') AS INTEGER) THEN 'expired' WHEN j.state='sending' AND j.updated<CAST(strftime('%s','now') AS INTEGER)-900 THEN 'not_confirmed' ELSE j.state END AS state,CASE WHEN j.state='queued' AND j.expires<=CAST(strftime('%s','now') AS INTEGER) THEN 'Delivery window expired' WHEN j.state='sending' AND j.updated<CAST(strftime('%s','now') AS INTEGER)-900 THEN 'Interrupted attempt; never retried' ELSE j.reason END AS reason,COALESCE(s.display_username,j.record_key) AS username FROM pra_sender_jobs j LEFT JOIN subscriptions s ON s.club=? AND s.username=j.record_key ORDER BY j.created DESC,j.plan_id DESC LIMIT 10 OFFSET ?");
         $q->bindValue(1,Registry::CLUB);$q->bindValue(2,($page-1)*10,PDO::PARAM_INT);$q->execute();return ['rows'=>$q->fetchAll(PDO::FETCH_ASSOC),'total'=>$total,'page'=>$page,'size'=>10];
     }
     public function runState(int $run):?array

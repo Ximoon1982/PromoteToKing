@@ -12,7 +12,8 @@ foreach(['daily','weekly','critical'] as $kind){
  mustD(!str_contains($r['html'],'<script>')&&!str_contains($r['html'],'javascript:')&&str_contains($r['html'],'&lt;script&gt;')&&str_contains($r['html'],'alpha &amp; beta'),'escaping and canonical match URL');
  mustD(str_contains($r['html'],'Join &lt;safe&gt;')===($kind==='critical')&&str_contains($r['text'],'Join <safe>')===($kind==='critical'),'critical note only');
  mustD(str_contains($r['html'],$logo)===($kind!=='daily'),'optional cached logo');
- mustD(str_contains($r['html'],'max-width:600px')&&str_contains($r['html'],R::LOGO),'responsive branding');
+ mustD(!str_contains($r['html'],'max-width:600px')&&str_contains($r['html'],'width="100%"')&&str_contains($r['html'],R::LOGO)&&!str_contains($r['html'],'float:right'),'full-width responsive table branding');
+ mustD(substr_count($r['html'],'text-decoration:underline!important')===3&&str_contains($r['html'],'<u>Unsubscribe from recruitment emails</u>'),'visible footer links even in token-free preview');
 }
 foreach(['https://images.chesscomfiles.com.evil.test/a','http://images.chesscomfiles.com/a','https://evil@images.chesscomfiles.com/a','https://images.chesscomfiles.com:444/a','javascript:alert(1)','https://images.chesscomfiles.com/a b'] as $bad)mustD(R::logo($bad)==='','reject unsafe logo');
 try{R::render('daily','alpha',[]);throw new RuntimeException('Rendered empty digest');}catch(InvalidArgumentException){}

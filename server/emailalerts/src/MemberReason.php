@@ -36,6 +36,7 @@ final class MemberReason
     public static function describe(array $m):string
     {
         $reason=(string)($m['reason']??'');$odds=$m['winOdds']??null;
+        if($reason==='Administrator-requested reinforcement')return 'The club administration has requested reinforcements for this match.';
         if(str_starts_with($reason,'Minimum lineup shortage'))return 'Help us reach the minimum number of players.';
         if(is_array($odds)&&($odds['evidence']??null)==='complete-registration-v1'&&is_numeric($odds['before']??null)&&is_numeric($odds['after']??null)){
             $a=(float)$odds['before'];$b=(float)$odds['after'];

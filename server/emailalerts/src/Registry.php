@@ -48,6 +48,10 @@ final class Registry
             if(!is_dir($root))return $out;
             $s=self::open($webRoot);
             $out['storage_ready']=true;$out['enrollment_enabled']=$s->enrollmentEnabled();
+            if($s->db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pra_sender_modes'")->fetchColumn()!==false)
+                $out['delivery_enabled']=(bool)$s->db->query("SELECT 1 FROM pra_sender_modes m JOIN pra_sender_controls c ON c.kind=m.kind AND c.epoch=m.epoch WHERE m.mode<>'paused' LIMIT 1")->fetchColumn();
+            elseif($s->db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pra_sender_controls'")->fetchColumn()!==false)
+                $out['delivery_enabled']=(bool)$s->db->query('SELECT 1 FROM pra_sender_controls WHERE enabled=1 LIMIT 1')->fetchColumn();
         }catch(\Throwable){$out['storage_error']=true;}
         return $out;
     }
@@ -349,7 +353,7 @@ final class Registry
     {
         if(PHP_SAPI!=='cli')throw new RuntimeException('Protected transport requires CLI.');
         $sender=$this->sender();
-        if($key!==SenderStore::PILOT||!$sender->stillCurrent($planId,$now))throw new RuntimeException('Current live reservation required.');
+        if(!$sender->stillCurrent($planId,$now))throw new RuntimeException('Current live reservation required.');
         $q=$this->db->prepare("SELECT s.email_cipher FROM subscriptions s JOIN pra_sender_jobs j ON j.record_key=s.username AND j.revision=s.revision WHERE s.club=? AND s.username=? AND s.revision=? AND s.status='active' AND s.onboarding=0 AND s.consent_version IS NOT NULL AND j.plan_id=? AND j.state='sending'");
         $q->execute([self::CLUB,$key,$revision,$planId]);$cipher=$q->fetchColumn();
         if(!is_string($cipher)||!str_starts_with($cipher,'v2:'))throw new RuntimeException('Address unavailable.');

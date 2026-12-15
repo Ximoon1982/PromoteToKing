@@ -34,3 +34,19 @@ $pub=Radar::catalog($db,Registry::CLUB,'alpha',$now);
 $pubIds=[];foreach($pub['details'] as $d)if($d['recruitmentNeed']['priority'])$pubIds[]=(int)$d['matchId'];
 sort($pubIds);mustB2($pubIds===$ids,'actual public Radar parity');
 echo "PASS B3 47 synthetic matches, 7/7 Radar candidates qualify, 0 optional-limit blockers, 40 genuine exclusions, Green provenance unchanged\n";
+
+ // Manual critical calls deliberately bypass the automatic relevance criterion.
+ $row['preferences']['critical']=true;
+ $db->exec("UPDATE p2k_g_match_players SET start_rating=NULL WHERE match_id=202 AND username_key='a1'");
+ $attest(202);
+ $automatic=Simulation::run($row,$db,$now);
+ $manual=Simulation::run($row,$db,$now,null,true);
+ $autoById=array_column($automatic['diagnostics'],null,'matchId');$manualById=array_column($manual['diagnostics'],null,'matchId');$manualMatches=array_column($manual['matches'],null,'matchId');
+ mustB2($autoById[202]['state']!=='qualifying'&&$manualById[202]['state']==='qualifying'&&$manualMatches[202]['reason']==='Administrator-requested reinforcement'&&!isset($manualMatches[202]['winOdds']),'missing other rating does not block manual eligibility or invent odds');
+ mustB2($autoById[243]['state']==='excluded'&&$manualById[243]['state']==='qualifying','strong lineup manual selection, no automatic recommendation');
+ mustB2($manualById[208]['state']==='excluded'&&$manualById[238]['state']==='excluded','manual cap and lock still enforced');
+ $db->exec("UPDATE p2k_g_players SET stats_checked_at='2000-01-01 00:00:00' WHERE username_key='alpha'");
+ mustB2(Simulation::run($row,$db,$now,null,true)['counts']['qualifying']===0,'stale own rating blocks manual alerts');
+ $db->prepare('UPDATE p2k_g_players SET stats_checked_at=?')->execute([$stamp]);
+ $db->exec("UPDATE p2k_g_match_players SET start_rating=1300 WHERE match_id=202 AND username_key='a1'");$attest(202);
+ echo "PASS F manual critical eligibility separate from automatic need, missing other ratings allowed only with signed roster, cap/lock/stale own rating retained\n";

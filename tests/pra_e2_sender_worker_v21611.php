@@ -4,6 +4,7 @@ declare(strict_types=1);
 use P2K\EmailAlerts\{Registry,Planner,SenderStore,SenderWorker};
 use P2K\Green\RegistrationRoster;
 $root=$argv[1];$action=$argv[2];$runtime=$root.'/runtime';$app=$runtime.'/release-control/runtime-trees/fixture/app';
+require $app.'/server/team-points/src/Repository.php';
 require $app.'/server/emailalerts/src/SenderWorker.php';
 putenv('P2K_TP_CONFIG='.$root.'/server/team-points/config/config.local.php');
 function mustS(bool $ok,string $why):void{if(!$ok)throw new RuntimeException('FAIL sender '.$why);}
@@ -40,10 +41,13 @@ if($action==='seed'){
         INSERT INTO p2k_g_player_aliases SELECT chess_player_id,username_key,'2020-01-01 00:00:00' FROM p2k_g_players;
         CREATE TABLE p2k_g_identity_map(username_key TEXT,chess_player_id TEXT,trusted INT);
         CREATE TABLE p2k_g_matches(match_id INT,web_url TEXT,name TEXT,opponent_name TEXT,opponent_url TEXT,start_epoch INT,rules TEXT,time_control TEXT,max_rating INT,max_rating_state TEXT,last_verified_at TEXT,board_count INT,min_rating INT,min_team_players INT,max_team_players INT,registration_locked INT,club_verified INT,verified_club_slug TEXT,is_void INT,time_class TEXT,index_time_class TEXT,status TEXT,index_bucket TEXT,registration_roster_hash TEXT);
-        CREATE TABLE p2k_g_match_players(match_id INT,username_key TEXT,is_p2k INT,start_rating INT);");
+        CREATE TABLE p2k_g_match_players(match_id INT,username_key TEXT,is_p2k INT,start_rating INT);
+        CREATE TABLE p2k_tp_opponent_aliases(club_slug TEXT,alias_slug TEXT,canonical_slug TEXT);
+        CREATE TABLE p2k_tp_opponents(club_slug TEXT,opponent_slug TEXT,display_name TEXT,club_url TEXT,country_code TEXT,icon_url TEXT,icon_checked_at TEXT,profile_updated_at TEXT,disabled INT);
+        INSERT INTO p2k_tp_opponents VALUES('promote-to-king','fixture-opponent','Fixture opponent','https://www.chess.com/club/fixture-opponent','','https://images.chesscomfiles.com/uploads/v1/fixture.png',datetime('now'),datetime('now'),0);");
     foreach(range(900,903) as $mid){
         $q=$g->prepare("INSERT INTO p2k_g_matches VALUES(?,?,?,?,?,strftime('%s','now')+3600,'chess','86400',1800,'capped',datetime('now'),2,0,2,2,0,1,'promote-to-king',0,'daily','daily','registered','registered',NULL)");
-        $q->execute([$mid,'https://www.chess.com/club/matches/'.$mid,'TCMAC full league '.$mid,'Fixture opponent','']);
+        $q->execute([$mid,'https://www.chess.com/club/matches/'.$mid,'TCMAC full league '.$mid,'Fixture opponent','https://www.chess.com/club/fixture-opponent']);
         $q=$g->prepare('INSERT INTO p2k_g_match_players VALUES(?,?,?,?)');
         foreach([['p1',1,1300],['p2',1,1400],['q1',0,1500],['q2',0,1600]] as [$name,$ours,$rating])$q->execute([$mid,$name,$ours,$rating]);
         $q=$g->prepare('SELECT username_key,is_p2k,start_rating FROM p2k_g_match_players WHERE match_id=?');$q->execute([$mid]);
@@ -53,7 +57,7 @@ if($action==='seed'){
     foreach(['UTC','Pacific/Kiritimati','Pacific/Honolulu'] as $z)if((int)(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone($z))->format('G')>=8){$zone=$z;break;}
     $p=['frequency'=>'daily','critical'=>'1','category'=>'all','variants'=>['standard'],'all_times'=>true,'timezone'=>$zone,'consent'=>'1','email'=>'member@example.invalid','revision'=>'0'];
     foreach([['97178750','ximoon'],['102','other']] as [$id,$name]){
-        $key='@pid:'.$id;$s->save($key,$p,$name);$s->requestVerification($key,$now-1000);
+        $key='@pid:'.$id;$s->save($key,array_replace($p,['email'=>$id==='102'?'other@example.invalid':'member@example.invalid']),$name);$s->requestVerification($key,$now-1000);
         $v=$s->claimVerification($key,$now-999);$s->finishVerification($key,$v['attempt'],true,$now-998);$s->confirmVerification($key,$v['token'],$now-997);
     }
     $d=$s->sender();mustS(!$d->controls()['critical']['enabled']&&!$d->controls()['digest']['enabled']&&$d->pilotReady(),'default off, verified pilot');
@@ -125,5 +129,49 @@ if($action==='assert_digest'){
     $safe=json_encode($d->page(1));mustS(!str_contains($safe,'@example.invalid')&&!str_contains($safe,'token_hash')&&!str_contains($safe,'fingerprint'),'safe history');
     mustS($s->delivery()->counts($now)['held']===2,'old held entries unchanged');
     echo "PASS real scheduled digest SMTP acceptance, emergency stop and redacted history\n";exit;
+}
+if($action==='seed_production'){
+    // Preserve the actual accepted E2 history and never broaden earlier intent.
+    $g->exec('UPDATE p2k_g_matches SET registration_locked=0 WHERE match_id=901');
+    $d->setMode('critical','pilot',$d->resolvePilots('other'),'admin',$now-3);
+    mustS($d->recipientAllowed('critical','@pid:102')&&!$d->recipientAllowed('critical',SenderStore::PILOT),'selected pilot is stable other, not hardcoded ximoon');
+    $pilot=campaign($s,$g,['901'],$now-2,true);$d->refresh($now-2);
+    mustS($d->counts($now-2,$pilot)['queued']===1&&$d->audienceCount($pilot)===1,'pilot admits exactly selected other account');
+    $d->setMode('critical','production',[],'admin',$now-1);
+    $d->refresh($now);
+    mustS($d->counts($now,$pilot)['cancelled']===1&&$d->awaiting($now,$pilot)===0,'scope change revokes old pilot intent rather than broadening');
+    mustS($d->controls()['digest']['mode']==='paused','independent digest mode');
+    mustS((int)privateDb($root)->query("SELECT enabled FROM pra_sender_controls WHERE kind='critical'")->fetchColumn()===0,'old E2 sender cannot accidentally transmit broader scope on rollback');
+    $g->exec("INSERT INTO p2k_g_players VALUES('103','pending',1,'basic',1750,1750,datetime('now')); INSERT INTO p2k_g_player_aliases VALUES('103','pending','2020-01-01 00:00:00')");
+    $s->save('@pid:103',['frequency'=>'critical','critical'=>'1','category'=>'all','variants'=>['standard'],'all_times'=>true,'timezone'=>'UTC','consent'=>'1','email'=>'pending@example.invalid','revision'=>'0'],'pending');
+    $prod=campaign($s,$g,['901'],$now,true);
+    $d->refresh($now);
+    mustS($d->audienceCount($prod)===2&&$d->counts($now,$prod)['queued']===2&&!$d->recipientAllowed('critical','@pid:103'),'production admits both and only verified configured recipients');
+    privateDb($root)->exec('UPDATE pra_sender_clock SET last_attempt=last_attempt-301');
+    $j=$d->next($now);mustS($j&&$j['record_key']==='@pid:102'&&(int)$j['run_id']===$prod,'first production recipient');
+    $data['production']=$prod;file_put_contents($root.'/fixture.json',json_encode($data));
+    echo "PASS F selected pilot allowlist, revoked old intent, independent production activation and verified-only multi-recipient admission\n";exit;
+}
+if($action==='assert_production_first'){
+    mustS($d->counts($now,$data['production'])['accepted']===1&&$d->counts($now,$data['production'])['queued']===1,'first distinct production receipt');
+    mustS(!$d->next($now),'global cadence applies across recipients');
+    privateDb($root)->exec('UPDATE pra_sender_clock SET last_attempt=last_attempt-301');
+    $j=$d->next($now);mustS($j&&$j['record_key']===SenderStore::PILOT,'next different production recipient');
+    echo "PASS F production per-recipient receipts and shared global rate cap\n";exit;
+}
+if($action==='assert_production_second'){
+    mustS($d->counts($now,$data['production'])['accepted']===2,'two distinct real SMTP acceptances in one production campaign');
+    mustS($d->counts($now,$data['first'])['accepted']===1&&$s->delivery()->counts($now)['held']===2,'E2 history and held isolation preserved');
+    $d->setMode('all','paused',[],'admin',$now);
+    mustS(!$d->recipientAllowed('critical','@pid:102')&&!$d->recipientAllowed('digest',SenderStore::PILOT),'emergency stop across production and pilot');
+    $safe=json_encode([$d->page(1),$d->workerStatus(),$d->counts($now)]);
+    mustS(!str_contains($safe,'@example.invalid')&&!str_contains($safe,'token_hash')&&!str_contains($safe,'fingerprint'),'safe production monitor and history');
+    // Simulate upgrade of exact E2 schema/control row without exposing addresses.
+    $d->setChannel('critical',true,'admin',$now);
+    $db=privateDb($root);$db->exec('DROP TABLE pra_sender_modes; DROP TABLE pra_sender_pilots; DROP TABLE pra_sender_monitor; ALTER TABLE pra_sender_intents DROP COLUMN audience_count');
+    $migrated=Registry::open($root)->sender();
+    mustS($migrated->controls()['critical']['mode']==='pilot'&&$migrated->recipientAllowed('critical',SenderStore::PILOT)&&!$migrated->recipientAllowed('critical','@pid:102')&&$migrated->counts($now,$data['production'])['accepted']===2,'E2 additive upgrade retains singleton pilot and accepted history');
+    $migrated->setMode('all','paused',[],'admin',$now);
+    echo "PASS F two real production SMTP messages to distinct recipients, no pending recipient, rollback-safe singleton migration and emergency stop\n";exit;
 }
 throw new RuntimeException('Unknown sender fixture action');

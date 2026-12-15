@@ -94,7 +94,13 @@ try{
  $ledger->setAutomatic(true,'admin',$now);
  mustC($planner->scheduled($now,microtime(true)+5)['status']==='current','automatic completed-scan cooldown');
  $out=$planner->scheduled($now+901,microtime(true)+10);
- mustC(in_array($out['status'],['completed','building'],true),'enabled automatic scheduled planning');
+ mustC(in_array($out['status'],['completed','building','no_due'],true),'enabled automatic scheduled planning or proven no-due check');
+ $emptyRoot=$tmp.'/empty-web';mkdir($emptyRoot,0700);$emptyRegistry=Registry::initialize($emptyRoot);
+ $emptyPlanner=new Planner($emptyRegistry,new PDO('sqlite::memory:'));
+ $emptyPlanner->ledger()->setAutomatic(true,'admin',$now);
+ $out=$emptyPlanner->scheduled($now,microtime(true)+5);
+ mustC($out['status']==='no_due'&&$emptyPlanner->ledger()->recent()===[]&&$emptyPlanner->ledger()->digestCheck()['status']==='no_due','no due periods creates no run and needs no Green schema');
+ mustC(Planner::nextDue($registry->own('@pid:124'),$now)===strtotime('2026-12-21 07:00 UTC'),'next weekly date follows local schedule');
  $ledger->setAutomatic(false,'admin',$now);
  $cfg=$tmp.'/web/server/team-points/config';mkdir($cfg,0700,true);file_put_contents($cfg.'/config.local.php','<?php return [];');
  putenv('P2K_TP_CONFIG='.$cfg.'/config.local.php');

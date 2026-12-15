@@ -8,7 +8,7 @@ require_once dirname(__DIR__,2).'/server/emailalerts/src/Simulation.php';
 require_once dirname(__DIR__,2).'/server/emailalerts/src/Planner.php';
 require_once dirname(__DIR__,2).'/server/emailalerts/src/PlanningAdmin.php';
 require_once dirname(__DIR__,2).'/server/emailalerts/src/VerificationTransport.php';
-use P2K\EmailAlerts\{Registry,Identity,Simulation,Planner,PlanningAdmin,VerificationTransport};
+use P2K\EmailAlerts\{Registry,Identity,Simulation,Planner,PlanningAdmin,VerificationTransport,SenderStore};
 use P2K\TeamPoints\{ApiException,Auth,OAuthSession,PreviewIsolation};
 use P2K\Green\GreenConfig;
 header('Content-Type: text/html; charset=utf-8');
@@ -22,7 +22,7 @@ function url(array $q=[]):string{return '/api/emailalerts/'.($q?'?'.http_build_q
 // Preserve independent pagination, filters and selected detail context.
 function adminUrl(array $changes=[],string $anchor=''):string{
     $q=['pra_admin'=>'1'];
-    foreach(['q','page','user','history_page','plan_run','runs_page','plans_page','diagnostics_page','events_page','campaign_select','verification_page','delivery_page','sender_page','other_plans_page','tab'] as $k){
+    foreach(['q','page','user','history_page','plan_run','runs_page','plans_page','diagnostics_page','events_page','campaign_select','verification_page','delivery_page','sender_page','other_plans_page','digest_schedule_page','all_runs','tab'] as $k){
         if(is_string($_GET[$k]??null))$q[$k]=$_GET[$k];
     }
     foreach($changes as $k=>$v){if($v===null)unset($q[$k]);else $q[$k]=$v;}
@@ -39,7 +39,7 @@ function adminPager(array $listing,string $name,string $label,string $anchor,arr
     echo '</nav>';
 }
 function pageStart(string $title):void{
-    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.11-pra-e2-sender"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script></head><body><main><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.11-pra-f"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script></head><body><main><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
 }
 function finish():never{echo '</main></body></html>';exit;}
 function notice(string $message,int $status=200):never{http_response_code($status);pageStart('Personal Recruitment Alerts');echo '<p class="notice">'.h($message).'</p><p><a href="/">Return to dashboard</a></p>';finish();}
@@ -182,11 +182,16 @@ try{
                 }
                 elseif($store&&$action==='sender_control'){
                     $kind=is_string($_POST['channel']??null)?$_POST['channel']:'';
-                    $enable=($_POST['enabled']??'')==='1';
-                    if($enable&&($_POST['confirm_pilot']??'')!=='1')throw new InvalidArgumentException('Explicit pilot authorization is required.');
-                    if($enable&&!in_array($transportStatus,['Ready — manual pilot only','Configured — verification paused'],true))throw new InvalidArgumentException('Configure the protected SMTP transport first.');
-                    $store->sender()->setChannel($kind,$enable,$user,time());
-                    $message=$enable?'Live pilot delivery enabled for ximoon only. Create a fresh campaign or wait for a new due digest.':'Recruitment delivery paused. Queued pilot deliveries for the paused channel cannot resume automatically.';
+                    $mode=is_string($_POST['mode']??null)?$_POST['mode']:(($_POST['enabled']??'')==='1'?'pilot':'paused');
+                    if(!in_array($mode,['paused','pilot','production'],true))throw new InvalidArgumentException('Invalid delivery mode.');
+                    if($mode==='pilot'&&($_POST['confirm_pilot']??'')!=='1')throw new InvalidArgumentException('Explicit pilot authorization is required.');
+                    if($mode==='production'&&(($_POST['confirm_production']??'')!=='1'||($_POST['confirm_capacity']??'')!=='1'))throw new InvalidArgumentException('Explicit production authorization and delivery capacity acknowledgement are required.');
+                    if($mode!=='paused'&&!in_array($transportStatus,['Ready — manual pilot only','Configured — verification paused'],true))throw new InvalidArgumentException('Configure the protected SMTP transport first.');
+                    $sender=$store->sender();
+                    $pilots=$mode==='pilot'?$sender->resolvePilots(is_string($_POST['pilot_users']??null)?$_POST['pilot_users']:'ximoon'):[];
+                    $sender->setMode($kind,$mode,$pilots,$user,time());
+                    $message=$mode==='paused'?'Recruitment delivery paused. Queued deliveries for the paused channel cannot resume automatically.':($mode==='pilot'&&$pilots===[SenderStore::PILOT]?'Live pilot delivery enabled for ximoon only.':('Delivery scope updated: '.SenderStore::modeLabel($sender->controls()[$kind]).'.')).' Create a fresh campaign or wait for a new due digest.';
+
                 }
                 elseif($store&&in_array($action,['delivery_stage','delivery_cancel'],true)){
                     if(($_POST['confirm_delivery']??'')!=='1')throw new InvalidArgumentException('Explicit confirmation is required.');
@@ -226,7 +231,7 @@ try{
                                 if(($_POST['confirm_plan']??'')!=='1')throw new InvalidArgumentException('Explicit approval is required.');
                                 if($action==='plan_send'){
                                     $sender=$store->sender();$epoch=(int)($_POST['sender_epoch']??-1);
-                                    if(!in_array($transportStatus,['Ready — manual pilot only','Configured — verification paused'],true)||!$sender->canAuthorize($ledger->run($planRunId),$now)||(int)$sender->controls()['critical']['epoch']!==$epoch)throw new InvalidArgumentException('Live pilot authorization is unavailable or changed. Create a fresh eligible preview.');
+                                    if(!in_array($transportStatus,['Ready — manual pilot only','Configured — verification paused'],true)||!$sender->canAuthorize($ledger->run($planRunId),$now)||(int)$sender->controls()['critical']['epoch']!==$epoch)throw new InvalidArgumentException('Live authorization is unavailable or changed. Create a fresh eligible preview.');
                                     $ledger->approve($planRunId,$user,$now);
                                     $sender->authorize($planRunId,$epoch,$user,$now);
                                 }else $ledger->approve($planRunId,$user,$now);
@@ -237,7 +242,9 @@ try{
                             $run=$planner->step($planRunId,$now,microtime(true)+5.0);
                             $message='Planning run #'.$planRunId.' · '.str_replace('_',' ',$run['status']).'. No emails generated or sent.';
                             if($run['kind']==='critical'&&$store->sender()->hasIntent($planRunId)){
-                                $message=$run['status']==='authorized'?'Campaign #'.$planRunId.' authorized for live pilot delivery to ximoon only. The maintenance worker will revalidate and process the eligible plan. No email has been sent by this request.':'Campaign #'.$planRunId.' live pilot authorization recorded. Continue audience revalidation before delivery.';
+                                $sender=$store->sender();$channel=$sender->controls()['critical'];
+                                $scope=$channel['mode']==='pilot'&&array_column($channel['pilots'],'record_key')===[SenderStore::PILOT]?'live pilot delivery to ximoon only':'live delivery to '.$sender->audienceCount($planRunId).' reviewed recipient(s)';
+                                $message=$run['status']==='authorized'?'Campaign #'.$planRunId.' authorized for '.$scope.'. The maintenance worker will revalidate and process the eligible plans. No email has been sent by this request.':'Campaign #'.$planRunId.' live authorization recorded. The maintenance worker will continue bounded audience revalidation.';
                             }elseif($run['kind']==='critical'&&$run['status']==='authorized'&&in_array($action,['plan_approve','plan_step'],true)&&($_POST['stage_after_approval']??'')==='1'){
                                 $staged=$store->delivery()->stageRun($planRunId,$user,time());
                                 $message.=' '.$staged.' delivery entries staged and held.';
@@ -258,9 +265,9 @@ try{
                     $message='Preferences saved. Your address remains verified.';
                 }elseif($action==='request_verification'){
                     if($transportStatus!=='Ready — manual pilot only')throw new InvalidArgumentException('Verification transport is not available yet.');
-                    $store->requestVerification($recordKey,time());$message=$verificationWorker['enabled']?'Verification requested. The maintenance worker will process your queued request. No recruitment emails are enabled.':'Verification requested. A server operator must release the verification message. No recruitment emails are enabled.';
+                    $store->requestVerification($recordKey,time());$message=$verificationWorker['enabled']?'Verification requested. The maintenance worker will process your queued request. Recruitment delivery requires verified, configured consent and an enabled delivery scope.':'Verification requested. A server operator must release the verification message. Recruitment delivery requires verified, configured consent and an enabled delivery scope.';
                 }elseif($action==='confirm_verification'){
-                    $store->confirmVerification($recordKey,is_string($_POST['verification_code']??null)?trim($_POST['verification_code']):'',time());$message='Email address verified. Recruitment delivery remains disabled.';
+                    $store->confirmVerification($recordKey,is_string($_POST['verification_code']??null)?trim($_POST['verification_code']):'',time());$message='Email address verified. Configure your notification preferences to qualify for recruitment delivery.';
                 }else throw new InvalidArgumentException('Unknown subscription action.');
             }
         }catch(InvalidArgumentException $e){http_response_code(400);$message=$e->getMessage();}
@@ -295,10 +302,10 @@ try{
         if($post&&($_POST['action']??'')==='plan_start'&&$selectedRun!==null)unset($_GET['campaign_select']);
         $sender=$store&&!$preview?$store->sender():null;$channels=$sender?$sender->controls():[];
         $liveEnabled=$sender&&($channels['critical']['enabled']||$channels['digest']['enabled']);
-        $liveLabel=$liveEnabled?'Live pilot only — ximoon':'Disabled — verification transport only';
+        $liveLabel=$liveEnabled?'Critical: '.SenderStore::modeLabel($channels['critical']).' · Digests: '.SenderStore::modeLabel($channels['digest']):'Disabled — verification transport only';
         pageStart('Recruitment Alerts — Administration');
         if($tab==='critical')echo '<script defer src="/assets/js/shared/match-lineup-model.js?v=2.16.11-pra-e2-admin"></script>';
-        echo '<script defer src="/assets/js/pages/emailalerts-pagination.js?v=2.16.11-pra-e2-sender"></script>';
+        echo '<script defer src="/assets/js/pages/emailalerts-pagination.js?v=2.16.11-pra-f"></script>';
         echo '<p><a href="'.h(url()).'">Member subscription page</a> · <a href="/?ui=v3&amp;page=administration">Return to Administration</a></p>';
         if($preview)echo '<p class="notice">Candidate preview: isolated read-only display. Production registry and key are not accessed.</p>';
         echo '<nav id="pra-tabs" class="pra-tabs" aria-label="Recruitment administration"'.($post&&$tab==='critical'?' data-pra-review="1"':'').'>';
@@ -306,7 +313,7 @@ try{
         echo '</nav><p class="pra-technical-link"><a href="'.h(adminUrl(['tab'=>'diagnostics','plan_run'=>null,'campaign_select'=>null])).'">Technical diagnostics &amp; installation</a></p><div id="pra-workspace"></div>';
         if($message!=='')echo '<p class="notice" role="status">'.h($message).'</p>';
         if($tab==='overview'){
-            echo '<section><h2>Overview</h2><p class="notice">'.($liveEnabled?'Recruitment delivery is restricted to the explicitly authorized ximoon pilot.':'Recruitment email delivery is disabled.').' Verification may operate independently.</p>';
+            echo '<section><h2>Overview</h2><p class="notice">'.($liveEnabled?h($liveLabel):'Recruitment email delivery is disabled.').' Verification may operate independently.</p>';
             if($store){
                 $c=$store->counts();$v=$store->verificationCounts();$d=$store->delivery()->counts(time());
                 echo '<div class="stats"><div><strong>'.h($c['active']).'</strong>Active subscribers</div><div><strong>'.h($c['pending_verification']).'</strong>Pending verification</div><div><strong>'.h($v['verified']??0).'</strong>Confirmed addresses</div><div><strong>'.h($c['verified_unconfigured']).'</strong>Awaiting configuration</div><div><strong>'.h($d['held']).'</strong>Held delivery entries</div><div><strong>'.h($store->planning()->automatic()?'Enabled':'Paused').'</strong>Automatic digest planning</div></div>';
@@ -324,7 +331,7 @@ try{
                 echo '<button name="action" value="initialize">Initialize private storage</button></form>';
             }elseif($tab==='settings'){
                 echo '<form method="post" action="'.h(adminUrl(['tab'=>'settings'],'pra-workspace')).'">';formToken($csrf,$adminCsrf);
-                echo '<input type="hidden" name="enabled" value="'.($diag['enrollment_enabled']?'0':'1').'"><button name="action" value="enrollment">'.($diag['enrollment_enabled']?'Pause enrollment':'Open pilot enrollment').'</button></form><p>Enrollment begins with email registration and verification. Notification preferences are configured after verification. Recruitment sending has independent pilot controls.</p>';
+                echo '<input type="hidden" name="enabled" value="'.($diag['enrollment_enabled']?'0':'1').'"><button name="action" value="enrollment">'.($diag['enrollment_enabled']?'Pause enrollment':'Open pilot enrollment').'</button></form><p>Enrollment begins with email registration and verification. Notification preferences are configured after verification. Recruitment sending has independent delivery controls.</p>';
             }
         }
         echo '</section>';
@@ -332,6 +339,7 @@ try{
         if($tab==='diagnostics'){
             echo '<section><h2>Technical diagnostics &amp; installation</h2><dl><dt>SMTP configuration</dt><dd>'.h($transportStatus).'</dd><dt>Automatic verification worker</dt><dd>'.($verificationWorker['enabled']?'Enabled':'Paused').'</dd><dt>Last automatic attempt (UTC)</dt><dd>'.h($verificationWorker['last_attempt']?gmdate('Y-m-d H:i:s',$verificationWorker['last_attempt']):'Never').'</dd><dt>Last attempt result</dt><dd>'.h(str_replace('_',' ',$verificationWorker['last_status'])).'</dd></dl><p>Private SMTP configuration is operator-provisioned outside the public web root. Never display credentials or regenerate an existing encryption key. Install cumulative candidates through Release Control: preview, then promote. The existing maintenance worker processes verification; no extra cron is required.</p>';
             if($store&&!$preview){
+                PlanningAdmin::deliverySummary($sender,time());
                 echo '<h3>Membership reconciliation</h3><form method="post" action="'.h(adminUrl(['tab'=>'diagnostics'],'pra-workspace')).'">';formToken($csrf,$adminCsrf);echo '<label>Registry page to reconcile <input name="page" type="number" min="1" value="1"></label><button name="action" value="reconcile">Reconcile membership and aliases (50 records)</button></form><p class="muted">Uses synchronized Green data only. No emails are sent.</p>';
                 echo '<details><summary>Read-only host verification diagnostic</summary><p>Run from the physical P2K checkout. Use the promoted runtime script and the PHP 8.5 CLI. Substitute the player ID if checking another subscriber.</p><pre class="pra-command">'.h(<<<'SHELL'
 ROOT="$(cd ~/PromoteToKing && pwd -P)"
@@ -364,28 +372,37 @@ SHELL
             echo '</tbody></table></div>';adminPager($vp,'verification_page','Verification requests','pra-verification-transport');}echo '</section>';
         }
         if($tab==='settings'){
-            echo '<section id="pra-sender-controls"><h2>Recruitment transmission — pilot</h2><p>Only ximoon (stable Chess.com player ID 97178750) can receive live recruitment emails in this increment. Other verified subscribers remain preview-only for delivery. Both channels are disabled on first installation. Held staging entries never become sendable.</p>';
+            echo '<section id="pra-sender-controls"><h2>Recruitment transmission</h2><p>Critical alerts and automatic digests have independent delivery scopes. An existing pilot stays a pilot on installation. Production delivery is never enabled by an upgrade. Held entries cannot be released for transmission.</p>';
             if($sender){
                 echo '<p>Pilot subscription: '.($sender->pilotReady()?'Verified and configured':'Not available').'</p>';
+                $smtpReady=in_array($transportStatus,['Ready — manual pilot only','Configured — verification paused'],true);
                 foreach(['critical'=>'Critical alerts','digest'=>'Automatic digests'] as $k=>$label){
-                    $on=(bool)$channels[$k]['enabled'];
-                    echo '<h3>'.h($label).' — '.($on?'Enabled for pilot':'Paused').'</h3><form method="post" action="'.h(adminUrl(['tab'=>'settings'])).'">';formToken($csrf,$adminCsrf);
-                    echo '<input type="hidden" name="channel" value="'.h($k).'"><input type="hidden" name="enabled" value="'.($on?'0':'1').'">';
-                    if(!$on)echo '<label class="choice"><input type="checkbox" name="confirm_pilot" value="1" required> I authorize live '.h(strtolower($label)).' to ximoon only.</label>';
-                    echo '<button'.($on?' class="secondary"':'').' name="action" value="sender_control"'.(!$on&&(!$sender->pilotReady()||!in_array($transportStatus,['Ready — manual pilot only','Configured — verification paused'],true))?' disabled':'').'>'.($on?'Pause ':'Enable pilot ').h(strtolower($label)).'</button></form>';
+                    $c=$channels[$k];$on=$c['enabled'];
+                    echo '<h3>'.h($label).' — '.h(SenderStore::modeLabel($c)).'</h3>';
+                    if($on){
+                        echo '<form method="post" action="'.h(adminUrl(['tab'=>'settings'])).'">';formToken($csrf,$adminCsrf);
+                        echo '<input type="hidden" name="channel" value="'.h($k).'"><input type="hidden" name="mode" value="paused"><button class="secondary" name="action" value="sender_control">Pause '.h(strtolower($label)).'</button></form>';
+                    }
+                    echo '<details><summary>Configure selected pilot accounts</summary><form method="post" action="'.h(adminUrl(['tab'=>'settings'])).'">';formToken($csrf,$adminCsrf);
+                    echo '<input type="hidden" name="channel" value="'.h($k).'"><input type="hidden" name="mode" value="pilot"><label>Verified subscriber usernames (comma separated, maximum 20)<input name="pilot_users" value="'.h($c['pilots']?implode(', ',array_column($c['pilots'],'username')):'ximoon').'" maxlength="1600" required></label><label class="choice"><input type="checkbox" name="confirm_pilot" value="1" required> I authorize live delivery to these selected pilot accounts only.</label><button name="action" value="sender_control"'.(!$smtpReady?' disabled':'').'>Enable pilot '.h(strtolower($label)).'</button></form></details>';
+                    if($c['mode']!=='production'){
+                        echo '<details><summary>Activate production delivery</summary><form method="post" action="'.h(adminUrl(['tab'=>'settings'])).'">';formToken($csrf,$adminCsrf);
+                        echo '<input type="hidden" name="channel" value="'.h($k).'"><input type="hidden" name="mode" value="production"><label class="choice"><input type="checkbox" name="confirm_production" value="1" required> I authorize live '.h(strtolower($label)).' to all qualifying, verified and consenting subscribers.</label><label class="choice"><input type="checkbox" name="confirm_capacity" value="1" required> I understand that only one recruitment email can be attempted per five minutes; critical permissions expire after one hour and digest plans after their delivery window.</label><button name="action" value="sender_control"'.(!$smtpReady?' disabled':'').'>Enable production '.h(strtolower($label)).'</button></form></details>';
+                    }
                 }
                 echo '<form method="post" action="'.h(adminUrl(['tab'=>'settings'])).'">';formToken($csrf,$adminCsrf);
-                echo '<input type="hidden" name="channel" value="all"><input type="hidden" name="enabled" value="0"><button class="pra-danger" name="action" value="sender_control">Emergency stop — pause all recruitment delivery</button></form><p class="muted">Pause invalidates queued permission immediately. An email already accepted by SMTP cannot be recalled. Re-enabling requires a fresh campaign or a future digest slot. Verification remains independent.</p>';
+                echo '<input type="hidden" name="channel" value="all"><input type="hidden" name="mode" value="paused"><button class="pra-danger" name="action" value="sender_control">Emergency stop — pause all recruitment delivery</button></form><p class="muted">Changing scope invalidates prior queued permissions. An email already accepted by SMTP cannot be recalled. Re-enabling requires a fresh campaign or a future digest slot. Verification remains independent.</p>';
             }
             echo '</section>';finish();
         }
         if($store&&!$preview&&$tab==='history'){
+            PlanningAdmin::deliverySummary($sender,time());
             $sp=$sender->page(adminPageNumber('sender_page'));
             echo '<section id="pra-live-deliveries"><h2>Live recruitment delivery history</h2><p>SMTP accepted means the mail server accepted the message, not inbox delivery. Unconfirmed attempts are never retried. <a href="'.h(adminUrl(['tab'=>'history'])).'">Refresh</a></p><div class="scroll"><table><thead><tr><th>Plan / run</th><th>Recipient</th><th>Type</th><th>State</th><th>Updated (UTC)</th><th>Result</th></tr></thead><tbody>';
             foreach($sp['rows'] as $j)echo '<tr><td>#'.h($j['plan_id']).' / <a href="'.h(adminUrl(['tab'=>null,'plan_run'=>$j['run_id']])).'">#'.h($j['run_id']).'</a></td><td>'.h($j['username']).'</td><td>'.h($j['kind']).'</td><td>'.h(str_replace('_',' ',$j['state'])).'</td><td>'.h(gmdate('Y-m-d H:i:s',(int)$j['updated'])).'</td><td>'.h($j['reason']).'</td></tr>';
             echo '</tbody></table></div>';adminPager($sp,'sender_page','Live recruitment delivery history','pra-live-deliveries');echo '</section>';
             $delivery=$store->delivery();$now=time();$dc=$delivery->counts($now);$dp=$delivery->page(adminPageNumber('delivery_page'),$now);
-            echo '<section id="pra-delivery-queue"><h2>Recruitment delivery queue</h2><p class="notice">Held staging is separate from live pilot delivery. Neither staging nor planning-only approval releases an email.</p><dl><dt>Held</dt><dd>'.h($dc['held']).'</dd><dt>Cancelled</dt><dd>'.h($dc['cancelled']).'</dd><dt>Expired</dt><dd>'.h($dc['expired']).'</dd></dl>';
+            echo '<section id="pra-delivery-queue"><h2>Recruitment delivery queue</h2><p class="notice">Held staging is separate from live recruitment delivery. Neither staging nor planning-only approval releases an email.</p><dl><dt>Held</dt><dd>'.h($dc['held']).'</dd><dt>Cancelled</dt><dd>'.h($dc['cancelled']).'</dd><dt>Expired</dt><dd>'.h($dc['expired']).'</dd></dl>';
             echo '<details><summary>Advanced queue controls</summary><p>Stage up to 50 current, configured recipients from a completed scheduled digest or a critical run authorized within the last hour. Prefer the campaign or digest workspace for normal staging. Preview, empty, stale and changed plans cannot be staged. Staging is idempotent.</p>';
             echo '<form method="post" action="'.h(adminUrl([],'pra-delivery-queue')).'">';formToken($csrf,$adminCsrf);
             echo '<label>Planning run ID<input type="number" name="run_id" min="1" required'.($planRunId?' value="'.h($planRunId).'"':'').'></label><label class="choice"><input type="checkbox" name="confirm_delivery" value="1" required> Confirm staging or cancellation (no sending)</label><button name="action" value="delivery_stage">Stage held delivery entries</button> <button class="secondary" name="action" value="delivery_cancel">Cancel held entries for run</button></form></details>';
@@ -431,7 +448,7 @@ SHELL
                         echo '<p class="muted">Window: '.h($ctx['from']).' → '.h($ctx['until']).'<br>UTC: '.h($ctx['fromUtc']).' → '.h($ctx['untilUtc']).'<br>'.h(prefText($ctx['preferences'])).'</p>';
                         echo '<div class="stats pra-simulation-stats">';
                         foreach(['total'=>'Upcoming matches','radar_priority'=>'Radar priority (same snapshot)','qualifying'=>'PRA qualifying','provisional'=>'Radar candidates awaiting verification','withheld'=>'Other unresolved matches','excluded'=>'Excluded'] as $key=>$label)echo '<div><strong>'.h($cnt[$key]).'</strong>'.h($label).'</div>';
-                        echo '</div><p class="muted">Green acquisition target: '.h($ctx['freshnessTargetSeconds']===null?'Unavailable':round($ctx['freshnessTargetSeconds']/60,1).' min').' · '.h($cnt['refresh_overdue']).' observations beyond that target. The pilot still requires match verification within 24 hours and ratings within 72 hours. No new acquisition is triggered.</p>';
+                        echo '</div><p class="muted">Green acquisition target: '.h($ctx['freshnessTargetSeconds']===null?'Unavailable':round($ctx['freshnessTargetSeconds']/60,1).' min').' · '.h($cnt['refresh_overdue']).' observations beyond that target. Recruitment delivery still requires match verification within 24 hours and ratings within 72 hours. No new acquisition is triggered.</p>';
                     }
                     if($simulation['matches'])echo '<h4>Qualifying matches</h4>';
                     echo '<div data-pra-paginate="Qualifying matches">';
@@ -477,11 +494,12 @@ SHELL
     $p=$own['preferences']??Registry::defaults();
     pageStart('Personal Recruitment Alerts');
     echo '<p>Signed in as <strong>'.h($user).'</strong> · <a href="/">Return to dashboard</a></p>';
-    $pilotLive=false;
-    if(!$preview&&$store&&$recordKey==='@pid:97178750'&&($own['status']??'')==='active'){
-        $memberChannels=$store->sender()->controls();$pilotLive=(bool)($memberChannels['critical']['enabled']||$memberChannels['digest']['enabled']);
+    $memberLive=false;
+    if(!$preview&&$store&&($own['status']??'')==='active'){
+        $memberSender=$store->sender();$p=$own['preferences'];
+        $memberLive=(($p['critical']||$p['frequency']==='critical')&&$memberSender->recipientAllowed('critical',$recordKey))||($p['frequency']!=='critical'&&$memberSender->recipientAllowed('digest',$recordKey));
     }
-    echo '<p>Receive personalized recommendations for matches where your participation can make a difference. '.($pilotLive?'Your account is included in the live delivery pilot.':'Recruitment email delivery is not enabled for your account yet.').'</p>';
+    echo '<p>Receive personalized recommendations for matches where your participation can make a difference. '.($memberLive?'Your account is included in the currently enabled recruitment delivery scope.':'Recruitment email delivery is not enabled for your account yet.').'</p>';
     if($preview)echo '<p class="notice">Candidate preview: no access to the production registry and no writes.</p>';
     if($message!=='')echo '<p class="notice" role="status">'.h($message).'</p>';
     if($own)echo '<p>Status: <strong>'.h(labelStatus($own['status'])).'</strong></p>';

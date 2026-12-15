@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as d:
     Path(ext).write_text('subjectAltName=DNS:'+HOST+'\nextendedKeyUsage=serverAuth\n')
     openssl('x509','-req','-in',csr,'-CA',ca,'-CAkey',key,'-CAcreateserial','-days','1','-extfile',ext,'-out',cert)
     tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.minimum_version=ssl.TLSVersion.TLSv1_2;tls.load_cert_chain(cert,skey)
-    def run(mode,trust=True,current=True,worker_root=None,sender_root=None,expected_match=None,lose_ack=False):
+    def run(mode,trust=True,current=True,worker_root=None,sender_root=None,expected_match=None,lose_ack=False,expected_recipient='member@example.invalid'):
         port=465 if mode=='tls' else 587
         listener=socket.socket();listener.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);listener.bind(('127.0.0.1',port));listener.listen(1);listener.settimeout(8)
         transcript=[];fail=[]
@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as d:
                 v=line()
                 if not current:assert v==b'';return
                 assert v==b'MAIL FROM:<sender@example.invalid>\r\n';sock.sendall(b'250 ok\r\n')
-                assert line()==b'RCPT TO:<member@example.invalid>\r\n';sock.sendall(b'250 ok\r\n')
+                assert line()==('RCPT TO:<'+expected_recipient+'>\r\n').encode();sock.sendall(b'250 ok\r\n')
                 assert line()==b'DATA\r\n';sock.sendall(b'354 go\r\n');raw=[]
                 while True:
                     v=f.readline();assert v
@@ -50,6 +50,10 @@ with tempfile.TemporaryDirectory() as d:
                     assert re.findall(rb'https://www\.chess\.com/club/matches/(\d+)',text)==[str(expected_match).encode()]
                     assert b'Fixture administrator note' in text if expected_match!=903 else b'daily recruitment digest' in text
                     assert b'#verify=' not in text
+                    html=msg.get_payload(1).get_payload(decode=True)
+                    assert b'https://images.chesscomfiles.com/uploads/v1/fixture.png' in html
+                    assert html.count(b'text-decoration:underline!important')==3 and b'max-width:600px' not in html and b'float:right' not in html
+                    assert b'Unsubscribe from recruitment emails' in html
                 else:
                     assert (re.search(rb'#verify=[a-f0-9]{64}',text) if worker_root else b'#verify='+b'a'*64 in text)
                 if not lose_ack:sock.sendall(b'250 queued\r\n')
@@ -99,10 +103,10 @@ with tempfile.TemporaryDirectory() as d:
     physical2=Path(d)/'physical-sender';physical2.mkdir()
     control2=physical2/'runtime/release-control'
     app2=control2/'runtime-trees/fixture/app'
-    for name in ('Registry.php','Identity.php','VerificationTransport.php','VerificationWorker.php','SenderWorker.php','SenderStore.php','Planner.php','PlanningStore.php','DeliveryStore.php','Simulation.php','MemberReason.php','MessageRenderer.php'):
+    for name in ('Registry.php','Identity.php','VerificationTransport.php','VerificationWorker.php','SenderWorker.php','SenderStore.php','Planner.php','PlanningStore.php','DeliveryStore.php','Simulation.php','MemberReason.php','MessageRenderer.php','MessageAssets.php'):
         rel=Path('server/emailalerts/src')/name
         dst=app2/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
-    for rel in ('server/widgets/src/RecruitmentNeed.php','server/widgets/src/RecruitmentRadarGreenReadService.php','server/team-points-green/src/RegistrationRoster.php'):
+    for rel in ('server/widgets/src/RecruitmentNeed.php','server/widgets/src/RecruitmentRadarGreenReadService.php','server/team-points-green/src/RegistrationRoster.php','server/team-points/src/Repository.php'):
         dst=app2/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     (control2/'state.json').write_text(json.dumps({'mode':'slots','public_release':'fixture'}))
     conf2=physical2/'server/team-points/config/config.local.php';conf2.parent.mkdir(parents=True)
@@ -116,3 +120,8 @@ with tempfile.TemporaryDirectory() as d:
     sender_fixture('assert_failure')
     run('tls',sender_root=physical2,expected_match=903)
     sender_fixture('assert_digest')
+    sender_fixture('seed_production')
+    run('tls',sender_root=physical2,expected_match=901,expected_recipient='other@example.invalid')
+    sender_fixture('assert_production_first')
+    run('tls',sender_root=physical2,expected_match=901)
+    sender_fixture('assert_production_second')

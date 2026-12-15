@@ -33,6 +33,16 @@ final class Planner
         if(!$consent||$due->getTimestamp()>$now||$due->getTimestamp()<$consent)return null;
         return ['key'=>$freq.':'.$due->format('Y-m-d'),'due'=>$due->getTimestamp()];
     }
+    /** Next strictly future local schedule, including DST. */
+    public static function nextDue(array $row,int $now):?int
+    {
+        $p=$row['preferences'];$freq=$p['frequency'];
+        if(!in_array($freq,['daily','weekly'],true))return null;
+        $local=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone($p['timezone']?:'UTC'));
+        $due=($freq==='weekly'?$local->modify('monday this week'):$local)->setTime(self::DAILY_HOUR,0,0);
+        if($due->getTimestamp()<=$now)$due=$due->modify($freq==='weekly'?'+7 days':'+1 day');
+        return $due->getTimestamp();
+    }
     public function catalogue(int $now):array
     {
         $c=Radar::privateCatalog($this->green,Registry::CLUB,$now);
@@ -131,7 +141,7 @@ final class Planner
                 $status=$pending?'preview_pending':match($r['kind']){'critical'=>'candidate','digest_preview'=>'preview_active',default=>'planned'};
             }
             $items[]=['record_key'=>$row['record_key'],'revision'=>$row['revision'],'slot'=>$slot['key']??null,'due'=>$slot['due']??$now,
-                'status'=>$status,'matches'=>$matches,'reason'=>$status==='empty'?'No qualifying matches; no digest':($pending?'Pending verification — preview only':'Planning only; delivery disabled'),'dedupe'=>$dedupe];
+                'status'=>$status,'matches'=>$matches,'reason'=>$status==='empty'?'No qualifying matches; no digest':($pending?'Pending verification — preview only':'Planning only; separate live authorization required'),'dedupe'=>$dedupe];
         }
         $done=$processed===count($rows)&&count($rows)<$limit;
         $this->ledger->commitBatch((int)$r['id'],$r['cursor'],$cursor,$items,$skip,$defer,$done,$now,$diagnostics);
@@ -157,7 +167,7 @@ final class Planner
                     $result=Simulation::run($row,$this->green,$now,$catalog,$r['kind']==='critical',$identity,$memo);
                     $old=array_fill_keys(array_map('strval',array_column($plan['matches'],'matchId')),true);
                     $matches=array_values(array_filter($result['matches'],static fn($m)=>isset($old[(string)$m['matchId']])));
-                    if($matches)$reason='Revalidated; planning only, delivery disabled';
+                    if($matches)$reason='Revalidated; separate live authorization required';
                 }
             }
             $updates[]=['id'=>$cursor,'status'=>$matches?'planned':'cancelled','matches'=>$matches?:$plan['matches'],'reason'=>$reason];
@@ -166,13 +176,52 @@ final class Planner
         $this->ledger->commitReview((int)$r['id'],(int)$r['plan_cursor'],$cursor,$updates,$done,$now);
         return $this->ledger->run((int)$r['id']);
     }
+    /** Private bounded due-period preflight. If the bound is reached,
+     * fall back to the existing resumable planner; never assert no work
+     * from an incomplete scan. No Green reads in the no-due path. */
+    public function dueScan(int $now,float $deadline):array
+    {
+        $out=['scanned'=>0,'due'=>0,'complete'=>false,'next_due'=>null];$cursor='';
+        for($batch=0;$batch<5;$batch++){
+            if(microtime(true)+.25>=$deadline)return $out;
+            $rows=$this->registry->planningBatch($cursor,100);
+            foreach($rows as $row){
+                if(microtime(true)+.25>=$deadline)return $out;
+                $cursor=$row['record_key'];$out['scanned']++;
+                if(!$row['email_set']||!$row['consent_version'])continue;
+                $next=self::nextDue($row,$now);
+                if($next!==null)$out['next_due']=min($out['next_due']??PHP_INT_MAX,$next);
+                $slot=self::slot($row,$now);
+                if(!$slot)continue;
+                $key=$row['record_key'].'|'.$slot['key'];$pending=$row['status']==='pending_verification';
+                $due=!$this->ledger->hasSlot(($pending?'pending|':'').$key);
+                if($row['status']==='suspended_membership')$due=$due||!$this->ledger->hasSlot('pending|'.$key);
+                if($due)$out['due']++;
+            }
+            if(count($rows)<100){$out['complete']=true;return $out;}
+        }
+        return $out;
+    }
     public function scheduled(int $now,float $deadline):array
     {
         if(!$this->ledger->automatic())return ['status'=>'paused'];
         $this->ledger->maintain($now);
-        $id=$this->ledger->scheduledRun($now);
-        if($id===null)return ['status'=>'current'];
+        $id=$this->ledger->scheduledActive();
+        if($id===null&&$this->ledger->scheduledCooldown($now))return ['status'=>'current'];
+        if($id===null){
+            $scan=$this->dueScan($now,$deadline);
+            if($scan['complete']&&$scan['due']===0){
+                $this->ledger->recordDigestCheck($now,'no_due',$scan);
+                return ['status'=>'no_due','checked'=>$scan['scanned'],'next_due'=>$scan['next_due']];
+            }
+            $id=$this->ledger->scheduledRun($now);
+            if($id===null)return ['status'=>'current'];
+            $this->ledger->recordDigestCheck($now,'planning',$scan,$id);
+        }
         $r=$this->step($id,$now,$deadline);
+        $check=$this->ledger->digestCheck();
+        $scan=['scanned'=>(int)$check['scanned'],'due'=>(int)$check['due'],'complete'=>(bool)$check['complete'],'next_due'=>$check['next_due']];
+        $this->ledger->recordDigestCheck($now,$r['status'],$scan,$id);
         return ['status'=>$r['status'],'run_id'=>$id,'checked'=>(int)$r['checked'],'deferred'=>(int)$r['deferred'],'counts'=>$this->ledger->counts($id)];
     }
     /** Reuse release-aware CLI worker's physical config root; never invent a
@@ -186,6 +235,14 @@ final class Planner
         if(!$root||!is_dir(Registry::privateRoot($root)))return ['status'=>'not_initialized'];
         if(microtime(true)+.5>=$deadline)return ['status'=>'deferred'];
         $registry=Registry::open($root);
-        return (new self($registry,$green))->scheduled(time(),$deadline);
+        $planner=new self($registry,$green);$now=time();
+        // Live authorized critical revalidation progresses without repeated
+        // administrator clicks, independently of the digest planning switch.
+        $id=$planner->ledger()->nextLiveReview($now);
+        if($id!==null){
+            $run=$planner->step($id,$now,$deadline);
+            return ['status'=>'critical_'.$run['status'],'run_id'=>$id,'checked'=>(int)$run['checked'],'counts'=>$planner->ledger()->counts($id)];
+        }
+        return $planner->scheduled($now,$deadline);
     }
 }

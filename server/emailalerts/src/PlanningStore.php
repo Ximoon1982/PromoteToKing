@@ -16,7 +16,7 @@ final class PlanningStore
         $this->db=$db;
         // Already initialized registries should not take a write lock for
         // every status read or paused maintenance invocation.
-        $ready=(int)$db->query("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('pra_plan_settings','pra_runs','pra_plans','pra_plan_events','pra_cancel_changed_subscription','pra_campaign_meta','pra_campaign_diagnostics')")->fetchColumn()===7;
+        $ready=(int)$db->query("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('pra_plan_settings','pra_runs','pra_plans','pra_plan_events','pra_cancel_changed_subscription','pra_campaign_meta','pra_campaign_diagnostics','pra_digest_check')")->fetchColumn()===8;
         if($ready&&$db->query("SELECT 1 FROM pra_plan_settings WHERE club='promote-to-king'")->fetchColumn()!==false)return;
         // Additive and idempotent. Shared transaction/trigger with registry.
         $this->write(function(){
@@ -26,6 +26,8 @@ final class PlanningStore
             CREATE INDEX IF NOT EXISTS pra_plans_run ON pra_plans(run_id,id);
             CREATE INDEX IF NOT EXISTS pra_plans_recipient ON pra_plans(record_key,status);
             CREATE INDEX IF NOT EXISTS pra_runs_kind ON pra_runs(kind,status,id);
+            CREATE TABLE IF NOT EXISTS pra_digest_check (id INTEGER PRIMARY KEY CHECK(id=1),checked_at INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT 'never',scanned INTEGER NOT NULL DEFAULT 0,due INTEGER NOT NULL DEFAULT 0,complete INTEGER NOT NULL DEFAULT 0,next_due INTEGER,run_id INTEGER);
+            INSERT OR IGNORE INTO pra_digest_check(id) VALUES(1);
             CREATE TABLE IF NOT EXISTS pra_plan_events (id INTEGER PRIMARY KEY AUTOINCREMENT,run_id INTEGER,at INTEGER NOT NULL,actor TEXT NOT NULL,kind TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS pra_campaign_meta (run_id INTEGER PRIMARY KEY REFERENCES pra_runs(id) ON DELETE CASCADE,names TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS pra_campaign_diagnostics (id INTEGER PRIMARY KEY AUTOINCREMENT,run_id INTEGER NOT NULL REFERENCES pra_runs(id) ON DELETE CASCADE,record_key TEXT NOT NULL,revision INTEGER NOT NULL,reason TEXT NOT NULL,details TEXT NOT NULL,UNIQUE(run_id,record_key));
@@ -121,13 +123,34 @@ final class PlanningStore
     /** Existing run resumes even if the last slice was interrupted.
      * Avoid creating empty scan histories every five minutes.
      */
-    public function scheduledRun(int $now):?int
+    public function scheduledActive():?int
     {
         $id=$this->db->query("SELECT id FROM pra_runs WHERE kind='digest' AND status='building' ORDER BY id DESC LIMIT 1")->fetchColumn();
-        if($id!==false)return (int)$id;
+        return $id===false?null:(int)$id;
+    }
+    public function scheduledCooldown(int $now):bool
+    {
         $last=$this->db->query("SELECT MAX(updated) FROM pra_runs WHERE kind='digest' AND status='completed'")->fetchColumn();
-        if($last!==null&&$last!==false&&(int)$last>$now-900)return null;
+        return $last!==null&&$last!==false&&(int)$last>$now-900;
+    }
+    public function scheduledRun(int $now):?int
+    {
+        $id=$this->scheduledActive();
+        if($id!==null)return $id;
+        if($this->scheduledCooldown($now))return null;
         return $this->begin('digest',[],'','scheduler',$now);
+    }
+    public function digestCheck():array
+    {return $this->db->query('SELECT * FROM pra_digest_check WHERE id=1')->fetch();}
+    public function recordDigestCheck(int $now,string $status,array $scan,?int $run=null):void
+    {
+        $this->db->prepare('UPDATE pra_digest_check SET checked_at=?,status=?,scanned=?,due=?,complete=?,next_due=?,run_id=? WHERE id=1')->execute([$now,$status,$scan['scanned'],$scan['due'],(int)$scan['complete'],$scan['next_due'],$run]);
+    }
+    public function nextLiveReview(int $now):?int
+    {
+        if((int)$this->db->query("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('pra_sender_intents','pra_sender_modes','pra_sender_controls')")->fetchColumn()!==3)return null;
+        $q=$this->db->prepare("SELECT r.id FROM pra_runs r JOIN pra_sender_intents i ON i.run_id=r.id AND i.authorized_at=r.authorized_at JOIN pra_sender_controls c ON c.kind='critical' AND c.epoch=i.epoch JOIN pra_sender_modes m ON m.kind=c.kind AND m.epoch=c.epoch AND m.mode<>'paused' WHERE r.kind='critical' AND r.status='authorizing' AND r.authorized_at>? AND r.authorized_at<=? ORDER BY r.id LIMIT 1");
+        $q->execute([$now-3600,$now]);$id=$q->fetchColumn();return $id===false?null:(int)$id;
     }
     public function hasSlot(string $key):bool
     {
@@ -233,6 +256,7 @@ final class PlanningStore
             'runs'=>['pra_runs','t.*','','',[],'t.id DESC'],
             'critical_runs'=>['pra_runs','t.*',''," WHERE t.kind='critical'",[],'t.id DESC'],
             'digest_runs'=>['pra_runs','t.*',''," WHERE t.kind IN ('digest','digest_preview')",[],'t.id DESC'],
+            'digest_runs_actionable'=>['pra_runs','t.*',''," WHERE t.kind IN ('digest','digest_preview') AND (t.kind='digest_preview' OR t.status<>'completed' OR t.deferred>0 OR EXISTS(SELECT 1 FROM pra_plans p WHERE p.run_id=t.id AND p.status<>'empty'))",[],'t.id DESC'],
             'plans'=>['pra_plans','t.*,COALESCE(s.display_username,s.username,t.record_key) AS username',' LEFT JOIN subscriptions s ON s.club=? AND s.username=t.record_key',' WHERE t.run_id=?',[Registry::CLUB,$run],'t.id'],
             'eligible_plans'=>['pra_plans','t.*,COALESCE(s.display_username,s.username,t.record_key) AS username',' LEFT JOIN subscriptions s ON s.club=? AND s.username=t.record_key'," WHERE t.run_id=? AND t.status IN ('candidate','planned')",[Registry::CLUB,$run],"CASE WHEN t.record_key='@pid:97178750' THEN 0 ELSE 1 END,t.id"],
             'other_plans'=>['pra_plans','t.*,COALESCE(s.display_username,s.username,t.record_key) AS username',' LEFT JOIN subscriptions s ON s.club=? AND s.username=t.record_key'," WHERE t.run_id=? AND t.status NOT IN ('candidate','planned')",[Registry::CLUB,$run],'t.id'],
@@ -241,12 +265,12 @@ final class PlanningStore
             default=>throw new InvalidArgumentException('Unknown planning list.')
         };
         $count=$this->db->prepare('SELECT COUNT(*) FROM '.$table.' t'.$where);
-        $count->execute(in_array($list,['runs','critical_runs','digest_runs'],true)?[]:[$run]);$total=(int)$count->fetchColumn();
+        $count->execute(in_array($list,['runs','critical_runs','digest_runs','digest_runs_actionable'],true)?[]:[$run]);$total=(int)$count->fetchColumn();
         $page=max(1,min(max(1,(int)ceil($total/10)),$page));
         $q=$this->db->prepare('SELECT '.$select.' FROM '.$table.' t'.$join.$where.' ORDER BY '.$order.' LIMIT 10 OFFSET ?');
         $i=1;foreach($params as $p)$q->bindValue($i++,$p,is_int($p)?PDO::PARAM_INT:PDO::PARAM_STR);
         $q->bindValue($i,($page-1)*10,PDO::PARAM_INT);$q->execute();$rows=$q->fetchAll();
-        if(in_array($list,['runs','critical_runs','digest_runs'],true))$rows=array_map([self::class,'decode'],$rows);
+        if(in_array($list,['runs','critical_runs','digest_runs','digest_runs_actionable'],true))$rows=array_map([self::class,'decode'],$rows);
         if(in_array($list,['plans','eligible_plans','other_plans','diagnostics'],true)){
             $field=$list==='diagnostics'?'details':'matches';
             foreach($rows as &$row)$row[$field]=json_decode($row[$field],true,32,JSON_THROW_ON_ERROR);

@@ -74,7 +74,7 @@ class GreenConfig{
 '''
 with tempfile.TemporaryDirectory() as tmp:
     web=Path(tmp)/"web";web.mkdir()
-    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/DeliveryStore.php","server/emailalerts/src/SenderStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/css/emailalerts.css"]:
+    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/DeliveryStore.php","server/emailalerts/src/SenderStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MessageAssets.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/css/emailalerts.css"]:
         dst=web/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     boot=web/"server/team-points/src/bootstrap.php";boot.parent.mkdir(parents=True);boot.write_text(bootstrap)
     green=web/"server/team-points-green/src/GreenConfig.php";green.parent.mkdir(parents=True,exist_ok=True);green.write_text(green_config)
@@ -313,6 +313,19 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req("admin","admin","?pra_admin=1&tab=critical",{**send,"confirm_plan":"1"})[0]==400
         assert req("admin","admin",q,{**admin,"action":"sender_control","channel":"all","enabled":"0"})[0]==200
         assert "Critical alerts — Paused" in req("admin","admin",q)[1]
+        production={**admin,"action":"sender_control","channel":"critical","mode":"production"}
+        assert req("admin","admin",q,production)[0]==400
+        assert req("admin","admin",q,{**production,"confirm_production":"1"})[0]==400
+        assert req("admin","admin",q,{**production,"confirm_production":"1","confirm_capacity":"1"},preview=True)[0]==403
+        assert req("alpha",query=q,data={**production,"confirm_production":"1","confirm_capacity":"1"})[0]==401
+        st,body=req("admin","admin",q,{**production,"confirm_production":"1","confirm_capacity":"1"})
+        assert st==200 and "Critical alerts — Production — all qualifying subscribers" in body and "Automatic digests — Paused" in body
+        assert req("admin","admin",q,{**admin,"action":"sender_control","channel":"critical","mode":"pilot","pilot_users":"not-a-member","confirm_pilot":"1"})[0]==400
+        assert req("admin","admin",q,{**admin,"action":"sender_control","channel":"critical","mode":"pilot","pilot_users":"ximoon","confirm_pilot":"1"})[0]==200
+        assert "Critical alerts — Enabled for pilot" in req("admin","admin",q)[1]
+        assert "Subscriber schedules" in req("admin","admin","?pra_admin=1&tab=digests")[1]
+        assert req("admin","admin",q,{**admin,"action":"sender_control","channel":"all","mode":"paused"})[0]==200
+        print("PASS F independent explicit production authorization, capacity acknowledgement, invalid pilot selection, scope change, schedule monitor and emergency stop")
         print("PASS live HTTP pilot opt-in, independent channels, session/origin/confirmation, fresh preview, single authorization, folded secondary detail and emergency stop")
         print("PASS actual HTTP page: guest and simulated access blocked, real identity and admin-session binding, CSRF/origin, membership, preview isolation, pilot initialization, save, private registry/history and withdrawal")
     finally:proc.terminate();proc.wait(timeout=10)

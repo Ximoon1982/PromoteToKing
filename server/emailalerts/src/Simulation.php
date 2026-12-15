@@ -63,7 +63,7 @@ final class Simulation
         if(!is_string($v)||trim($v)==='')return null;
         $ts=strtotime($v.' UTC');return $ts===false?null:$ts;
     }
-    private static function issues(array $d,array $need,?int $ts,int $now,bool $statsFresh,?int $seconds,?string $variant):array
+    private static function issues(array $d,array $need,?int $ts,int $now,bool $statsFresh,?int $seconds,?string $variant,bool $critical):array
     {
         $issues=[];
         if($ts===null||$ts>$now+60)$issues[]='Match verification time unavailable';
@@ -75,13 +75,13 @@ final class Simulation
         $limits=RecruitmentNeed::limits($d);
         if($limits['maximumPlayers']>0&&$limits['minimumPlayers']>$limits['maximumPlayers'])$issues[]='Conflicting team size restrictions';
         if($limits['maxRating']>0&&$limits['minRating']>$limits['maxRating'])$issues[]='Conflicting match rating restrictions';
-        if(count($d['oursRatings']??[])!==(int)($d['oursCount']??0)||count($d['opponentRatings']??[])!==(int)($d['opponentCount']??0))$issues[]='Some registered player ratings missing';
+        if(!$critical&&(count($d['oursRatings']??[])!==(int)($d['oursCount']??0)||count($d['opponentRatings']??[])!==(int)($d['opponentCount']??0)))$issues[]='Some registered player ratings missing';
         if(!$variant)$issues[]='Chess variant unknown';
         if(!$seconds)$issues[]='Daily time control unknown';
         if(!$statsFresh)$issues[]='Player ratings older than 72 hours or unverified';
         if($need['reasonCode']==='rating_unavailable')$issues[]='Player rating unavailable for this variant';
-        if($need['reasonCode']==='opponent_evidence_unavailable')$issues[]='No opposing rating evidence';
-        if($need['reasonCode']==='model_size_limit')$issues[]='Lineup exceeds bounded model';
+        if(!$critical&&$need['reasonCode']==='opponent_evidence_unavailable')$issues[]='No opposing rating evidence';
+        if(!$critical&&$need['reasonCode']==='model_size_limit')$issues[]='Lineup exceeds bounded model';
         return array_values(array_unique($issues));
     }
     public static function run(array $row,PDO $db,?int $now=null,?array $catalog=null,bool $critical=false,?array $identity=null,?array &$memo=null):array
@@ -128,7 +128,9 @@ final class Simulation
             $age=$ts===null?null:max(0,$now-$ts);
             $overdue=$age!==null&&$freshnessTarget!==null&&$age>$freshnessTarget;
             if($overdue)$counts['refresh_overdue']++;
-            $issues=self::issues($d,$need,$ts,$now,$statsFresh,$seconds,$variant);
+            $issues=self::issues($d,$need,$ts,$now,$statsFresh,$seconds,$variant,$critical);
+            $candidateRating=$variant===null?null:($identity[$variant==='chess960'?'chess960':'classical']??null);
+            if($critical&&$variant!==null&&(!is_numeric($candidateRating)||!is_finite((float)$candidateRating)||$candidateRating<=0))$issues[]='Player rating unavailable for this variant';
             $hard=[];
             if($critical){if(empty($p['critical'])&&$p['frequency']!=='critical')$hard[]='Critical calls not selected';}
             elseif($p['frequency']==='critical')$hard[]='Critical-only subscription: no automatic digest';
@@ -138,19 +140,25 @@ final class Simulation
             if($d['alreadyRegistered'])$hard[]='Already registered';
             elseif(array_intersect(array_keys($identity['aliases']),$names)!==[])$hard[]='Already registered under a historical or conflicting alias';
             if(($d['locked']??null)===true)$hard[]='Registration locked';
-            if($need['reasonCode']==='rating_outside_range'&&$statsFresh)$hard[]='Outside match rating range';
+            if($statsFresh&&($need['reasonCode']==='rating_outside_range'||($critical&&is_numeric($candidateRating)&&$candidateRating>0&&($candidateRating<$limits['minRating']||($limits['maxRating']>0&&$candidateRating>$limits['maxRating'])))))$hard[]='Outside match rating range';
             $reason=$need['reason'];
             if($need['shortageFit']){
                 $reason.=' · '.$need['baseline'].($need['baseline']===1?' additional eligible player needed':' additional eligible players needed').' · '.($need['fitMode']==='portfolio'?'Competitive portfolio fit':'Competitive additional board');
                 if($need['projectedOpponent']>0)$reason.=' · '.$need['projectedOpponent'].($need['projectedOpponent']===1?' modeled opposing board':' modeled opposing boards').' to assess the mandatory minimum';
             }
             if($need['strengthen'])$reason.=' · projected score share +'.number_format($need['gain']*100,1).' pp';
+            // A manually selected match is an administrative recruitment decision.
+            // Retain genuine personalized evidence where available, but never
+            // claim an improvement from incomplete opposing/registration ratings.
+            $completeRatings=count($d['oursRatings']??[])===(int)($d['oursCount']??0)&&count($d['opponentRatings']??[])===(int)($d['opponentCount']??0);
+            $manualOnly=$critical&&(!$radarPriority||!$completeRatings);
+            if($manualOnly)$reason='Administrator-requested reinforcement';
             // Explicit preferences/registration blockers take precedence;
             // otherwise unresolved evidence is not a negative fit decision.
             if($hard){$state='excluded';$reasons=array_merge($hard,$issues);}
             elseif($issues){
-                $state=$radarPriority?'provisional':'withheld';$reasons=$issues;
-            }elseif($radarPriority){$state='qualifying';$reasons=[$reason];}
+                $state=($radarPriority||$critical)?'provisional':'withheld';$reasons=$issues;
+            }elseif($radarPriority||$critical){$state='qualifying';$reasons=[$reason];}
             else{$state='excluded';$reasons=[$need['reason']];}
             $counts[$state]++;
             if($state!=='qualifying')foreach(array_unique($reasons) as $why)$reasonCounts[$why]=($reasonCounts[$why]??0)+1;
@@ -161,7 +169,7 @@ final class Simulation
             if($state==='qualifying'){
                 require_once __DIR__.'/MemberReason.php';
                 $oddsKey='win:'.$cacheKey;
-                $odds=$memo!==null&&array_key_exists($oddsKey,$memo)?$memo[$oddsKey]:MemberReason::project($d,$limits,(float)($identity[$variant==='chess960'?'chess960':'classical']??0),$need);
+                $odds=$manualOnly?null:($memo!==null&&array_key_exists($oddsKey,$memo)?$memo[$oddsKey]:MemberReason::project($d,$limits,(float)($identity[$variant==='chess960'?'chess960':'classical']??0),$need));
                 if($memo!==null&&count($memo)<4096)$memo[$oddsKey]=$odds;
                 if($odds!==null)$entry['winOdds']=$odds;
                 $matches[]=$entry;
