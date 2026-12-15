@@ -115,8 +115,14 @@
       }
       function restoreDashboardCache(username) {
         const snapshot = readDashboardCache(username);
-        if (!snapshot) return false;
-        processedCache = { ...snapshot, playerClubMemberships: new Set() };
+        if (!snapshot || !Array.isArray(snapshot.entries) || snapshot.entries.some(entry => !entry?.match)) return false;
+        // JSON serializes an unrestricted Infinity rating/team-size limit as null.
+        // Rehydrate from the authoritative match settings before any cached evaluation.
+        processedCache = { ...snapshot, entries: snapshot.entries.map(entry => {
+          const bounds = getRatingBounds(entry.match);
+          return { ...entry, bounds, ratingEligible: isRatingEligible(entry.rating, bounds),
+            recommendation: { ...entry.recommendation, maximumPlayers: getMaximumTeamPlayers(entry.match) } };
+        }), playerClubMemberships: new Set() };
         return true;
       }
       function notifyDashboardAssistantReady(username) {

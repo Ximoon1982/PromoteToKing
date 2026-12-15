@@ -62,7 +62,7 @@ class GreenConfig{
 '''
 with tempfile.TemporaryDirectory() as tmp:
     web=Path(tmp)/"web";web.mkdir()
-    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","assets/css/emailalerts.css"]:
+    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","assets/css/emailalerts.css"]:
         dst=web/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     boot=web/"server/team-points/src/bootstrap.php";boot.parent.mkdir(parents=True);boot.write_text(bootstrap)
     green=web/"server/team-points-green/src/GreenConfig.php";green.parent.mkdir(parents=True);green.write_text(green_config)
@@ -124,7 +124,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "TCMAC optional facts unknown" in body and "Unlimited (default)" in body and "None (default)" in body
         assert "Minimum team size not established" not in body and "Maximum team size not established" not in body
         assert "Exclusion reasons and complete Radar comparison" in body and "Radar priority (same snapshot)" in body
-        assert "2 qualifying match(es); 0 Radar candidate(s) awaiting verification" in body
+        assert "2 qualifying matches; 0 Radar candidates awaiting verification" in body
         assert data["email"] not in body
         # PRA-C actual administrative forms and gates. The subscriber remains pending.
         assert req("admin","admin","?pra_admin=1",preview=True)[0]==200
@@ -134,17 +134,35 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req("admin","admin","?pra_admin=1",{**admin,"action":"plan_start","kind":"digest_preview"},origin="http://evil")[0]==403
         status,body=req("admin","admin","?pra_admin=1",{**admin,"action":"plan_start","kind":"digest_preview"})
         assert status==200 and "Pending verification — preview only" in body and "TCMAC full league" in body and "Planning complete" not in body,(status,body[:400])
+        # PRA-D real preview route: both formats, actual authorization and no private addresses.
+        digest_run=re.search(r'Planning run #(\d+) · previewed',body).group(1)
+        digest_plan=re.search(r'plan_preview=(\d+)',body).group(1)
+        q=f"?pra_admin=1&plan_run={digest_run}&plan_preview={digest_plan}"
+        assert req("alpha",query=q)[0]==401
+        assert req("admin","admin",q,preview=True)[0]==403
+        st,preview_html=req("admin","admin",q+"&format=html")
+        assert st==200 and "Your weekly recruitment digest" in preview_html and "TCMAC full league" in preview_html and data["email"] not in preview_html,(st,preview_html[:400])
+        st,preview_text=req("admin","admin",q+"&format=text")
+        assert st==200 and "Your weekly recruitment digest" in preview_text and "TCMAC full league" in preview_text and data["email"] not in preview_text and "<html" not in preview_text,(st,preview_text[:400])
         status,body=req("admin","admin","?pra_admin=1&campaign_select=1")
         assert status==200 and 'name="matches[]" value="900"' in body
         status,body=req("admin","admin","?pra_admin=1",{**admin,"action":"plan_start","kind":"critical","matches[]":["900"],"campaign_message":"Join <safe>"})
         assert status==200 and "Authorize critical planning" in body and "Join &lt;safe&gt;" in body and "Pending verification — preview only" in body,(status,body[:400])
         run_id=re.search(r'Planning run #(\d+) · previewed',body).group(1)
+        assert "<h4>Selected matches</h4>" in body and "Audience exclusions and unresolved matches" in body
+        critical_plan=re.search(r'plan_preview=(\d+)',body).group(1)
+        critical_q=f"?pra_admin=1&plan_run={run_id}&plan_preview={critical_plan}"
+        st,critical_html=req("admin","admin",critical_q+"&format=html")
+        assert st==200 and "Critical match call" in critical_html and "Join &lt;safe&gt;" in critical_html and data["email"] not in critical_html,(st,critical_html[:400])
+        st,critical_text=req("admin","admin",critical_q+"&format=text")
+        assert st==200 and "Join <safe>" in critical_text and data["email"] not in critical_text
         assert req("admin","admin","?pra_admin=1",{**admin,"action":"plan_approve","run_id":run_id})[0]==400
         status,body=req("admin","admin","?pra_admin=1",{**admin,"action":"plan_approve","run_id":run_id,"confirm_plan":"1"})
         assert status==200 and "Planning authorized" in body and "Pending verification — preview only" in body and "Planned — delivery disabled" not in body
         assert data["email"] not in body
         status,body=req("admin","admin","?pra_admin=1",{**admin,"action":"plan_cancel","run_id":run_id})
         assert status==200 and "Planning run cancelled" in body and "Administrator cancelled planning run" in body
+        assert req("admin","admin",critical_q+"&format=html")[0]==404
         status,body=req("renamed",renamed=True)
         assert status==200 and "Replace saved email address" in body and "Pending verification" in body
         assert "renamed — subscription history" in req("admin","admin","?pra_admin=1&user=%40pid%3A101")[1]

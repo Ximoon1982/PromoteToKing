@@ -172,11 +172,15 @@ try{
         catch(\Throwable){http_response_code(503);$message='Unable to complete this operation. Check the private storage and Green database diagnostics; no email was sent.';}
     }
     if($admin){
+        if(!$post&&isset($_GET['plan_preview'])){
+            if($preview||!$store)notice('Message preview unavailable in candidate preview or without private storage.',403);
+            PlanningAdmin::preview($store,$planRunId,max(0,(int)$_GET['plan_preview']),is_string($_GET['format']??null)?$_GET['format']:'html');
+        }
         pageStart('Recruitment Alerts — Administration');
         echo '<p><a href="'.h(url()).'">Member subscription page</a> · <a href="/?ui=v3&amp;page=administration">Return to Administration</a></p>';
         if($preview)echo '<p class="notice">Candidate preview: isolated read-only display. Production registry and key are not accessed.</p>';
         if($message!=='')echo '<p class="notice" role="status">'.h($message).'</p>';
-        echo '<section><h2>Service status</h2><dl><dt>Private storage</dt><dd>'.($diag['storage_ready']?'Ready':'Not initialized').'</dd><dt>PDO SQLite</dt><dd>'.($diag['sqlite']?'Available':'Unavailable').'</dd><dt>Sodium encryption</dt><dd>'.($diag['sodium']?'Available':'Unavailable').'</dd><dt>Enrollment</dt><dd>'.($diag['enrollment_enabled']?'Open':'Paused').'</dd><dt>Email delivery</dt><dd>Disabled — PRA-C planning only</dd></dl>';
+        echo '<section><h2>Service status</h2><dl><dt>Private storage</dt><dd>'.($diag['storage_ready']?'Ready':'Not initialized').'</dd><dt>PDO SQLite</dt><dd>'.($diag['sqlite']?'Available':'Unavailable').'</dd><dt>Sodium encryption</dt><dd>'.($diag['sodium']?'Available':'Unavailable').'</dd><dt>Enrollment</dt><dd>'.($diag['enrollment_enabled']?'Open':'Paused').'</dd><dt>Email delivery</dt><dd>Disabled — PRA-D previews only</dd></dl>';
         if(!$preview){
             if(!$store){
                 echo '<p>Initialize private storage outside the public web root. The encryption key is generated on the host and never shown.</p>';
@@ -287,7 +291,7 @@ try{
     echo '<h2>Time zone</h2><label>Preferred time zone<input type="search" id="praTimezoneSearch" placeholder="Search time zones" aria-label="Search time zones"><select name="timezone" id="praTimezone"><option value="">No preference — UTC</option>';
     foreach(array_unique(array_merge(DateTimeZone::listIdentifiers(),$p['timezone']!==''?[$p['timezone']]:[])) as $tz)echo '<option value="'.h($tz).'"'.($p['timezone']===$tz?' selected':'').'>'.h($tz).'</option>';
     echo '</select></label><script defer src="/assets/js/pages/emailalerts-timezone.js?v=2.16.11-pra-b"></script><p class="muted">Match times in future emails will use this time zone, including daylight-saving changes.</p>';
-    echo '<h2>Email address</h2><label>'.(($own['email_set']??false)?'Replace saved email address (leave blank to keep it)':'Email address').'<input type="email" name="email" maxlength="254" autocomplete="off"'.(($own['email_set']??false)?'':' required').'></label>';
+    echo '<h2>Email address</h2><label>'.(($own['email_set']??false)?'Replace saved email address (leave blank to keep it)':'Enter your email address').'<input type="email" name="email" maxlength="254" autocomplete="off"'.(($own['email_set']??false)?'':' required').'></label>';
     echo '<p class="privacy"><strong>Privacy:</strong> Your email address is stored using authenticated encryption and is never displayed to club administrators. Only the future delivery process needs to decrypt it. Authorized server operators and the mail provider may have technical access. Your username, preferences, consent and subscription change history are visible to authorized club administrators. You can unsubscribe at any time.</p>';
     check('consent','1','I consent to storing my address and preferences for the requested recruitment emails.',false);
     echo '<button name="action" value="save">Save subscription preferences</button></fieldset></form>';

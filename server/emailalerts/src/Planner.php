@@ -41,16 +41,19 @@ final class Planner
     }
     public function start(string $kind,array $ids,string $message,string $actor,int $now):int
     {
+        $names=[];
         if($kind==='critical'){
-            $allowed=array_column($this->catalogue($now)['matches'],'matchId');
+            $catalogue=$this->catalogue($now)['matches'];
+            $allowed=array_column($catalogue,'matchId');$byId=array_column($catalogue,'name','matchId');
             $unique=[];
             foreach($ids as $id){
                 if(!is_scalar($id)||!preg_match('/^[1-9][0-9]{0,18}$/D',(string)$id)||!in_array((string)$id,$allowed,true))throw new InvalidArgumentException('Choose only current upcoming matches within seven days.');
                 $unique[(string)$id]=(string)$id;
             }
             $ids=array_values($unique);
+            foreach($ids as $id)$names[$id]=$byId[$id];
         }
-        return $this->ledger->begin($kind,$ids,trim($message),$actor,$now);
+        return $this->ledger->begin($kind,$ids,trim($message),$actor,$now,$names);
     }
     private function identity(array &$row,int $now):?array
     {
@@ -86,16 +89,19 @@ final class Planner
         $memo=[];
         if($r['status']!=='building')return $this->reviewStep($r,$catalog,$memo,$now,$deadline,$limit);
         $rows=$this->registry->planningBatch($r['cursor'],$limit);
-        $items=[];$cursor=$r['cursor'];$skip=0;$defer=0;$processed=0;
+        $items=[];$diagnostics=[];$cursor=$r['cursor'];$skip=0;$defer=0;$processed=0;
         foreach($rows as $row){
             if(microtime(true)>=$deadline)break;
             $processed++;$cursor=$row['record_key'];
             $critical=$r['kind']==='critical';
+            $record=function(string $reason,array $details=[])use(&$diagnostics,&$row,$critical):void{
+                if($critical)$diagnostics[]=['record_key'=>$row['record_key'],'revision'=>$row['revision'],'reason'=>$reason,'details'=>$details];
+            };
             $slot=$r['kind']==='digest'?self::slot($row,$now):null;
             $identity=$this->identity($row,$now);
-            if(!$identity){$defer++;continue;}
-            if(!$row['email_set']||!in_array($row['status'],['active','pending_verification'],true)||!$row['consent_version']){$skip++;continue;}
-            if($critical?(!$row['preferences']['critical']&&$row['preferences']['frequency']!=='critical'):($row['preferences']['frequency']==='critical')){$skip++;continue;}
+            if(!$identity){$record('Current membership or identity could not be confirmed');$defer++;continue;}
+            if(!$row['email_set']||!in_array($row['status'],['active','pending_verification'],true)||!$row['consent_version']){$record('No eligible subscription or consent');$skip++;continue;}
+            if($critical?(!$row['preferences']['critical']&&$row['preferences']['frequency']!=='critical'):($row['preferences']['frequency']==='critical')){$record('Critical calls not selected');$skip++;continue;}
             if($r['kind']==='digest'&&!$slot){$skip++;continue;}
             $pending=$row['status']==='pending_verification';
             // Pending receipts have their own namespace and can never
@@ -103,8 +109,17 @@ final class Planner
             $dedupe=$r['kind']==='digest'?($pending?'pending|':'').$row['record_key'].'|'.$slot['key']:null;
             if($dedupe!==null&&$this->ledger->hasSlot($dedupe)){$skip++;continue;}
             $result=Simulation::run($row,$this->green,$now,$catalog,$critical,$identity,$memo);
-            if($result['counts']===null){$defer++;continue;}
+            if($result['counts']===null){$record($result['reason']);$defer++;continue;}
             $matches=$result['matches'];
+            if($critical){
+                $details=[];$seen=[];
+                foreach($result['diagnostics'] as $d){
+                    $seen[(string)$d['matchId']]=true;
+                    if($d['state']!=='qualifying')$details[]=['matchId'=>(string)$d['matchId'],'name'=>$d['name'],'state'=>$d['state'],'reasons'=>$d['reasons']];
+                }
+                foreach($r['selection'] as $id)if(!isset($seen[(string)$id]))$details[]=['matchId'=>(string)$id,'name'=>'Match #'.$id,'state'=>'withheld','reasons'=>['Selected match no longer present in upcoming catalogue']];
+                if($details)$record($matches?'Some selected matches did not qualify':'No selected match qualified',$details);
+            }
             if(!$matches){
                 if($result['counts']['provisional']||$result['counts']['withheld']){$defer++;continue;}
                 // Empty due periods are recorded as receipts, never digests.
@@ -117,7 +132,7 @@ final class Planner
                 'status'=>$status,'matches'=>$matches,'reason'=>$status==='empty'?'No qualifying matches; no digest':($pending?'Pending verification — preview only':'Planning only; delivery disabled'),'dedupe'=>$dedupe];
         }
         $done=$processed===count($rows)&&count($rows)<$limit;
-        $this->ledger->commitBatch((int)$r['id'],$r['cursor'],$cursor,$items,$skip,$defer,$done,$now);
+        $this->ledger->commitBatch((int)$r['id'],$r['cursor'],$cursor,$items,$skip,$defer,$done,$now,$diagnostics);
         return $this->ledger->run((int)$r['id']);
     }
     /** Revalidation can only remove matches or cancel an existing plan.

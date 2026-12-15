@@ -140,8 +140,8 @@ final class Simulation
             if($need['reasonCode']==='rating_outside_range'&&$statsFresh)$hard[]='Outside match rating range';
             $reason=$need['reason'];
             if($need['shortageFit']){
-                $reason.=' · '.$need['baseline'].' additional eligible players needed · '.($need['fitMode']==='portfolio'?'Competitive portfolio fit':'Competitive additional board');
-                if($need['projectedOpponent']>0)$reason.=' · '.$need['projectedOpponent'].' modeled opposing board(s) to assess the mandatory minimum';
+                $reason.=' · '.$need['baseline'].($need['baseline']===1?' additional eligible player needed':' additional eligible players needed').' · '.($need['fitMode']==='portfolio'?'Competitive portfolio fit':'Competitive additional board');
+                if($need['projectedOpponent']>0)$reason.=' · '.$need['projectedOpponent'].($need['projectedOpponent']===1?' modeled opposing board':' modeled opposing boards').' to assess the mandatory minimum';
             }
             if($need['strengthen'])$reason.=' · projected score share +'.number_format($need['gain']*100,1).' pp';
             // Explicit preferences/registration blockers take precedence;
@@ -153,7 +153,10 @@ final class Simulation
             else{$state='excluded';$reasons=[$need['reason']];}
             $counts[$state]++;
             if($state!=='qualifying')foreach(array_unique($reasons) as $why)$reasonCounts[$why]=($reasonCounts[$why]??0)+1;
-            $entry=$m+['localTime'=>$local((int)$m['startTime']),'reason'=>$reason,'priorityScore'=>$need['score']];
+            $entry=$m+['localTime'=>$local((int)$m['startTime']),'reason'=>$reason,'priorityScore'=>$need['score'],
+                'variantLabel'=>$variant==='chess960'?'Chess960':($variant==='standard'?'Standard':''),
+                'timeControlLabel'=>$seconds===null?'':($seconds/86400).' d/m',
+                'ratingRangeLabel'=>$limits['maxRating']>0?$limits['minRating'].'–'.$limits['maxRating']:($limits['minRating']>0?$limits['minRating'].'+':'Open rating')];
             if($state==='qualifying')$matches[]=$entry;
             elseif($state==='provisional')$provisional[]=$entry+['blockers'=>$reasons];
             $diagnostics[]=[
@@ -176,7 +179,7 @@ final class Simulation
         arsort($reasonCounts);
         $until=$now+86400*Radar::MAX_WINDOW_DAYS;
         return [
-            'reason'=>$counts['qualifying'].' qualifying match(es); '.$counts['provisional'].' Radar candidate(s) awaiting verification; '.$counts['withheld'].' other match(es) with unresolved data; '.$counts['excluded'].' excluded. Simulation only — pending verification is not authorization to send.',
+            'reason'=>$counts['qualifying'].($counts['qualifying']===1?' qualifying match; ':' qualifying matches; ').$counts['provisional'].($counts['provisional']===1?' Radar candidate':' Radar candidates').' awaiting verification; '.$counts['withheld'].($counts['withheld']===1?' other match':' other matches').' with unresolved data; '.$counts['excluded'].' excluded. Simulation only — pending verification is not authorization to send.',
             'matches'=>$matches,'provisional'=>$provisional,'diagnostics'=>$diagnostics,'counts'=>$counts,'reasonCounts'=>$reasonCounts,
             'context'=>['username'=>$identity['username'],'classical'=>$identity['classical'],'chess960'=>$identity['chess960'],'ratingCheckedAt'=>$stats===null?'Unknown':gmdate('Y-m-d H:i:s',$stats).' UTC',
                 'from'=>$local($now),'until'=>$local($until),'fromUtc'=>gmdate(DATE_ATOM,$now),'untilUtc'=>gmdate(DATE_ATOM,$until),

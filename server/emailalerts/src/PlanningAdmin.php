@@ -22,10 +22,46 @@ final class PlanningAdmin
     {return match($kind){'digest'=>'Scheduled digests','digest_preview'=>'Digest preview now','critical'=>'Critical campaign',default=>$kind};}
     private static function status(string $s):string
     {return match($s){'preview_pending'=>'Pending verification — preview only','preview_active'=>'Verified subscriber — preview only','candidate'=>'Verified subscriber — awaiting approval','planned'=>'Planned — delivery disabled','empty'=>'No qualifying matches — no digest','previewed'=>'Audience preview complete','authorizing'=>'Revalidating authorized audience','reviewing'=>'Revalidating existing plans','authorized'=>'Planning authorized','building'=>'Building audience','completed'=>'Planning complete','cancelled'=>'Cancelled',default=>$s};}
+    private static function previewable(array $row):bool
+    {return $row['matches']&&in_array($row['status'],['preview_pending','preview_active','candidate','planned'],true);}
+    /** Cached presentation metadata only. No gateway or profile refresh. */
+    private static function logos(array $matches):array
+    {
+        $ids=array_values(array_unique(array_filter(array_map(static fn($m)=>(int)($m['matchId']??0),$matches))));
+        $out=[];
+        try{
+            $green=GreenConfig::core();
+            $repo=new \P2K\TeamPoints\Repository(\P2K\TeamPoints\PublicReadDatabase::core());
+            foreach(array_chunk($ids,25) as $chunk){
+                $q=$green->prepare('SELECT match_id,opponent_url FROM p2k_g_matches WHERE match_id IN ('.implode(',',array_fill(0,count($chunk),'?')).')');$q->execute($chunk);
+                $slugs=[];
+                foreach($q->fetchAll(\PDO::FETCH_ASSOC) as $m){$slug=\P2K\TeamPoints\Repository::chessClubSlugFromUrl((string)$m['opponent_url']);if($slug!=='')$slugs[(string)$m['match_id']]=$slug;}
+                $profiles=$repo->opponentProfileSnapshots(Registry::CLUB,array_values($slugs));
+                foreach($slugs as $id=>$slug)$out[$id]=MessageRenderer::logo((string)($profiles[$slug]['icon_url']??''));
+            }
+        }catch(\Throwable){} // Cache absence must not prevent rendering the message.
+        return $out;
+    }
+    public static function preview(Registry $registry,int $runId,int $planId,string $format):never
+    {
+        require_once __DIR__.'/MessageRenderer.php';
+        $ledger=$registry->planning();
+        try{$run=$ledger->run($runId);$row=$ledger->plan($runId,$planId);}catch(\InvalidArgumentException){\notice('Message preview unavailable.',404);}
+        if(!$row||$run['status']==='cancelled'||!self::previewable($row))\notice('Message preview unavailable.',404);
+        $subscriber=$registry->own($row['record_key']);
+        if(!$subscriber||!$subscriber['email_set']||!$subscriber['consent_version']||!in_array($subscriber['status'],['active','pending_verification'],true)||$subscriber['revision']!==(int)$row['revision'])\notice('Subscription changed. Create a fresh planning preview.',409);
+        $kind=$run['kind']==='critical'?'critical':$subscriber['preferences']['frequency'];
+        if(!in_array($format,['html','text'],true)||!in_array($kind,['critical','daily','weekly'],true))\notice('Message preview unavailable.',400);
+        $message=MessageRenderer::render($kind,$subscriber['username'],$row['matches'],$run['message'],$format==='html'?self::logos($row['matches']):[]);
+        header('Referrer-Policy: no-referrer');
+        header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https://images.chesscomfiles.com https://images.chess.com; frame-ancestors 'self'; base-uri 'none'; form-action 'none'");
+        header('Content-Type: '.($format==='text'?'text/plain':'text/html').'; charset=utf-8');
+        echo $message[$format];exit;
+    }
     public static function render(Registry $registry,string $csrf,string $adminCsrf,?int $selected):void
     {
         $ledger=$registry->planning();
-        echo '<section><h2>Notification planning</h2><p class="notice">PRA-C planning only. No emails, verification links or SMTP jobs can be generated or sent. Pending subscribers are preview-only.</p><dl><dt>Automatic digest planning</dt><dd>'.($ledger->automatic()?'Enabled':'Paused').'</dd><dt>Schedule</dt><dd>Daily 08:00 / weekly Monday 08:00, subscriber local time (UTC fallback)</dd><dt>Recruitment window</dt><dd>Next seven days</dd><dt>Critical campaigns</dt><dd>Manual selection, preview, approval and revalidation only</dd></dl>';
+        echo '<section><h2>Notification planning</h2><p class="notice">PRA-D planning and message previews only. No verification links or delivery jobs are created; no emails are sent. Pending subscribers are preview-only.</p><dl><dt>Automatic digest planning</dt><dd>'.($ledger->automatic()?'Enabled':'Paused').'</dd><dt>Schedule</dt><dd>Daily 08:00 / weekly Monday 08:00, subscriber local time (UTC fallback)</dd><dt>Recruitment window</dt><dd>Next seven days</dd><dt>Critical campaigns</dt><dd>Manual selection, preview, approval and revalidation only</dd></dl>';
         self::action('plan_automatic',$ledger->automatic()?'Pause automatic planning':'Enable automatic planning',$csrf,$adminCsrf,['enabled'=>$ledger->automatic()?'0':'1']);
         echo '<div class="pra-plan-actions">';
         self::action('plan_start','Preview digests now',$csrf,$adminCsrf,['kind'=>'digest_preview']);
@@ -51,7 +87,18 @@ final class PlanningAdmin
             try{$run=$ledger->run($selected);}catch(\InvalidArgumentException){echo '<p>Planning run unavailable.</p></section>';return;}
             $counts=$ledger->counts($selected);
             echo '<h3>Run #'.\h($selected).' · '.\h(self::kind($run['kind'])).'</h3><p><strong>'.\h(self::status($run['status'])).'</strong> · Created by '.\h($run['actor']).' · '.\h(self::time((int)$run['created'])).'</p>';
-            if($run['selection'])echo '<p>Selected match IDs: '.\h(implode(', ',$run['selection'])).'</p>';
+            if($run['selection']){
+                $names=$ledger->campaignNames($selected);
+                // Older PRA-C runs have no name snapshot. Resolve only missing IDs from Green.
+                $missing=array_values(array_filter($run['selection'],static fn($id)=>!isset($names[$id])));
+                if($missing)try{
+                    $q=GreenConfig::core()->prepare('SELECT match_id,name FROM p2k_g_matches WHERE match_id IN ('.implode(',',array_fill(0,count($missing),'?')).')');$q->execute($missing);
+                    foreach($q->fetchAll(\PDO::FETCH_ASSOC) as $m)$names[(string)$m['match_id']]=$m['name'];
+                }catch(\Throwable){}
+                echo '<h4>Selected matches</h4><ul>';
+                foreach($run['selection'] as $id)echo '<li><a href="https://www.chess.com/club/matches/'.\h($id).'">'.\h($names[$id]??('Match #'.$id)).'</a></li>';
+                echo '</ul>';
+            }
             if($run['message']!=='')echo '<p>Administrator message: '.\h($run['message']).'</p>';
             if($run['authorized_by']!==null)echo '<p>Planning approved by '.\h($run['authorized_by']).' · '.\h(self::time((int)$run['authorized_at'])).'</p>';
             echo '<div class="stats pra-simulation-stats">';
@@ -71,11 +118,31 @@ final class PlanningAdmin
             foreach($rows as $row){
                 echo '<tr><td>'.\h($row['username']).'</td><td>'.\h(self::status($row['status'])).'<br><small>'.\h($row['reason']).'</small></td><td>'.\h(self::time((int)$row['due'])).'<br>'.\h($row['slot']??'').'</td><td>';
                 foreach($row['matches'] as $m)echo '<p><a href="'.\h($m['url']).'">'.\h($m['name']).'</a><br>'.\h($m['localTime']).'<br><small>'.\h($m['reason']).'</small></p>';
+                if(self::previewable($row)&&$run['status']!=='cancelled'){
+                    $args=['pra_admin'=>'1','plan_run'=>$selected,'plan_preview'=>$row['id']];
+                    echo '<p><a target="_blank" rel="noopener" href="'.\h(\url($args+['format'=>'html'])).'">HTML email preview</a> · <a target="_blank" rel="noopener" href="'.\h(\url($args+['format'=>'text'])).'">Plain-text preview</a></p>';
+                }
                 echo '</td></tr>';
             }
             echo '</tbody></table></div>';
             if(count($rows)===50)echo '<p><a href="'.\h(\url(['pra_admin'=>'1','plan_run'=>$selected,'plan_after'=>end($rows)['id']])).'">Next recipient plans</a></p>';
             if($after>0)echo '<p><a href="'.\h(\url(['pra_admin'=>'1','plan_run'=>$selected])).'">First recipient plans</a></p>';
+            if($run['kind']==='critical'){
+                $diagnosticAfter=max(0,(int)($_GET['diagnostic_after']??0));$diagnostics=$ledger->campaignDiagnostics($selected,$diagnosticAfter,50);
+                echo '<h4>Audience exclusions and unresolved matches</h4><p class="muted">Recorded during audience construction; not a new eligibility assessment. Partial exclusions do not invalidate qualifying matches. Subscription changes may make these historical results obsolete.</p>';
+                if(!$diagnostics)echo '<p>No recorded exclusions on this page. Earlier PRA-C runs did not record individual exclusions.</p>';
+                else{
+                    echo '<div class="scroll"><table><thead><tr><th>Username</th><th>Result</th><th>Match-level reasons</th></tr></thead><tbody>';
+                    foreach($diagnostics as $d){
+                        echo '<tr><td>'.\h($d['username']).'</td><td>'.\h($d['reason']).((int)$d['current_revision']!==(int)$d['revision']?'<br><small>Subscription changed since evaluation</small>':'').'</td><td>';
+                        foreach($d['details'] as $m)echo '<p><strong>'.\h($names[$m['matchId']]??$m['name']).'</strong><br>'.\h(implode('; ',$m['reasons'])).'</p>';
+                        echo '</td></tr>';
+                    }
+                    echo '</tbody></table></div>';
+                }
+                if(count($diagnostics)===50)echo '<p><a href="'.\h(\url(['pra_admin'=>'1','plan_run'=>$selected,'diagnostic_after'=>end($diagnostics)['id']])).'">Next exclusion results</a></p>';
+                if($diagnosticAfter>0)echo '<p><a href="'.\h(\url(['pra_admin'=>'1','plan_run'=>$selected])).'">First exclusion results</a></p>';
+            }
             echo '<details><summary>Planning history</summary>';
             foreach($ledger->events($selected) as $e)echo '<p>'.\h(self::time((int)$e['at'])).' · '.\h($e['actor']).' · '.\h(str_replace('_',' ',$e['kind'])).'</p>';
             echo '</details>';

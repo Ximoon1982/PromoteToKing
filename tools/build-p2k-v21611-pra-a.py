@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Cumulative PRA-C planning and critical campaign increment from the exact qualified 2.16.11 installer."""
+"""Cumulative PRA-D message preview and dashboard cache correction from the exact qualified 2.16.11 PRA-C installer."""
 import hashlib,json,subprocess,sys,zipfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-BASE="09c6e9d8336973f73a0c5f85e88499f89a0ab2bb"
-BASE_SHA="6849f6b200d0ea1e39d8541e56293a16c393b7b861cc52a757dd8589eb32c389"
-OVERLAY=("api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","assets/css/emailalerts.css","server/team-points/bin/maintenance.php",)
+BASE="3b3850386b3489fdddddce26de20df883c9593de"
+BASE_SHA="c3d417def2207d468340596b36b701ea3e69e6720d3eba59a4f835f1ea06c640"
+OVERLAY=("api/emailalerts/index.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","assets/js/pages/find-match.js",)
 def sha(b):return hashlib.sha256(b).hexdigest()
 def main():
     source=Path(sys.argv[1])
@@ -30,7 +30,7 @@ def main():
             (paths if manifest=="CANDIDATE_PAYLOAD.sha256" else recovery).add(path)
     assert not set(OVERLAY)&recovery
     for p in OVERLAY:files["payload/"+p]=(ROOT/p).read_bytes();paths.add(p)
-    key=f"p2k-2.16.11-{head[:12]}-{sha((head+'|pra-c').encode())[:16]}"
+    key=f"p2k-2.16.11-{head[:12]}-{sha((head+'|pra-d').encode())[:16]}"
     ui=files["payload/ui-v2.html"];assert old["cache_key"].encode() in ui
     ui=ui.replace(old["cache_key"].encode(),key.encode())
     import re
@@ -54,11 +54,11 @@ def main():
     files["payload/VERSION"]=b"2.16.11\n"
     manifest="".join(sha(files["payload/"+p])+"  ./"+p+"\n" for p in sorted(paths)).encode()
     files["CANDIDATE_PAYLOAD.sha256"]=manifest
-    meta={**old,"version":"2.16.11","source_head":head,"cache_key":key,"build_id":"p2k-pra-c-"+head[:12],"qualification_workflow":"p2k-v21611-pra-a.yml","payload_manifest_sha256":sha(manifest),"accepted_public_builds":[{"version":"2.16.11","source_head":BASE}]+old["accepted_public_builds"]}
+    meta={**old,"version":"2.16.11","source_head":head,"cache_key":key,"build_id":"p2k-pra-d-"+head[:12],"qualification_workflow":"p2k-v21611-pra-a.yml","payload_manifest_sha256":sha(manifest),"accepted_public_builds":[{"version":"2.16.11","source_head":BASE}]+old["accepted_public_builds"]}
     files["CANDIDATE_RELEASE.json"]=(json.dumps(meta,indent=2)+"\n").encode()
-    files["README.txt"]+=b"\n"+(ROOT/"docs/v21611-pra-c.md").read_bytes()
+    files["README.txt"]+=b"\n"+(ROOT/"docs/v21611-pra-d.md").read_bytes()
     out=ROOT/"dist";out.mkdir(exist_ok=True)
-    label="P2K_2.16.11_PRA_C_RC";archive=out/(label+"_"+head[:12]+".zip")
+    label="P2K_2.16.11_PRA_D_RC";archive=out/(label+"_"+head[:12]+".zip")
     with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED,compresslevel=9) as z:
         for path,data in sorted(files.items()):z.writestr(label+"/"+path,data)
     with zipfile.ZipFile(archive) as z:assert z.testzip() is None

@@ -16,7 +16,7 @@ final class PlanningStore
         $this->db=$db;
         // Already initialized registries should not take a write lock for
         // every status read or paused maintenance invocation.
-        $ready=(int)$db->query("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('pra_plan_settings','pra_runs','pra_plans','pra_plan_events','pra_cancel_changed_subscription')")->fetchColumn()===5;
+        $ready=(int)$db->query("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('pra_plan_settings','pra_runs','pra_plans','pra_plan_events','pra_cancel_changed_subscription','pra_campaign_meta','pra_campaign_diagnostics')")->fetchColumn()===7;
         if($ready&&$db->query("SELECT 1 FROM pra_plan_settings WHERE club='promote-to-king'")->fetchColumn()!==false)return;
         // Additive and idempotent. Shared transaction/trigger with registry.
         $this->write(function(){
@@ -27,6 +27,9 @@ final class PlanningStore
             CREATE INDEX IF NOT EXISTS pra_plans_recipient ON pra_plans(record_key,status);
             CREATE INDEX IF NOT EXISTS pra_runs_kind ON pra_runs(kind,status,id);
             CREATE TABLE IF NOT EXISTS pra_plan_events (id INTEGER PRIMARY KEY AUTOINCREMENT,run_id INTEGER,at INTEGER NOT NULL,actor TEXT NOT NULL,kind TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS pra_campaign_meta (run_id INTEGER PRIMARY KEY REFERENCES pra_runs(id) ON DELETE CASCADE,names TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS pra_campaign_diagnostics (id INTEGER PRIMARY KEY AUTOINCREMENT,run_id INTEGER NOT NULL REFERENCES pra_runs(id) ON DELETE CASCADE,record_key TEXT NOT NULL,revision INTEGER NOT NULL,reason TEXT NOT NULL,details TEXT NOT NULL,UNIQUE(run_id,record_key));
+            CREATE INDEX IF NOT EXISTS pra_campaign_diagnostics_run ON pra_campaign_diagnostics(run_id,id);
             CREATE TRIGGER IF NOT EXISTS pra_cancel_changed_subscription AFTER UPDATE OF revision ON subscriptions WHEN NEW.revision<>OLD.revision BEGIN
               UPDATE pra_plans SET status='cancelled',reason='Subscription changed; new evaluation required',updated=CAST(strftime('%s','now') AS INTEGER)
               WHERE record_key=OLD.username AND status IN ('candidate','planned','preview_pending','preview_active');
@@ -65,28 +68,30 @@ final class PlanningStore
         if(!$row)throw new InvalidArgumentException('Planning run not found.');
         return self::decode($row);
     }
-    public function begin(string $kind,array $selection,string $message,string $actor,int $now):int
+    public function begin(string $kind,array $selection,string $message,string $actor,int $now,array $selectionNames=[]):int
     {
         if(!in_array($kind,['digest','digest_preview','critical'],true))throw new InvalidArgumentException('Invalid planning type.');
         if($kind==='critical'&&(!$selection||count($selection)>10))throw new InvalidArgumentException('Select one to ten upcoming matches.');
         if(strlen($message)>1000||preg_match('/[\x00-\x08\x0b\x0c\x0e-\x1f]/',$message))throw new InvalidArgumentException('Campaign message must be plain text, at most 1000 bytes.');
         if($kind!=='critical'&&($selection||$message!==''))throw new InvalidArgumentException('Digest selection is automatic.');
         $actor=Registry::username($actor);
-        return $this->write(function()use($kind,$selection,$message,$actor,$now){
+        return $this->write(function()use($kind,$selection,$message,$actor,$now,$selectionNames){
             if($kind==='digest'){
                 $id=$this->db->query("SELECT id FROM pra_runs WHERE kind='digest' AND status='building' ORDER BY id DESC LIMIT 1")->fetchColumn();
                 if($id!==false)return (int)$id;
             }
             $q=$this->db->prepare("INSERT INTO pra_runs(kind,status,actor,created,updated,selection,message) VALUES(?,'building',?,?,?,?,?)");
             $q->execute([$kind,$actor,$now,$now,json_encode(array_values($selection),JSON_THROW_ON_ERROR),$message]);
-            $id=(int)$this->db->lastInsertId();$this->event($id,$actor,'created',$now);return $id;
+            $id=(int)$this->db->lastInsertId();
+            if($kind==='critical')$this->db->prepare('INSERT INTO pra_campaign_meta(run_id,names) VALUES(?,?)')->execute([$id,json_encode($selectionNames,JSON_THROW_ON_ERROR)]);
+            $this->event($id,$actor,'created',$now);return $id;
         });
     }
     /** Compare-and-swap cursor: concurrent manual/CRON steps cannot duplicate or
      * skip subscribers. Results use current revision inside the SQLite lock. */
-    public function commitBatch(int $run,string $expected,string $cursor,array $items,int $skipped,int $deferred,bool $done,int $now):bool
+    public function commitBatch(int $run,string $expected,string $cursor,array $items,int $skipped,int $deferred,bool $done,int $now,array $diagnostics=[]):bool
     {
-        return $this->write(function()use($run,$expected,$cursor,$items,$skipped,$deferred,$done,$now){
+        return $this->write(function()use($run,$expected,$cursor,$items,$skipped,$deferred,$done,$now,$diagnostics){
             $r=$this->run($run);
             if($r['status']!=='building'||$r['cursor']!==$expected)return false;
             $processed=count($items)+$skipped+$deferred;
@@ -97,6 +102,15 @@ final class PlanningStore
                 if(!$s||!$s['email_set']||(int)$s['revision']!==$item['revision']||!in_array($s['status'],['active','pending_verification'],true)){ $deferred++;continue; }
                 if(in_array($item['status'],['planned','candidate','empty'],true)&&$s['status']!=='active'){$deferred++;continue;}
                 $insert->execute([$run,$item['record_key'],$item['revision'],$r['kind'],$item['slot'],$item['due'],$item['status'],json_encode($item['matches'],JSON_THROW_ON_ERROR),$item['reason'],$now,$now,$item['dedupe']]);if($insert->rowCount()===0)$skipped++;
+            }
+            // The diagnostic ledger is separate from the audience and cannot authorize a plan.
+            if($r['kind']==='critical'){
+                $diag=$this->db->prepare('INSERT OR IGNORE INTO pra_campaign_diagnostics(run_id,record_key,revision,reason,details) VALUES(?,?,?,?,?)');
+                foreach($diagnostics as $d){
+                    $check->execute([Registry::CLUB,$d['record_key']]);$current=$check->fetch();
+                    if(!$current||(int)$current['revision']!==$d['revision'])continue;
+                    $diag->execute([$run,$d['record_key'],$d['revision'],$d['reason'],json_encode($d['details'],JSON_THROW_ON_ERROR)]);
+                }
             }
             $state=$done?($r['kind']==='digest'?'completed':'previewed'):'building';
             $this->db->prepare('UPDATE pra_runs SET cursor=?,status=?,updated=?,checked=checked+?,skipped=skipped+?,deferred=deferred+? WHERE id=?')->execute([$cursor,$state,$now,$processed,$skipped,$deferred,$run]);
@@ -138,6 +152,22 @@ final class PlanningStore
         $q=$this->db->prepare('SELECT p.*,COALESCE(s.display_username,s.username,p.record_key) AS username FROM pra_plans p LEFT JOIN subscriptions s ON s.club=? AND s.username=p.record_key WHERE p.run_id=? AND p.id>? ORDER BY p.id LIMIT ?');
         $q->bindValue(1,Registry::CLUB);$q->bindValue(2,$run,PDO::PARAM_INT);$q->bindValue(3,$after,PDO::PARAM_INT);$q->bindValue(4,max(1,min(100,$limit)),PDO::PARAM_INT);$q->execute();
         $rows=$q->fetchAll();foreach($rows as &$row)$row['matches']=json_decode($row['matches'],true,32,JSON_THROW_ON_ERROR);unset($row);return $rows;
+    }
+    public function campaignNames(int $run):array
+    {
+        $q=$this->db->prepare('SELECT names FROM pra_campaign_meta WHERE run_id=?');$q->execute([$run]);$v=$q->fetchColumn();
+        return $v===false?[]:json_decode($v,true,16,JSON_THROW_ON_ERROR);
+    }
+    public function campaignDiagnostics(int $run,int $after=0,int $limit=50):array
+    {
+        $q=$this->db->prepare('SELECT d.*,COALESCE(s.display_username,s.username,d.record_key) AS username,s.revision AS current_revision FROM pra_campaign_diagnostics d LEFT JOIN subscriptions s ON s.club=? AND s.username=d.record_key WHERE d.run_id=? AND d.id>? ORDER BY d.id LIMIT ?');
+        $q->bindValue(1,Registry::CLUB);$q->bindValue(2,$run,PDO::PARAM_INT);$q->bindValue(3,$after,PDO::PARAM_INT);$q->bindValue(4,max(1,min(100,$limit)),PDO::PARAM_INT);$q->execute();
+        $rows=$q->fetchAll();foreach($rows as &$row)$row['details']=json_decode($row['details'],true,16,JSON_THROW_ON_ERROR);unset($row);return $rows;
+    }
+    public function plan(int $run,int $id):?array
+    {
+        $rows=$this->plans($run,max(0,$id-1),1);
+        return isset($rows[0])&&(int)$rows[0]['id']===$id?$rows[0]:null;
     }
     public function commitReview(int $run,int $expected,int $cursor,array $updates,bool $done,int $now):bool
     {
@@ -199,7 +229,8 @@ final class PlanningStore
             // all live schedule slots and never deleting an unfinished run.
             $this->db->prepare("DELETE FROM pra_plans WHERE id IN (SELECT p.id FROM pra_plans p JOIN pra_runs r ON r.id=p.run_id WHERE r.updated<? AND r.status IN ('completed','previewed','authorized','cancelled') LIMIT 100)")->execute([$now-90*86400]);
             $this->db->prepare("DELETE FROM pra_plan_events WHERE id IN (SELECT id FROM pra_plan_events WHERE at<? LIMIT 100)")->execute([$now-90*86400]);
-            $this->db->prepare("DELETE FROM pra_runs WHERE id IN (SELECT id FROM pra_runs WHERE updated<? AND status IN ('completed','previewed','authorized','cancelled') AND NOT EXISTS(SELECT 1 FROM pra_plans p WHERE p.run_id=pra_runs.id) LIMIT 20)")->execute([$now-90*86400]);
+            $this->db->prepare("DELETE FROM pra_campaign_diagnostics WHERE id IN (SELECT d.id FROM pra_campaign_diagnostics d JOIN pra_runs r ON r.id=d.run_id WHERE r.updated<? AND r.status IN ('completed','previewed','authorized','cancelled') LIMIT 100)")->execute([$now-90*86400]);
+            $this->db->prepare("DELETE FROM pra_runs WHERE id IN (SELECT id FROM pra_runs WHERE updated<? AND status IN ('completed','previewed','authorized','cancelled') AND NOT EXISTS(SELECT 1 FROM pra_plans p WHERE p.run_id=pra_runs.id) AND NOT EXISTS(SELECT 1 FROM pra_campaign_diagnostics d WHERE d.run_id=pra_runs.id) LIMIT 20)")->execute([$now-90*86400]);
         });
     }
 }
