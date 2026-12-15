@@ -21,11 +21,14 @@ $truncated=array_values(array_filter($r,fn($p)=>$p['board_no']!==null));chk(R::s
 $t=$r;$t[0]['start_rating']++;chk(R::signature($t)!==R::signature($r),'rating change detected');
 $extract=fn($r,$side)=>array_values(array_map(fn($p)=>$p['start_rating'],array_filter($r,fn($p)=>$p['is_p2k']===$side)));
 $need=['priority'=>true,'below'=>false,'fitMode'=>'direct','projectedOpponent'=>0];
-$d=['rosterComplete'=>true,'oursRatings'=>$extract($r,1),'opponentRatings'=>$extract($r,0)];
+$d=['rosterComplete'=>true,'oursRatings'=>$extract($r,1),'opponentRatings'=>$extract($r,0),'oursCount'=>count($f['ours']['players']),'opponentCount'=>count($f['other']['players'])];
 $project=M::project($d,$f['limits'],$f['candidate'],$need);
 chk(M::project(array_replace($d,['rosterComplete'=>false]),$f['limits'],$f['candidate'],$need)===null,'unverified roster cannot produce numerical odds');
 chk(!str_contains(M::describe(['reason'=>'Lineup improvement','winOdds'=>['before'=>.36,'after'=>.88]]),'%'),'historic odds suppressed');
-$old=M::project(array_replace($d,['opponentRatings'=>$extract($truncated,0)]),$f['limits'],$f['candidate'],$need);
+$short=$extract($truncated,0);
+chk(M::project(array_replace($d,['opponentRatings'=>$short]),$f['limits'],$f['candidate'],$need)===null,'true counts reject truncated ratings');
+/* Reproduce the historical inflation only with deliberately false counts. */
+$old=M::project(array_replace($d,['opponentRatings'=>$short,'opponentCount'=>count($short)]),$f['limits'],$f['candidate'],$need);
 echo json_encode(['full'=>$project,'truncated'=>$old,'counts'=>[count($d['oursRatings']),count($d['opponentRatings'])]],JSON_THROW_ON_ERROR);`;
 const result=JSON.parse(execFileSync('php',['-r',code],{input:JSON.stringify(payload),encoding:'utf8'}));
 const bounds={minimum:0,maximum:1800},before=model.pairedLineup(payload.ours,payload.other,bounds,Infinity);
