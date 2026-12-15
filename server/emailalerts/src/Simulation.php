@@ -84,19 +84,19 @@ final class Simulation
         if($need['reasonCode']==='model_size_limit')$issues[]='Lineup exceeds bounded model';
         return array_values(array_unique($issues));
     }
-    public static function run(array $row,PDO $db,?int $now=null):array
+    public static function run(array $row,PDO $db,?int $now=null,?array $catalog=null,bool $critical=false,?array $identity=null,?array &$memo=null):array
     {
         $now=$now??time();
         $empty=static fn($reason)=>['reason'=>$reason,'matches'=>[],'provisional'=>[],'diagnostics'=>[],'counts'=>null,'context'=>null,'reasonCounts'=>[]];
         if($row['player_id']===null||$row['status']==='unsubscribed'||!$row['email_set'])return $empty('No eligible subscription identity.');
-        $identity=Identity::resolve($db,$row['player_id'],null,$now);
+        $identity=$identity??Identity::resolve($db,$row['player_id'],null,$now);
         if(!$identity['roster_fresh']||!$identity['current_member'])return $empty('Membership cannot be confirmed from a fresh roster.');
         if($row['status']==='suspended_membership')return $empty('Reconcile membership before simulation.');
         $stats=self::timestamp($identity['stats_checked_at']);
         $statsFresh=$stats!==null&&$stats<=$now+60&&$stats>=$now-self::RATING_MAX_AGE;
         $p=$row['preferences'];
-        $freshnessTarget=self::freshnessTarget($db);
-        $catalog=Radar::privateCatalog($db,Registry::CLUB,$now);
+        $catalog=$catalog??Radar::privateCatalog($db,Registry::CLUB,$now);
+        $freshnessTarget=array_key_exists('praFreshnessTarget',$catalog)?$catalog['praFreshnessTarget']:self::freshnessTarget($db);
         $details=[];foreach($catalog['details'] as $d)$details[(string)$d['matchId']]=$d;
         $matches=[];$provisional=[];$diagnostics=[];$reasonCounts=[];
         $counts=['total'=>count($catalog['matches']),'radar_priority'=>0,'qualifying'=>0,'provisional'=>0,'withheld'=>0,'excluded'=>0,'refresh_overdue'=>0];
@@ -109,7 +109,15 @@ final class Simulation
             // Reproduce the current-name personalized public Radar from this
             // very same snapshot before adding stronger alias checks/preferences.
             $d['alreadyRegistered']=in_array($identity['username'],$names,true);
-            $need=RecruitmentNeed::forPlayer($m,$d,$identity,$now);
+            // The caller owns a memo for one immutable catalogue and one time.
+            // Registration/alias and preference checks remain per subscriber.
+            $v=RecruitmentNeed::variant($d);
+            $cacheKey=(string)$m['matchId'].':'.($v??'unknown').':'.(int)($identity[$v==='chess960'?'chess960':'classical']??0);
+            if($memo!==null&&!$d['alreadyRegistered']&&isset($memo[$cacheKey]))$need=$memo[$cacheKey];
+            else{
+                $need=RecruitmentNeed::forPlayer($m,$d,$identity,$now);
+                if($memo!==null&&!$d['alreadyRegistered']&&count($memo)<4096)$memo[$cacheKey]=$need;
+            }
             $radarPriority=$need['priority'];
             if($radarPriority)$counts['radar_priority']++;
             $variant=RecruitmentNeed::variant($d);
@@ -121,7 +129,8 @@ final class Simulation
             if($overdue)$counts['refresh_overdue']++;
             $issues=self::issues($d,$need,$ts,$now,$statsFresh,$seconds,$variant);
             $hard=[];
-            if($p['frequency']==='critical')$hard[]='Critical-only subscription: no automatic digest';
+            if($critical){if(empty($p['critical'])&&$p['frequency']!=='critical')$hard[]='Critical calls not selected';}
+            elseif($p['frequency']==='critical')$hard[]='Critical-only subscription: no automatic digest';
             if($p['category']!=='all'&&$p['category']!==$m['category'])$hard[]='Match category not selected';
             if($variant!==null&&!in_array($variant,$p['variants'],true))$hard[]='Chess variant not selected';
             if($seconds!==null&&!$p['all_times']&&!in_array($seconds,$controls,true))$hard[]='Time control not selected';

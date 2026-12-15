@@ -328,6 +328,19 @@ final class Registry
         $q->bindValue(1,self::CLUB);$q->bindValue(2,$search);$q->bindValue(3,$search);$q->bindValue(4,$size,PDO::PARAM_INT);$q->bindValue(5,($page-1)*$size,PDO::PARAM_INT);$q->execute();
         return ['rows'=>array_map([self::class,'project'],$q->fetchAll()),'total'=>$total,'page'=>$page,'size'=>$size];
     }
+    /** Stable keyset scan. No recipient address or ciphertext is selected. */
+    public function planningBatch(string $after,int $limit=50):array
+    {
+        $limit=max(1,min(100,$limit));
+        $q=$this->db->prepare('SELECT '.self::SAFE." FROM subscriptions WHERE club=? AND username>? AND player_id IS NOT NULL AND status IN ('active','pending_verification','suspended_membership') ORDER BY username LIMIT ?");
+        $q->bindValue(1,self::CLUB);$q->bindValue(2,$after);$q->bindValue(3,$limit,PDO::PARAM_INT);$q->execute();
+        return array_map([self::class,'project'],$q->fetchAll());
+    }
+    public function planning():PlanningStore
+    {
+        require_once __DIR__.'/PlanningStore.php';
+        return new PlanningStore($this->db);
+    }
     public function counts():array
     {
         $q=$this->db->prepare('SELECT status,COUNT(*) AS n FROM subscriptions WHERE club=? GROUP BY status');$q->execute([self::CLUB]);$out=['pending_verification'=>0,'unsubscribed'=>0,'active'=>0,'suspended_membership'=>0];
