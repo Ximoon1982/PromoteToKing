@@ -58,6 +58,11 @@ if($action==='assert_accept'){
     must($s->verificationCounts()['queued']===12,'other requests unchanged');
     must($s->verificationWorkerState()['last_status']==='smtp_accepted','worker result');
     must(!$s->reserveVerificationAttempt(time()),'global five minute gate');
+    require $app.'/server/emailalerts/src/DeliveryLane.php';
+    $hb=\P2K\EmailAlerts\DeliveryLane::status($root,time());
+    must($hb['active']&&$hb['channel']==='verification'&&$hb['result']==='smtp_accepted','dedicated verification heartbeat');
+    $result=\P2K\EmailAlerts\DeliveryLane::tick($root,static function(){throw new RuntimeException('No Green connection allowed during cooldown');},microtime(true)+15);
+    must($result['status']==='rate_limited'&&$result['channel']==='none','shared automatic cooldown skips Green entirely');
     must(!VerificationWorker::pending(Registry::CLUB),'rate limited');
     // Simulated elapsed clock for isolated fixture only, no production waiting.
     $db=new PDO('sqlite:'.Registry::privateRoot($root).'/registry/subscriptions.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);

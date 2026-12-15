@@ -20,5 +20,12 @@ try{
     $p=$dir.'/smtp-worker-heartbeat.json';$state=json_decode(file_get_contents($p),true);$state['healthy']=true;$state['release']=str_repeat('a',64);file_put_contents($p,json_encode($state));
     mustL(!DeliveryLane::status($root,$now+181)['active'],'old release heartbeat ignored');
     mustL(DeliveryLane::tick($root,static function(){throw new RuntimeException('must not connect');},microtime(true)+15)['status']==='inactive_runtime','nonpromoted worker cannot dispatch');
-    echo "PASS G2 automatic lane mutual exclusion, heartbeat ownership, stale/unhealthy fallback, release isolation\n";
+    $s=Registry::initialize($root);$s->sender();$s->verificationWorkerState();
+    $db=new PDO('sqlite:'.$dir.'/registry/subscriptions.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+    mustL($s->automaticDeliveryDue($now),'fresh state is due');
+    $db->exec('UPDATE pra_sender_clock SET last_attempt='.$now);
+    mustL(!$s->automaticDeliveryDue($now+299)&&$s->automaticDeliveryDue($now+300),'recruitment clock blocks both automatic lanes for five minutes');
+    $db->exec('UPDATE pra_verification_worker SET last_attempt='.($now+301));
+    mustL(!$s->automaticDeliveryDue($now+600)&&$s->automaticDeliveryDue($now+601),'verification clock blocks both automatic lanes for five minutes');
+    echo "PASS G2 automatic lane mutual exclusion, heartbeat ownership, stale/unhealthy fallback, release isolation and shared automatic cadence\n";
 }finally{cleanL($tmp);}

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Explicit operator cron setup; resolve only the promoted slot, never physical fallback."""
-import argparse, os, pathlib, shlex, shutil, subprocess, sys, tempfile, time
+import os, pathlib, shlex, subprocess, sys, tempfile, time
 TAG = "# P2K PRA DELIVERY G2"
 NAME = "pra-delivery-active.py"
 RESOLVE = r'''
@@ -75,9 +75,6 @@ def change_cron(old,new,d):
         raise RuntimeError("Crontab readback differs; backup retained at "+str(backup))
     print("Crontab backup:",backup)
 def main():
-    parser=argparse.ArgumentParser()
-    parser.add_argument("mode",choices=["--install","--remove","--run"],nargs="?")
-    # Flags are accepted positionally without argparse treating them as options.
     if len(sys.argv)!=4 or sys.argv[1] not in ("--install","--remove","--run"):
         print("Usage: pra-delivery-cron.py --install|--remove|--run PHYSICAL_ROOT PHP_CLI",file=sys.stderr);return 2
     mode=sys.argv[1];root=pathlib.Path(sys.argv[2]).resolve(strict=True);php=str(pathlib.Path(sys.argv[3]).resolve(strict=True))

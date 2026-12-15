@@ -353,6 +353,17 @@ final class Registry
         require_once __DIR__.'/SmtpCapacity.php';
         return new SmtpCapacity($this->db,self::privateRoot($webRoot));
     }
+    /** Existing automatic lane clocks share one five-minute cooldown in G2.
+     * No additional state or reconstruction of manual verification is required. */
+    public function automaticDeliveryDue(int $now):bool
+    {
+        $tables=$this->db->query("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('pra_sender_clock','pra_verification_worker')")->fetchAll(PDO::FETCH_COLUMN);
+        foreach($tables as $table){
+            $last=$table==='pra_sender_clock'?(int)$this->db->query('SELECT last_attempt FROM pra_sender_clock WHERE id=1')->fetchColumn():(int)$this->db->query("SELECT last_attempt FROM pra_verification_worker WHERE club='promote-to-king'")->fetchColumn();
+            if($last>$now-300)return false;
+        }
+        return true;
+    }
     /** Decrypt a current active address only for a reserved live attempt. */
     public function recruitmentAddress(int $planId,string $key,int $revision,int $now):string
     {
@@ -383,7 +394,7 @@ final class Registry
             try{$token=hash_hmac('sha256',"p2k-pra-unsubscribe-v1\0".$key."\0".$cipher,$secret);}
             finally{sodium_memzero($secret);}
             $q=$this->db->prepare('INSERT INTO pra_unsubscribe_tokens(record_key,token_hash) VALUES(?,?) ON CONFLICT(record_key) DO UPDATE SET token_hash=excluded.token_hash');$q->execute([$key,hash('sha256',$token)]);
-            return 'https://www.promotetoking.org/api/emailalerts/?unsubscribe=1#unsubscribe='.$token;
+            return 'https://www.promotetoking.org/emailalerts/?unsubscribe=1#unsubscribe='.$token;
         });
     }
     /** Anonymous, explicit POST using an unguessable bearer capability. No Green or OAuth. */

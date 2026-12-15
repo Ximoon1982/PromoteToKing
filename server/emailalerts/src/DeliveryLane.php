@@ -71,7 +71,8 @@ final class DeliveryLane
             $cfg=VerificationTransport::config($root);
             if(!$cfg){$status='smtp_unavailable';return ['status'=>$status,'channel'=>$channel];}
             sodium_memzero($cfg['password']);
-            Registry::open($root);
+            $registry=Registry::open($root);
+            if(!$registry->automaticDeliveryDue(time())){$status='rate_limited';$healthy=true;return ['status'=>$status,'channel'=>$channel];}
             if(VerificationWorker::pending(Registry::CLUB))$channel='verification';
             else{
                 require_once __DIR__.'/SenderWorker.php';

@@ -14,8 +14,8 @@ try{
         require_once dirname(__DIR__,2).'/team-points-green/src/GreenConfig.php';
         if(GreenConfig::clubSlug()!==Registry::CLUB)throw new RuntimeException('Invalid club.');
         $core=GreenConfig::core();
-        if((int)$core->query('SELECT COALESCE(MAX(version),0) FROM p2k_core_schema_version')->fetchColumn()<17)throw new RuntimeException('Green schema unavailable.');
         $core->exec('SET SESSION max_statement_time=1.0');
+        if((int)$core->query('SELECT COALESCE(MAX(version),0) FROM p2k_core_schema_version')->fetchColumn()<17)throw new RuntimeException('Green schema unavailable.');
         return $core;
     },$deadline);
     echo json_encode($result,JSON_THROW_ON_ERROR).PHP_EOL;

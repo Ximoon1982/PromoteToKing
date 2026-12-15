@@ -116,7 +116,7 @@ try{
             require_once dirname(__DIR__,2).'/emailalerts/src/DeliveryLane.php';
             $deliveryRoot=\P2K\EmailAlerts\VerificationWorker::publicRoot();
             if($deliveryRoot)$deliveryLane=\P2K\EmailAlerts\DeliveryLane::acquire($deliveryRoot,false,time());
-            if($deliveryLane){
+            if($deliveryLane&&\P2K\EmailAlerts\Registry::open($deliveryRoot)->automaticDeliveryDue(time())){
                 if(\P2K\EmailAlerts\VerificationWorker::pending($club)){
                     $verificationReserved=true;$laneHardDeadline=$hardDeadline-\P2K\EmailAlerts\VerificationWorker::BUDGET;
                 }else{
@@ -126,7 +126,7 @@ try{
                     }
                 }
             }elseif($deliveryRoot){
-                $out['verification_transport']=$out['recruitment_transport']=['status'=>'dedicated_or_busy'];
+                $out['verification_transport']=$out['recruitment_transport']=['status'=>$deliveryLane?'rate_limited':'dedicated_or_busy'];
             }
         }catch(Throwable){$out['verification_transport']=['status'=>'deferred'];}
     }
