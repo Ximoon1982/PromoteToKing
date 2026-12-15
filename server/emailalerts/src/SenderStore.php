@@ -185,7 +185,7 @@ final class SenderStore
         AND p.status='planned' AND p.matches<>'[]' AND p.created>? AND p.created<=? AND p.due>? AND p.due<=?
         AND NOT EXISTS(SELECT 1 FROM pra_delivery_queue h WHERE h.plan_id=p.id)
         AND ((p.kind='digest' AND r.status='completed' AND p.created>c.armed_at AND p.due>c.armed_at)
-          OR (p.kind='critical' AND r.status='authorized' AND i.epoch=c.epoch AND i.authorized_at=r.authorized_at AND i.actor=r.authorized_by AND r.created>c.armed_at AND (CASE WHEN i.valid_until>0 THEN i.valid_until ELSE i.authorized_at+3600 END)>? AND r.authorized_at<=?))";
+          OR (p.kind='critical' AND r.status='authorized' AND i.epoch=c.epoch AND i.authorized_at=r.authorized_at AND i.actor=r.authorized_by AND r.created>c.armed_at AND (CASE WHEN i.valid_until>0 THEN i.valid_until ELSE i.authorized_at+3600 END)>CAST(? AS INTEGER) AND r.authorized_at<=?))";
     private static function args(int $now):array{return [$now-86400,$now,$now-86400,$now,$now,$now];}
     private static function intentExpiry(array $i):int
     {return (int)($i['valid_until']??0)>0?(int)$i['valid_until']:(int)$i['authorized_at']+3600;}

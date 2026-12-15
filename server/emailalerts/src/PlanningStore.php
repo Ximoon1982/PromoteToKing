@@ -150,7 +150,7 @@ final class PlanningStore
     {
         if((int)$this->db->query("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('pra_sender_intents','pra_sender_modes','pra_sender_controls')")->fetchColumn()!==3)return null;
         $expiry=in_array('valid_until',array_column($this->db->query('PRAGMA table_info(pra_sender_intents)')->fetchAll(PDO::FETCH_ASSOC),'name'),true)?'(CASE WHEN i.valid_until>0 THEN i.valid_until ELSE i.authorized_at+3600 END)':'(i.authorized_at+3600)';
-        $q=$this->db->prepare("SELECT r.id FROM pra_runs r JOIN pra_sender_intents i ON i.run_id=r.id AND i.authorized_at=r.authorized_at JOIN pra_sender_controls c ON c.kind='critical' AND c.epoch=i.epoch JOIN pra_sender_modes m ON m.kind=c.kind AND m.epoch=c.epoch AND m.mode<>'paused' WHERE r.kind='critical' AND r.status='authorizing' AND ".$expiry.">? AND r.authorized_at<=? ORDER BY r.id LIMIT 1");
+        $q=$this->db->prepare("SELECT r.id FROM pra_runs r JOIN pra_sender_intents i ON i.run_id=r.id AND i.authorized_at=r.authorized_at JOIN pra_sender_controls c ON c.kind='critical' AND c.epoch=i.epoch JOIN pra_sender_modes m ON m.kind=c.kind AND m.epoch=c.epoch AND m.mode<>'paused' WHERE r.kind='critical' AND r.status='authorizing' AND ".$expiry.">CAST(? AS INTEGER) AND r.authorized_at<=? ORDER BY r.id LIMIT 1");
         $q->execute([$now,$now]);$id=$q->fetchColumn();return $id===false?null:(int)$id;
     }
     public function hasSlot(string $key):bool
