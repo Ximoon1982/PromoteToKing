@@ -45,7 +45,7 @@ final class SmtpCapacity
     public static function tiers(string $day,int $now):array
     {
         $d=\DateTimeImmutable::createFromFormat('!Y-m-d',$day,new \DateTimeZone('UTC'));
-        if(!$d||$d->format('Y-m-d')!==$day||$d->getTimestamp()>$now)throw new RuntimeException('Invalid mailbox creation date.');
+        if(!$d||$d->format('Y-m-d')!==$day||$d->getTimestamp()>$now)throw new \InvalidArgumentException('Invalid mailbox creation date.');
         $start=$d->getTimestamp()+86400;
         $age=max(0,intdiv(max(0,$now-$start),86400));
         $provider=$age>=31?500:($age>=15?400:($age>=8?100:50));
@@ -72,7 +72,7 @@ final class SmtpCapacity
     public function configure(array $cfg,string $day,int $ceiling,int $now,string $actor):void
     {
         self::tiers($day,$now);
-        if($ceiling<1||$ceiling>self::MAX_CAPACITY)throw new RuntimeException('Invalid administrator capacity ceiling.');
+        if($ceiling<1||$ceiling>self::MAX_CAPACITY)throw new \InvalidArgumentException('Invalid administrator capacity ceiling.');
         $this->write(function()use($cfg,$day,$ceiling,$now,$actor){
             $this->db->prepare('UPDATE pra_smtp_policy SET mailbox=?,created_day=?,ceiling=?,observed_limit=0,observed_fast=0 WHERE id=1')->execute([self::mailbox($cfg),$day,$ceiling]);
             $this->event('policy_configured',$this->profile($cfg,$now)['limit'],$now,$actor);
@@ -172,11 +172,14 @@ final class SmtpCapacity
             if($r['outcome']==='accepted')$accepted[array_key_exists($r['message_kind'],$accepted)?$r['message_kind']:'unknown']+=(int)$r['n'];
             elseif($r['outcome']==='legacy_unknown')$legacy+=(int)$r['n'];else $other+=(int)$r['n'];
         }
+        $acceptedReservations=array_sum($accepted);$accepted=array_fill_keys(array_keys($accepted),0);
+        $q=$this->db->prepare("SELECT message_kind,COUNT(*) n FROM pra_smtp_attempts WHERE outcome='accepted' AND finished>? AND finished<=? GROUP BY message_kind");$q->execute([$now-3600,$now]);
+        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r)$accepted[array_key_exists($r['message_kind'],$accepted)?$r['message_kind']:'unknown']+=(int)$r['n'];
         $q=$this->db->prepare("SELECT CAST(attempted/3600 AS INTEGER)*3600 AS hour,COUNT(*) AS total,SUM(CASE WHEN outcome='accepted' THEN 1 ELSE 0 END) AS accepted FROM pra_smtp_attempts WHERE attempted>=? AND attempted<=? GROUP BY hour");$end=intdiv($now,3600)*3600;$q->execute([$end-23*3600,$now]);$rows=array_column($q->fetchAll(PDO::FETCH_ASSOC),null,'hour');
         $hours=[];for($t=$end-23*3600;$t<=$end;$t+=3600){$r=$rows[$t]??['total'=>0,'accepted'=>0];$hours[]=['at'=>$t,'total'=>(int)$r['total'],'accepted'=>(int)$r['accepted']];}
         $q=$this->db->prepare("SELECT AVG(duration_ms) FROM pra_smtp_attempts WHERE outcome='accepted' AND attempted>?");$q->execute([$now-3600]);$avg=$q->fetchColumn();
         $events=$this->db->query('SELECT at,kind,capacity,actor FROM pra_smtp_policy_events ORDER BY id DESC LIMIT 10')->fetchAll(PDO::FETCH_ASSOC);
-        return $s+['accepted'=>$accepted,'accepted_total'=>array_sum($accepted),'other'=>$other,'legacy_unknown'=>$legacy,'remaining'=>max(0,$limit-$s['total']),'hours'=>$hours,'avg_ms'=>$avg===null?null:(int)$avg,'events'=>$events];
+        return $s+['accepted'=>$accepted,'accepted_total'=>array_sum($accepted),'accepted_reservations'=>$acceptedReservations,'other'=>$other,'legacy_unknown'=>$legacy,'remaining'=>max(0,$limit-$s['total']),'hours'=>$hours,'avg_ms'=>$avg===null?null:(int)$avg,'events'=>$events];
     }
     /** Optimistic upper bound: current cap, rolling reservations, backoff and
      * queued priority work. A bounded worker or stale data may reduce throughput. */

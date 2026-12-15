@@ -72,3 +72,6 @@ main.pra-member{max-width:1060px;padding:12px 20px;font-size:15px;line-height:1.
   .pra-member .pra-preference-actions{margin-top:5px;padding-top:5px}.pra-member .pra-email-change{margin:4px 0;padding:4px 2px}
   .pra-member .pra-unsubscribe p{margin:2px 0}
 }
+
+/* PRA-G3 capacity view only. Native meter and accessible SVG/table fallback. */
+.pra-capacity-stats{grid-template-columns:repeat(4,minmax(0,1fr))}.pra-capacity-meter{width:100%;height:18px;margin:12px 0 0;accent-color:var(--accent)}.pra-capacity-chart{display:block;width:100%;height:auto;max-height:210px;color:var(--text);fill:currentColor}.pra-chart-other{fill:var(--muted);opacity:.5}.pra-chart-accepted{fill:var(--accent)}.pra-capacity-estimate{border:1px solid var(--border);border-radius:8px;padding:10px;margin:8px 0;flex:1 1 100%}.pra-capacity-estimate dl{margin:8px 0}.pra-capacity-estimate p{margin:5px 0}.pra-capacity-estimate .notice{border-left:4px solid var(--accent)}#pra-capacity-policy{padding:10px;border:1px solid var(--border);border-radius:8px}#pra-capacity-policy input[type=date],#pra-capacity-policy input[type=number]{display:block;max-width:320px}@media(max-width:700px){.pra-capacity-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}

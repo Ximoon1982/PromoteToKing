@@ -39,7 +39,7 @@ function adminPager(array $listing,string $name,string $label,string $anchor,arr
     echo '</nav>';
 }
 function pageStart(string $title,bool $compact=false):void{
-    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.12-pra-g2-compact"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script></head><body><main'.($compact?' class="pra-member"':'').'><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.12-pra-g3"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script></head><body><main'.($compact?' class="pra-member"':'').'><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
 }
 function finish():never{echo '</main></body></html>';exit;}
 function notice(string $message,int $status=200):never{http_response_code($status);pageStart('Personal Recruitment Alerts');echo '<p class="notice">'.h($message).'</p><p><a href="/">Return to dashboard</a></p>';finish();}
@@ -180,6 +180,21 @@ try{
                     $store->setVerificationWorker($enable,$user);$verificationWorker=$store->verificationWorkerState();
                     $message='Automatic verification settings saved. Recruitment delivery controls are unchanged.';
                 }
+                elseif($store&&in_array($action,['capacity_configure','capacity_disable'],true)){
+                    if(($_POST['confirm_policy']??'')!=='1')throw new InvalidArgumentException('Explicit capacity policy acknowledgement is required.');
+                    $capacity=$store->capacity($webRoot);
+                    if($action==='capacity_disable'){$capacity->disable(time(),$user);$message='Automatic capacity progression disabled. Conservative G2 cadence restored; quotas and delivery permissions remain protected.';}
+                    else{
+                        $day=is_string($_POST['mailbox_created']??null)?$_POST['mailbox_created']:'';
+                        $ceiling=is_string($_POST['admin_ceiling']??null)&&ctype_digit($_POST['admin_ceiling'])?(int)$_POST['admin_ceiling']:0;
+                        if(($_POST['confirm_ionos']??'')!=='1')throw new InvalidArgumentException('Confirm the IONOS Email Basic/Pro product and dedicated mailbox before enabling automatic capacity progression.');
+                        $cfg=VerificationTransport::config($webRoot);
+                        if(!$cfg)throw new InvalidArgumentException('Configure the protected SMTP transport first.');
+                        try{$capacity->configure($cfg,$day,$ceiling,time(),$user);}
+                        finally{sodium_memzero($cfg['password']);}
+                        $message='IONOS capacity policy saved. Existing scope and queued permissions are unchanged.';
+                    }
+                }
                 elseif($store&&$action==='sender_control'){
                     $kind=is_string($_POST['channel']??null)?$_POST['channel']:'';
                     $mode=is_string($_POST['mode']??null)?$_POST['mode']:(($_POST['enabled']??'')==='1'?'pilot':'paused');
@@ -278,7 +293,7 @@ try{
             if($preview||!$store)notice('Message preview unavailable in candidate preview or without private storage.',403);
             PlanningAdmin::preview($store,$planRunId,max(0,(int)$_GET['plan_preview']),is_string($_GET['format']??null)?$_GET['format']:'html',$webRoot);
         }
-        $tabs=['overview'=>'Overview','critical'=>'Critical alerts','digests'=>'Digests','subscribers'=>'Subscribers','history'=>'Delivery history','settings'=>'Settings','diagnostics'=>'Technical diagnostics & installation'];
+        $tabs=['overview'=>'Overview','critical'=>'Critical alerts','digests'=>'Digests','subscribers'=>'Subscribers','history'=>'Delivery history','capacity'=>'Capacity & Performance','settings'=>'Settings','diagnostics'=>'Technical diagnostics & installation'];
         $tab=is_string($_GET['tab']??null)&&isset($tabs[$_GET['tab']])?$_GET['tab']:'';
         $selectedRun=null;
         if($store&&$planRunId)try{$selectedRun=$store->planning()->run($planRunId);}catch(\InvalidArgumentException){}
@@ -287,6 +302,7 @@ try{
             $tab=match($_POST['action']??''){
                 'initialize','reconcile'=>'diagnostics',
                 'enrollment','verification_automatic','sender_control'=>'settings',
+                'capacity_configure','capacity_disable'=>'capacity',
                 'simulate'=>'subscribers',
                 'delivery_stage','delivery_cancel'=>in_array($tab,['critical','digests','diagnostics'],true)?$tab:'history',
                 'plan_automatic'=>'digests',
@@ -312,11 +328,20 @@ try{
         foreach($tabs as $key=>$label)if($key!=='diagnostics')echo '<a'.($tab===$key?' aria-current="page"':'').' href="'.h(adminUrl(['tab'=>$key,'plan_run'=>null,'campaign_select'=>null])).'">'.h($label).'</a>';
         echo '</nav><p class="pra-technical-link"><a href="'.h(adminUrl(['tab'=>'diagnostics','plan_run'=>null,'campaign_select'=>null])).'">Technical diagnostics &amp; installation</a></p><div id="pra-workspace"></div>';
         if($message!=='')echo '<p class="notice" role="status">'.h($message).'</p>';
+        if($tab==='capacity'){
+            if($store&&!$preview)PlanningAdmin::renderCapacity($store,$webRoot,$csrf,$adminCsrf);
+            else echo '<section><h2>Capacity &amp; Performance</h2><p>Candidate preview: no access to the live SMTP ledger or mailbox configuration. Production policy will not change on installation.</p></section>';
+            finish();
+        }
         if($tab==='overview'){
             echo '<section><h2>Overview</h2><p class="notice">'.($liveEnabled?h($liveLabel):'Recruitment email delivery is disabled.').' Verification may operate independently.</p>';
             if($store){
                 $c=$store->counts();$v=$store->verificationCounts();$d=$store->delivery()->counts(time());
                 echo '<div class="stats"><div><strong>'.h($c['active']).'</strong>Active subscribers</div><div><strong>'.h($c['pending_verification']).'</strong>Pending verification</div><div><strong>'.h($v['verified']??0).'</strong>Confirmed addresses</div><div><strong>'.h($c['verified_unconfigured']).'</strong>Awaiting configuration</div><div><strong>'.h($d['held']).'</strong>Held delivery entries</div><div><strong>'.h($store->planning()->automatic()?'Enabled':'Paused').'</strong>Automatic digest planning</div></div>';
+                try{
+                    $summary=PlanningAdmin::capacitySnapshot($store,$webRoot,time());
+                    if($summary){$s=$summary['stats'];echo '<p>SMTP reservations, rolling hour: <strong>'.h($s['total']).' / '.h($s['limit']).'</strong> · '.h($s['accepted_total']).' accepted · <a href="'.h(adminUrl(['tab'=>'capacity','plan_run'=>null])).'">Capacity &amp; Performance</a></p>';}
+                }catch(\Throwable){}
                 echo '<p>Enrollment: '.h($diag['enrollment_enabled']?'Open':'Paused').' · Automatic verification: '.h($verificationWorker['enabled']?'Enabled':'Paused').'</p><div class="pra-plan-actions"><a class="button" href="'.h(adminUrl(['tab'=>'critical','plan_run'=>null,'campaign_select'=>null])).'">Create critical alert</a><a class="button secondary" href="'.h(adminUrl(['tab'=>'digests','plan_run'=>null])).'">Preview digests</a><a class="button secondary" href="'.h(adminUrl(['tab'=>'subscribers'])).'">Manage subscribers</a></div>';
             }else echo '<p>Private registry not available in this view.</p>';
             echo '</section>';finish();
@@ -337,7 +362,7 @@ try{
         echo '</section>';
         }
         if($tab==='diagnostics'){
-            echo '<section><h2>Technical diagnostics &amp; installation</h2><dl><dt>SMTP configuration</dt><dd>'.h($transportStatus).'</dd><dt>Automatic verification worker</dt><dd>'.($verificationWorker['enabled']?'Enabled':'Paused').'</dd><dt>Last automatic attempt (UTC)</dt><dd>'.h($verificationWorker['last_attempt']?gmdate('Y-m-d H:i:s',$verificationWorker['last_attempt']):'Never').'</dd><dt>Last attempt result</dt><dd>'.h(str_replace('_',' ',$verificationWorker['last_status'])).'</dd></dl><p>Private SMTP configuration is operator-provisioned outside the public web root. Never display credentials or regenerate an existing encryption key. Install cumulative candidates through Release Control: preview, then promote. The existing maintenance worker processes verification; no extra cron is required.</p>';
+            echo '<section><h2>Technical diagnostics &amp; installation</h2><dl><dt>SMTP configuration</dt><dd>'.h($transportStatus).'</dd><dt>Automatic verification worker</dt><dd>'.($verificationWorker['enabled']?'Enabled':'Paused').'</dd><dt>Last automatic attempt (UTC)</dt><dd>'.h($verificationWorker['last_attempt']?gmdate('Y-m-d H:i:s',$verificationWorker['last_attempt']):'Never').'</dd><dt>Last attempt result</dt><dd>'.h(str_replace('_',' ',$verificationWorker['last_status'])).'</dd></dl><p>Private SMTP configuration is operator-provisioned outside the public web root. Never display credentials or regenerate an existing encryption key. Install cumulative candidates through Release Control: preview, then promote. The dedicated worker processes verification and recruitment when healthy; maintenance provides the conservative fallback.</p>';
             if($store&&!$preview){
                 PlanningAdmin::deliverySummary($sender,time());
                 echo '<h3>Membership reconciliation</h3><form method="post" action="'.h(adminUrl(['tab'=>'diagnostics'],'pra-workspace')).'">';formToken($csrf,$adminCsrf);echo '<label>Registry page to reconcile <input name="page" type="number" min="1" value="1"></label><button name="action" value="reconcile">Reconcile membership and aliases (50 records)</button></form><p class="muted">Uses synchronized Green data only. No emails are sent.</p>';
@@ -360,7 +385,7 @@ SHELL
         }
         if($store&&!$preview&&in_array($tab,['settings','history'],true)){
             $verificationWorker=$store->verificationWorkerState();$vc=$store->verificationCounts();
-            echo '<section id="pra-verification-transport"><h2>Verification transport</h2><dl><dt>SMTP configuration</dt><dd>'.h($transportStatus==='Ready — manual pilot only'&&$verificationWorker['enabled']?'Ready — automatic verification enabled':$transportStatus).'</dd><dt>Automatic verification worker</dt><dd>'.($verificationWorker['enabled']?'Enabled':'Paused').'</dd><dt>Last automatic attempt (UTC)</dt><dd>'.h($verificationWorker['last_attempt']?gmdate('Y-m-d H:i:s',$verificationWorker['last_attempt']):'Never').'</dd><dt>Last attempt result</dt><dd>'.h(str_replace('_',' ',$verificationWorker['last_status'])).'</dd><dt>Queued requests</dt><dd>'.h($vc['queued']??0).'</dd><dt>SMTP accepted</dt><dd>'.h($vc['sent']??0).'</dd><dt>Confirmed</dt><dd>'.h($vc['verified']??0).'</dd><dt>Not confirmed / in progress</dt><dd>'.h(($vc['failed']??0)+($vc['sending']??0)).'</dd></dl><p>Automatic processing is opt-in. The automatic worker may attempt one verification email per five minutes, subject to available runtime budget and fresh membership. Failed or ambiguous transmissions are never automatically retried. Credentials, addresses and codes are not displayed. Recruitment delivery has independent controls.</p>';
+            echo '<section id="pra-verification-transport"><h2>Verification transport</h2><dl><dt>SMTP configuration</dt><dd>'.h($transportStatus==='Ready — manual pilot only'&&$verificationWorker['enabled']?'Ready — automatic verification enabled':$transportStatus).'</dd><dt>Automatic verification worker</dt><dd>'.($verificationWorker['enabled']?'Enabled':'Paused').'</dd><dt>Last automatic attempt (UTC)</dt><dd>'.h($verificationWorker['last_attempt']?gmdate('Y-m-d H:i:s',$verificationWorker['last_attempt']):'Never').'</dd><dt>Last attempt result</dt><dd>'.h(str_replace('_',' ',$verificationWorker['last_status'])).'</dd><dt>Queued requests</dt><dd>'.h($vc['queued']??0).'</dd><dt>SMTP accepted</dt><dd>'.h($vc['sent']??0).'</dd><dt>Confirmed</dt><dd>'.h($vc['verified']??0).'</dd><dt>Not confirmed / in progress</dt><dd>'.h(($vc['failed']??0)+($vc['sending']??0)).'</dd></dl><p>Automatic processing is opt-in. The automatic worker prioritizes verification within the shared SMTP capacity, subject to available runtime budget and fresh membership. Failed or ambiguous transmissions are never automatically retried. Credentials, addresses and codes are not displayed. Recruitment delivery has independent controls.</p>';
             if($tab==='settings'&&($verificationWorker['enabled']||$transportStatus==='Ready — manual pilot only')){
                 echo '<form method="post" action="'.h(adminUrl([],'pra-verification-transport')).'">';formToken($csrf,$adminCsrf);
                 echo '<input type="hidden" name="enabled" value="'.($verificationWorker['enabled']?'0':'1').'"><button name="action" value="verification_automatic">'.($verificationWorker['enabled']?'Pause automatic verification':'Enable automatic verification').'</button></form>';
@@ -375,17 +400,7 @@ SHELL
             echo '<section id="pra-sender-controls"><h2>Recruitment transmission</h2><p>Critical alerts and automatic digests have independent delivery scopes. An existing pilot stays a pilot on installation. Production delivery is never enabled by an upgrade. Held entries cannot be released for transmission.</p>';
             if($sender){
                 echo '<p>Pilot subscription: '.($sender->pilotReady()?'Verified and configured':'Not available').'</p>';
-                try{
-                    $capacityConfig=VerificationTransport::config($webRoot);
-                    if($capacityConfig){
-                        $cap=$store->capacity($webRoot)->status(time(),$capacityConfig['hourly_attempt_limit']);
-                        require_once dirname(__DIR__,2).'/server/emailalerts/src/DeliveryLane.php';
-                        $deliveryLane=\P2K\EmailAlerts\DeliveryLane::status($webRoot,time());
-                        echo '<h3>Automatic delivery worker</h3><dl><dt>Execution route</dt><dd>'.($deliveryLane['active']?'Dedicated one-minute worker':'Existing maintenance fallback').'</dd><dt>Last dedicated heartbeat (UTC)</dt><dd>'.h($deliveryLane['last']?gmdate('Y-m-d H:i:s',$deliveryLane['last']):'Never for this release').'</dd><dt>Last channel / result</dt><dd>'.h(str_replace('_',' ',$deliveryLane['channel'].' / '.$deliveryLane['result'])).'</dd></dl><p class="muted">Dedicated cron is installed separately by the operator. Maintenance resumes automatically if a healthy heartbeat is absent for three minutes. Planning remains on the existing maintenance lane; delivery cadence and scopes are unchanged.</p>';
-                        echo '<h3>Shared SMTP capacity</h3><dl><dt>Rolling hour reservations</dt><dd>'.h($cap['total']).' / '.h($cap['limit']).'</dd><dt>Verification</dt><dd>'.h($cap['verification']).'</dd><dt>Recruitment</dt><dd>'.h($cap['recruitment']).'</dd><dt>Provider backoff</dt><dd>'.h($cap['paused_until']>time()?gmdate('Y-m-d H:i:s',$cap['paused_until']).' UTC':'Inactive').'</dd></dl><p class="muted">Both email channels share this conservative reservation budget. Failed and ambiguous attempts count. Existing automatic cadence remains unchanged. Limit is configured in protected smtp.json (hourly_attempt_limit, default 24, range 1–40). Other mailbox traffic is not measured.</p>';
-                    }
-                }catch(\Throwable){echo '<p class="notice">Shared SMTP capacity unavailable; live attempts fail closed.</p>';}
-                finally{if(isset($capacityConfig['password']))sodium_memzero($capacityConfig['password']);}
+                echo '<p><a href="'.h(adminUrl(['tab'=>'capacity','plan_run'=>null])).'">Capacity &amp; Performance</a> — worker health, current hourly usage and automatic quota progression.</p>';
                 $smtpReady=in_array($transportStatus,['Ready — manual pilot only','Configured — verification paused'],true);
                 foreach(['critical'=>'Critical alerts','digest'=>'Automatic digests'] as $k=>$label){
                     $c=$channels[$k];$on=$c['enabled'];
@@ -398,7 +413,7 @@ SHELL
                     echo '<input type="hidden" name="channel" value="'.h($k).'"><input type="hidden" name="mode" value="pilot"><label>Verified subscriber usernames (comma separated, maximum 20)<input name="pilot_users" value="'.h($c['pilots']?implode(', ',array_column($c['pilots'],'username')):'ximoon').'" maxlength="1600" required></label><label class="choice"><input type="checkbox" name="confirm_pilot" value="1" required> I authorize live delivery to these selected pilot accounts only.</label><button name="action" value="sender_control"'.(!$smtpReady?' disabled':'').'>Enable pilot '.h(strtolower($label)).'</button></form></details>';
                     if($c['mode']!=='production'){
                         echo '<details><summary>Activate production delivery</summary><form method="post" action="'.h(adminUrl(['tab'=>'settings'])).'">';formToken($csrf,$adminCsrf);
-                        echo '<input type="hidden" name="channel" value="'.h($k).'"><input type="hidden" name="mode" value="production"><label class="choice"><input type="checkbox" name="confirm_production" value="1" required> I authorize live '.h(strtolower($label)).' to all qualifying, verified and consenting subscribers.</label><label class="choice"><input type="checkbox" name="confirm_capacity" value="1" required> I understand that only one recruitment email can be attempted per five minutes; critical permissions expire after one hour and digest plans after their delivery window.</label><button name="action" value="sender_control"'.(!$smtpReady?' disabled':'').'>Enable production '.h(strtolower($label)).'</button></form></details>';
+                        echo '<input type="hidden" name="channel" value="'.h($k).'"><input type="hidden" name="mode" value="production"><label class="choice"><input type="checkbox" name="confirm_production" value="1" required> I authorize live '.h(strtolower($label)).' to all qualifying, verified and consenting subscribers.</label><label class="choice"><input type="checkbox" name="confirm_capacity" value="1" required> I understand that recruitment and verification share a bounded SMTP budget; fresh critical permissions expire after at most six hours and digest plans after their 24-hour delivery window. Capacity estimates are not delivery guarantees.</label><button name="action" value="sender_control"'.(!$smtpReady?' disabled':'').'>Enable production '.h(strtolower($label)).'</button></form></details>';
                     }
                 }
                 echo '<form method="post" action="'.h(adminUrl(['tab'=>'settings'])).'">';formToken($csrf,$adminCsrf);
@@ -423,7 +438,7 @@ SHELL
             finish();
         }
         if($store&&!$preview&&in_array($tab,['critical','digests'],true)){
-            PlanningAdmin::render($store,$csrf,$adminCsrf,$planRunId?:null,$tab);
+            PlanningAdmin::render($store,$csrf,$adminCsrf,$planRunId?:null,$tab,$webRoot);
             finish();
         }
         if($tab!=='subscribers'){echo '<p>No data available in this view.</p>';finish();}

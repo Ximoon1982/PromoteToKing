@@ -153,7 +153,74 @@ final class PlanningAdmin
         $counts=$sender->counts($now,null,$kind);$worker=$sender->workerStatus();
         echo '<section><h3>'.($kind==='digest'?'Digest delivery':'Recruitment delivery monitor').'</h3><div class="stats">';
         foreach(['queued'=>'Queued','sending'=>'Sending','accepted'=>'SMTP accepted','not_confirmed'=>'Not confirmed','cancelled'=>'Cancelled','expired'=>'Expired'] as $key=>$label)echo '<div><strong>'.\h($counts[$key]).'</strong>'.\h($label).'</div>';
-        echo '<div><strong>'.\h($sender->awaiting($now,null,$kind)).'</strong>Awaiting admission</div></div><p class="muted">Delivery ledger (90-day retention). Last worker probe: '.\h($worker['last_probe']?self::time((int)$worker['last_probe']):'Never').' · '.\h(str_replace('_',' ',$worker['probe_status'])).'. Last processing result: '.\h($worker['last_worker']?self::time((int)$worker['last_worker']):'Never').' · '.\h(str_replace('_',' ',$worker['worker_status'])).'. Last SMTP attempt: '.\h($worker['last_attempt']?self::time((int)$worker['last_attempt']):'Never').'.</p><p class="muted">At most one recruitment attempt per five minutes; verification takes priority and maintenance budget can defer work. SMTP accepted is not proof of inbox delivery. Unconfirmed attempts are never retried.</p></section>';
+        echo '<div><strong>'.\h($sender->awaiting($now,null,$kind)).'</strong>Awaiting admission</div></div><p class="muted">Delivery ledger (90-day retention). Last worker probe: '.\h($worker['last_probe']?self::time((int)$worker['last_probe']):'Never').' · '.\h(str_replace('_',' ',$worker['probe_status'])).'. Last processing result: '.\h($worker['last_worker']?self::time((int)$worker['last_worker']):'Never').' · '.\h(str_replace('_',' ',$worker['worker_status'])).'. Last SMTP attempt: '.\h($worker['last_attempt']?self::time((int)$worker['last_attempt']):'Never').'.</p><p class="muted">Verification takes priority, then critical alerts and digests; shared capacity and runtime budget can defer work. See Capacity &amp; Performance for the current limits. SMTP accepted is not proof of inbox delivery. Unconfirmed attempts are never retried.</p></section>';
+    }
+    /** Protected, read-only aggregate data. No Green or Chess.com reads. */
+    public static function capacitySnapshot(Registry $registry,string $root,int $now):?array
+    {
+        $cfg=VerificationTransport::config($root);
+        if(!$cfg)return null;
+        try{
+            require_once __DIR__.'/DeliveryLane.php';
+            $capacity=$registry->capacity($root);$p=$capacity->profile($cfg,$now);$lane=DeliveryLane::status($root,$now);
+            return ['profile'=>$p,'stats'=>$capacity->performance($now,$p['limit']),'lane'=>$lane,'fast'=>$p['fast']&&$lane['active']];
+        }finally{sodium_memzero($cfg['password']);}
+    }
+    private static function minutes(?int $seconds):string
+    {
+        if($seconds===null)return 'Beyond the assessed window';
+        $m=(int)ceil($seconds/60);return $m>=60?intdiv($m,60).' h '.($m%60).' min':$m.' min';
+    }
+    private static function estimateNotice(Registry $registry,SenderStore $sender,string $root,int $count,int $now,int $window,string $kind,?int $run=null):void
+    {
+        if(!$count)return;
+        try{
+            $cfg=self::capacitySnapshot($registry,$root,$now);
+            if(!$cfg){echo '<p class="notice">Delivery capacity is unavailable; no reliable completion estimate.</p>';return;}
+            $ahead=(int)($registry->verificationCounts()['queued']??0);
+            $critical=$sender->counts($now,null,'critical');$ahead+=$critical['queued']+$critical['sending']+$sender->awaiting($now,null,'critical');
+            if($kind==='digest'){$digest=$sender->counts($now,null,'digest');$ahead+=$digest['queued']+$digest['sending']+$sender->awaiting($now,null,'digest');}
+            if($run!==null){$own=$sender->counts($now,$run,$kind);$ahead=max(0,$ahead-$own['queued']-$own['sending']-$sender->awaiting($now,$run,$kind));}
+            $e=$registry->capacity($root)->estimate($now,$cfg['profile']['limit'],$cfg['fast'],$ahead,$count,$window);
+            echo '<div class="pra-capacity-estimate"><strong>Campaign delivery estimate</strong><dl><dt>Recipients to process</dt><dd>'.\h($count).'</dd><dt>Known priority / queued work ahead</dt><dd>'.\h($ahead).'</dd><dt>Maximum theoretical capacity</dt><dd>'.\h($cfg['fast']?$cfg['profile']['limit']:min(12,$cfg['profile']['limit'])).'/h</dd><dt>Remaining authorization / delivery window</dt><dd>'.\h(self::minutes($window)).'</dd><dt>Optimistic completion time</dt><dd>'.\h(self::minutes($e['seconds'])).'</dd><dt>Recipients at risk of expiry</dt><dd>'.\h($e['at_risk']).'</dd></dl>';
+            if($e['at_risk']>0)echo '<p class="notice"><strong>Expiry warning:</strong> even at the current theoretical ceiling, '.\h($e['at_risk']).' recipient(s) may expire before an attempt. Consider a smaller campaign.</p>';
+            echo '<p class="muted">Estimate includes current rolling reservations and provider backoff. Planning/revalidation, match starts, actual SMTP duration, future higher-priority requests and hosting limits can reduce throughput; not a delivery guarantee.</p></div>';
+        }catch(\Throwable){echo '<p class="notice">Capacity estimate unavailable.</p>';}
+    }
+    public static function renderCapacity(Registry $registry,string $root,string $csrf,string $adminCsrf):void
+    {
+        $now=time();echo '<section id="pra-capacity-panel"><h2>Capacity &amp; Performance</h2><p class="muted">Last updated '.\h(self::time($now)).' · <a href="'.\h(\adminUrl(['tab'=>'capacity','plan_run'=>null])).'">Refresh</a></p>';
+        try{$snap=self::capacitySnapshot($registry,$root,$now);}catch(\Throwable){$snap=null;}
+        if(!$snap){echo '<p class="notice">Shared SMTP capacity unavailable; live attempts fail closed.</p></section>';return;}
+        $p=$snap['profile'];$s=$snap['stats'];$lane=$snap['lane'];
+        $sender=$registry->sender();$counts=$sender->counts($now);$v=$registry->verificationCounts();
+        $waiting=$counts['queued']+$counts['sending']+$sender->awaiting($now)+(int)($v['queued']??0);
+        $estimate=$registry->capacity($root)->estimate($now,$p['limit'],$snap['fast'],0,$waiting,86400);
+        echo '<div class="stats pra-capacity-stats">';
+        foreach(['Messages accepted by SMTP — last 60 min'=>$s['accepted_total'],'Effective rolling-hour capacity'=>$p['limit'].'/h','Reservations — last 60 min'=>$s['total'].' / '.$s['limit'],'Remaining reservations'=>$s['remaining']] as $label=>$value)echo '<div><strong>'.\h($value).'</strong>'.\h($label).'</div>';
+        echo '</div><meter class="pra-capacity-meter" min="0" max="'.\h($s['limit']).'" value="'.\h(min($s['total'],$s['limit'])).'" aria-label="Rolling-hour SMTP reservations"></meter><p class="muted">Rolling 60 minutes, not a calendar hour. All reservations consume quota, including failed, unresolved and interrupted work. SMTP accepted is not proof of inbox delivery; other mailbox traffic is not measured.</p>';
+        echo '<h3>Transmission activity — last 60 minutes</h3><dl>';
+        foreach(['verification'=>'Verification emails accepted','critical'=>'Critical alerts accepted','digest'=>'Digests accepted','unknown'=>'Accepted, type unavailable'] as $k=>$label)echo '<dt>'.\h($label).'</dt><dd>'.\h($s['accepted'][$k]).'</dd>';
+        echo '<dt>Other reservations (failed, unresolved or in progress)</dt><dd>'.\h($s['other']).'</dd><dt>Earlier-release reservations, outcome unavailable</dt><dd>'.\h($s['legacy_unknown']).'</dd></dl>';
+        echo '<h3>Hourly activity — last 24 UTC clock-hour buckets</h3><p class="muted">Gold: SMTP accepted reservations · Grey: other reservations. Current hour is partial.</p>';
+        $max=max(1,...array_column($s['hours'],'total'));$w=720;$h=158;$base=118;
+        echo '<svg class="pra-capacity-chart" viewBox="0 0 720 158" role="img" aria-label="Hourly SMTP reservations and accepted messages">';
+        foreach($s['hours'] as $i=>$r){
+            $x=8+$i*29;$all=round(100*$r['total']/$max,2);$ok=round(100*$r['accepted']/$max,2);
+            echo '<g><title>'.\h(gmdate('H:i',$r['at']).' UTC: '.$r['accepted'].' accepted / '.$r['total'].' reservations').'</title><rect class="pra-chart-other" x="'.$x.'" y="'.($base-$all).'" width="20" height="'.$all.'"/><rect class="pra-chart-accepted" x="'.$x.'" y="'.($base-$ok).'" width="20" height="'.$ok.'"/>';
+            if($i%4===0||$i===23)echo '<text x="'.$x.'" y="138" font-size="12">'.\h(gmdate('H',$r['at'])).'</text>';echo '</g>';
+        }
+        echo '</svg><details><summary>Hourly figures</summary><div class="scroll"><table><thead><tr><th>UTC hour</th><th>Reservations</th><th>Accepted</th></tr></thead><tbody>';
+        foreach(array_reverse($s['hours']) as $r)echo '<tr><td>'.\h(self::time($r['at'])).'</td><td>'.\h($r['total']).'</td><td>'.\h($r['accepted']).'</td></tr>';
+        echo '</tbody></table></div></details><h3>Automatic capacity progression</h3><dl><dt>Policy</dt><dd>'.($p['configured']?'IONOS Email Basic / Pro — confirmed':'Conservative G2 fallback — mailbox unconfirmed').'</dd><dt>Mailbox creation date (UTC)</dt><dd>'.\h($p['creation_day']?:'Not confirmed').'</dd><dt>Conservative completed age</dt><dd>'.($p['configured']?\h($p['age']).' days':'—').'</dd><dt>IONOS documented limit</dt><dd>'.($p['configured']?\h($p['provider']).'/h':'Not established').'</dd><dt>Delayed provider-safe capacity</dt><dd>'.($p['configured']?\h($p['safe']).'/h':'Not established').'</dd><dt>Administrator ceiling</dt><dd>'.\h($p['admin_ceiling']).'/h</dd><dt>Operational ceiling</dt><dd>'.\h($p['operational_ceiling']).'/h (theoretical, deadline-limited)</dd><dt>Provider quota safety margin</dt><dd>20%</dd><dt>Age security margin</dt><dd>48 hours after documented threshold; creation date treated as end of UTC day</dd><dt>Next provider increment</dt><dd>'.($p['configured']?($p['next_at']?\h(self::time($p['next_at']).' → '.$p['next_limit'].'/h'):'Maximum reached'):'Confirm mailbox first').'</dd><dt>Quota penalty steps</dt><dd>'.\h($p['penalty_steps']).' (one step recovers per 24 h without a new quota rejection)</dd><dt>Provider backoff</dt><dd>'.($s['paused_until']>$now?\h(self::time($s['paused_until'])):'Inactive').'</dd></dl>';
+        echo '<p><a href="https://www.ionos.fr/assistance/email/sujets-generaux/quelles-sont-les-restrictions-concernant-lenvoi-de-mails-en-masse/" target="_blank" rel="noopener noreferrer">IONOS documented limits</a>. Automatic progression applies only to the confirmed mailbox identity. A changed identity requires reconfirmation; no credentials are shown.</p>';
+        echo '<details id="pra-capacity-policy"><summary>Configure mailbox policy</summary><form method="post" action="'.\h(\adminUrl(['tab'=>'capacity'])).'">';\formToken($csrf,$adminCsrf);
+        echo '<label>Mailbox creation date (UTC)<input type="date" name="mailbox_created" max="'.\h(gmdate('Y-m-d',$now)).'" value="'.\h($p['creation_day']).'" required></label><label>Administrator ceiling (1–400 reservations/hour)<input type="number" name="admin_ceiling" min="1" max="400" value="'.\h($p['admin_ceiling']).'" required></label><label class="choice"><input type="checkbox" name="confirm_ionos" value="1" required> I confirm this is an IONOS Email Basic or Email Pro mailbox dedicated to PRA, with the creation date entered above.</label><label class="choice"><input type="checkbox" name="confirm_policy" value="1" required> Enable automatic progression with the quota and age margins; actual sending remains subject to resource and consent checks.</label><button name="action" value="capacity_configure">Save and enable policy</button></form>';
+        if($p['configured']){echo '<form method="post" action="'.\h(\adminUrl(['tab'=>'capacity'])).'">';\formToken($csrf,$adminCsrf);echo '<label class="choice"><input type="checkbox" name="confirm_policy" value="1" required> Restore conservative G2 pacing.</label><button class="secondary" name="action" value="capacity_disable">Disable automatic progression</button></form>';}
+        echo '</details><h3>Worker performance</h3><dl><dt>Execution route</dt><dd>'.($lane['active']?'Dedicated one-minute worker':'Existing maintenance fallback').'</dd><dt>Last dedicated heartbeat (UTC)</dt><dd>'.($lane['last']?\h(self::time($lane['last'])):'Never for this release').'</dd><dt>Last channel / result</dt><dd>'.\h(str_replace('_',' ',$lane['channel'].' / '.$lane['result'])).'</dd><dt>Effective automatic pacing</dt><dd>'.($snap['fast']?'Distributed minute slots, up to 7 sequential attempts per tick':'One combined automatic attempt per five minutes').'</dd><dt>Known eligible queue / awaiting admission</dt><dd>'.\h($waiting).'</dd><dt>Optimistic queue clearance</dt><dd>'.($waiting?\h(self::minutes($estimate['seconds'])):'No queued work').'</dd><dt>Average accepted reservation-to-response duration (last hour)</dt><dd>'.($s['avg_ms']===null?'No observations':\h(number_format($s['avg_ms']/1000,2)).' s').'</dd></dl><p class="muted">One SMTP connection at a time; each tick has a hard runtime budget. Actual throughput may be lower. Planning is still bounded and resumable on maintenance. Verification takes priority, followed by critical alerts and digests.</p>';
+        echo '<h3>Recent capacity changes</h3><table><thead><tr><th>UTC</th><th>Event</th><th>Capacity /h</th></tr></thead><tbody>';
+        foreach($s['events'] as $e)echo '<tr><td>'.\h(self::time((int)$e['at'])).'</td><td>'.\h(str_replace('_',' ',$e['kind'])).'</td><td>'.($e['capacity']?\h($e['capacity']):'—').'</td></tr>';
+        echo '</tbody></table><p class="muted">Refreshes every minute when visible, except while editing policy.</p><script defer src="/assets/js/pages/emailalerts-capacity.js?v=2.16.12-pra-g3"></script></section>';
     }
     private static function digestSummary(Registry $registry,PlanningStore $ledger,SenderStore $sender):void
     {
@@ -175,8 +242,9 @@ final class PlanningAdmin
         echo '</tbody></table></div>';\adminPager($list,'digest_schedule_page','Subscriber schedules','pra-digest-schedule');echo '</details>';
         self::deliverySummary($sender,$now,'digest');
     }
-    public static function render(Registry $registry,string $csrf,string $adminCsrf,?int $selected,string $tab='digests'):void
+    public static function render(Registry $registry,string $csrf,string $adminCsrf,?int $selected,string $tab='digests',?string $webRoot=null):void
     {
+        $webRoot=$webRoot??(string)(getenv('P2K_PUBLIC_ROOT')?:dirname(__DIR__,3));
         $ledger=$registry->planning();$sender=$registry->sender();$controls=$sender->controls();$critical=$tab==='critical';
         $run=null;
         if($selected)try{$run=$ledger->run($selected);}catch(\InvalidArgumentException){$selected=null;}
@@ -244,7 +312,7 @@ final class PlanningAdmin
                     self::startForm($csrf,$adminCsrf,['run_id'=>$selected,'sender_epoch'=>(int)$controls['critical']['epoch']],$selected);
                     $liveCount=$dedupe['sendable'];
                     echo '<p><strong>'.\h($liveCount).' live recipient(s)</strong> · '.\h(SenderStore::modeLabel($controls['critical'])).'</p>';
-                    if($liveCount>12)echo '<p class="notice">The current delivery ceiling is at most 12 attempts per hour, shared with other recruitment work. Some recipients may expire before transmission; consider a smaller audience or phased activation.</p>';
+                    self::estimateNotice($registry,$sender,$webRoot,$liveCount,time(),SenderStore::CRITICAL_VALIDITY,'critical');
                     echo '<label class="choice"><input type="checkbox" name="confirm_plan" value="1" required> I authorize the reviewed audience of '.\h($dedupe['eligible']).' eligible live recipients, of whom '.\h($liveCount).' currently have new matches. Eligibility and recent attempts will be checked again before transmission.</label><button name="action" value="plan_send">Send critical alert</button></form>';
                 }else{
                     if($controls['critical']['enabled']){
@@ -259,6 +327,12 @@ final class PlanningAdmin
                 $now=time();$live=$sender->counts($now,$selected);$awaiting=$sender->awaiting($now,$selected);
                 $state=$run['status']==='cancelled'?'Cancelled':($run['kind']==='critical'?($run['status']==='authorized'?$sender->admissionStatus($run,$now):'Awaiting completed audience revalidation'):'Scheduled live scope; only post-activation due plans can be admitted');
                 echo '<p role="status"><strong>Live delivery:</strong> '.\h($state).' · <a href="'.\h(\adminUrl(['tab'=>$tab,'plan_run'=>$selected])).'">Refresh status</a></p>';
+                if($sender->hasIntent($selected)){
+                    $expiry=$sender->authorizationExpiry($selected);
+                    echo '<p>Authorization expires: '.\h(self::time($expiry)).'</p>';
+                    $left=$live['queued']+$live['sending']+$sender->awaiting($now,$selected,'critical');
+                    if($expiry>$now)self::estimateNotice($registry,$sender,$webRoot,$left,$now,$expiry-$now,'critical',$selected);
+                }
                 if($sender->hasIntent($selected))echo '<p>Initially authorized: '.\h($sender->audienceCount($selected)).' · Not admitted: '.\h(max(0,$sender->audienceCount($selected)-array_sum($live))).' (includes eligibility removals and unadmitted plans).</p>';
                 echo '<div class="stats"><div><strong>'.\h($awaiting).'</strong>Awaiting admission</div>';
                 foreach(['queued'=>'Queued','sending'=>'Sending','accepted'=>'SMTP accepted','not_confirmed'=>'Not confirmed','cancelled'=>'Cancelled','expired'=>'Expired'] as $key=>$label)echo '<div><strong>'.\h($live[$key]).'</strong>'.\h($label).'</div>';
