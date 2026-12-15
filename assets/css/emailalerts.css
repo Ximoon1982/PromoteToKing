@@ -14,3 +14,6 @@ html{overflow-y:auto}main{overflow-wrap:anywhere}
 .pra-plan-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;margin:8px 0}
 .pra-plan-actions form{max-width:100%;margin:0}.pra-plan-actions form:has(input[type=checkbox]){flex:1 1 100%}
 textarea[name=campaign_message]{box-sizing:border-box;display:block;width:100%;margin:6px 0;padding:10px;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--border);border-radius:8px;resize:vertical}
+
+/* PRA-E2 administrative list pagination. Hidden rows remain in campaign forms. */
+.pra-pager{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:8px 0 16px}.pra-pager button{padding:5px 10px;margin:0;font-size:.85rem}.pra-pager button:disabled{opacity:.5;cursor:default}[data-pra-paginate]>[hidden]{display:none!important}.pra-selection-count{font-weight:650;margin:6px 0}

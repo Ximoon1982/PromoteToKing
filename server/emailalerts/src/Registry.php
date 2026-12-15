@@ -433,10 +433,17 @@ final class Registry
         $q=$this->db->prepare('SELECT status,COUNT(*) AS n FROM subscriptions WHERE club=? GROUP BY status');$q->execute([self::CLUB]);$out=['pending_verification'=>0,'unsubscribed'=>0,'active'=>0,'suspended_membership'=>0];
         foreach($q->fetchAll() as $row)$out[$row['status']]=(int)$row['n'];return $out;
     }
-    public function history(string $user,int $page=1):array
+    public function historyPage(string $user,int $page):array
     {
-        $q=$this->db->prepare('SELECT id,at,kind,actor,before_json,after_json FROM events WHERE club=? AND username=? ORDER BY id DESC LIMIT 50 OFFSET ?');
-        $q->bindValue(1,self::CLUB);$q->bindValue(2,self::recordKey($user));$q->bindValue(3,(max(1,min(100000,$page))-1)*50,PDO::PARAM_INT);$q->execute();
+        $q=$this->db->prepare('SELECT COUNT(*) FROM events WHERE club=? AND username=?');$q->execute([self::CLUB,self::recordKey($user)]);
+        $total=(int)$q->fetchColumn();$page=max(1,min(100000,max(1,(int)ceil($total/10)),$page));
+        return ['rows'=>$this->history($user,$page,10),'total'=>$total,'page'=>$page,'size'=>10];
+    }
+    public function history(string $user,int $page=1,int $size=50):array
+    {
+        $size=max(1,min(100,$size));
+        $q=$this->db->prepare('SELECT id,at,kind,actor,before_json,after_json FROM events WHERE club=? AND username=? ORDER BY id DESC LIMIT ? OFFSET ?');
+        $q->bindValue(1,self::CLUB);$q->bindValue(2,self::recordKey($user));$q->bindValue(3,$size,PDO::PARAM_INT);$q->bindValue(4,(max(1,min(100000,$page))-1)*$size,PDO::PARAM_INT);$q->execute();
         return array_map(static function($row){return ['id'=>(int)$row['id'],'at'=>$row['at'],'kind'=>$row['kind'],'actor'=>$row['actor'],
             'before'=>$row['before_json']===null?null:json_decode($row['before_json'],true,16,JSON_THROW_ON_ERROR),
             'after'=>$row['after_json']===null?null:json_decode($row['after_json'],true,16,JSON_THROW_ON_ERROR)];},$q->fetchAll());

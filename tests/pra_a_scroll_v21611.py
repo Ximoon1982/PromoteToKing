@@ -10,6 +10,8 @@ ROOT=Path(__file__).resolve().parents[1]
 module=ast.parse((ROOT/"tests/pra_a_http_v21611.py").read_text())
 bootstrap=next(ast.literal_eval(n.value) for n in module.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="bootstrap" for t in n.targets))
 green_config=next(ast.literal_eval(n.value) for n in module.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="green_config" for t in n.targets))
+# Browser POSTs originate from the actual isolated loopback host, not the HTTP fixture's fixed header.
+bootstrap=bootstrap.replace("!=='http://fixture'","!==('http://'.($_SERVER['HTTP_HOST']??''))")
 parent="""<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="/assets/css/site.css">
 <link rel="stylesheet" href="/assets/css/dashboard-v2.css">
@@ -19,7 +21,7 @@ parent="""<!doctype html><meta name="viewport" content="width=device-width,initi
 <script>window.P2K_REAL_OAUTH_READY=Promise.resolve(null);P2K_DASHBOARD_MODULES.dashboardBootstrap.create(new Proxy({state:{view:"admin"},byId:id=>document.getElementById(id)||document.createElement("button")},{get:(target,key)=>target[key]||(()=>{})}));</script>"""
 with tempfile.TemporaryDirectory() as tmp:
     web=Path(tmp)/"web";web.mkdir()
-    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/js/pages/emailalerts-timezone.js","assets/css/emailalerts.css","assets/js/pages/emailalerts-frame.js","assets/css/site.css","assets/css/dashboard-v2.css","assets/js/dashboard/dashboard-bootstrap.js","assets/images/p2k-logo.jpg"]:
+    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","assets/js/pages/emailalerts-pagination.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/js/pages/emailalerts-timezone.js","assets/css/emailalerts.css","assets/js/pages/emailalerts-frame.js","assets/css/site.css","assets/css/dashboard-v2.css","assets/js/dashboard/dashboard-bootstrap.js","assets/images/p2k-logo.jpg"]:
         dst=web/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     boot=web/"server/team-points/src/bootstrap.php";boot.parent.mkdir(parents=True);boot.write_text(bootstrap)
     green=web/"server/team-points-green/src/GreenConfig.php";green.parent.mkdir(parents=True,exist_ok=True);green.write_text(green_config)
@@ -45,8 +47,9 @@ with tempfile.TemporaryDirectory() as tmp:
     $s=\P2K\EmailAlerts\Registry::initialize($argv[1]);$s->setEnrollment(true,'admin');
     $p=['frequency'=>'weekly','category'=>'league','variants'=>['standard'],'all_times'=>true,'timezone'=>'Europe/Luxembourg','consent'=>'1','email'=>'sample@example.invalid','revision'=>'0'];
     for($i=0;$i<52;$i++)$s->save(sprintf('member%02d',$i),$p);
-    for($i=1;$i<=5;$i++)$s->save('member00',array_replace($p,['revision'=>(string)$i,'email'=>'','frequency'=>$i%2?'daily':'weekly']));
-    $s->save('alpha',$p);'''
+    for($i=1;$i<=12;$i++)$s->save('member00',array_replace($p,['revision'=>(string)$i,'email'=>'','frequency'=>$i%2?'daily':'weekly']));
+    $s->save('alpha',$p);
+    for($i=1;$i<=23;$i++)$s->planning()->begin('digest_preview',[],'','admin',time());'''
     subprocess.check_call(["php","-r",seed,str(web)])
     with socket.socket() as sock:sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
     proc=subprocess.Popen(["php","-S",f"127.0.0.1:{port}","-t",str(web)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env={**os.environ,"P2K_PUBLIC_ROOT":str(web)})
@@ -89,14 +92,34 @@ with tempfile.TemporaryDirectory() as tmp:
                 last.scroll_into_view_if_needed()
                 box=last.bounding_box()
                 assert box and 0<=box["y"]<680,box
-                # A shorter page must shrink, rather than preserve the old height.
-                f.get_by_role("link",name="Next",exact=True).click()
-                f.get_by_text("53 matching subscribers").wait_for()
-                page.wait_for_function("(old)=>document.querySelector('iframe').clientHeight<old/2",arg=tall)
+                # Each durable pager is independent and preserves the selected subscriber.
+                registry=f.get_by_role("navigation",name="Subscriber registry pagination")
+                runs=f.get_by_role("navigation",name="Recent planning runs pagination")
+                events=f.get_by_role("navigation",name="Subscription events pagination")
+                assert f.locator("#pra-subscribers tbody tr").count()==10
+                assert f.locator("#pra-subscription-history .event").count()==10
+                runs.get_by_role("link",name="Next",exact=True).click()
+                runs.get_by_text("Showing 11–20 of 23",exact=False).wait_for()
+                f.get_by_role("heading",name="member00 — subscription history").wait_for()
+                registry.get_by_role("link",name="Next",exact=True).click()
+                registry.get_by_text("Showing 11–20 of 53",exact=False).wait_for()
+                runs.get_by_text("Showing 11–20 of 23",exact=False).wait_for()
+                events.get_by_role("link",name="Next",exact=True).click()
+                events.get_by_text("Showing 11–13 of 13",exact=False).wait_for()
+                assert f.locator("#pra-subscription-history .event").count()==3
+                events.get_by_role("link",name="Previous",exact=True).click()
+                events.get_by_text("Showing 1–10 of 13",exact=False).wait_for()
                 fully_sized(page)
+                tall=page.locator("iframe").evaluate("f=>f.clientHeight")
+                # Close details to exercise actual iframe shrink and growth.
+                f.get_by_role("link",name="Close subscriber details").click()
+                f.get_by_text("53 matching subscribers").wait_for()
+                page.wait_for_function("(old)=>document.querySelector('iframe').clientHeight<old-100",arg=tall)
+                fully_sized(page)
+                short=page.locator("iframe").evaluate("f=>f.clientHeight")
                 page.locator("iframe").evaluate("f=>f.src='/api/emailalerts/?pra_admin=1&user=member00'")
                 fully_sized(page)
-                page.wait_for_function("(old)=>document.querySelector('iframe').clientHeight>old/2",arg=tall)
+                page.wait_for_function("(old)=>document.querySelector('iframe').clientHeight>old+100",arg=short)
                 # Reflow when viewport width changes.
                 page.set_viewport_size({"width":width+110,"height":720})
                 fully_sized(page)
@@ -112,6 +135,66 @@ with tempfile.TemporaryDirectory() as tmp:
                 member.get_by_role("button",name="Unsubscribe and remove email").scroll_into_view_if_needed()
                 assert member.evaluate("() => document.documentElement.scrollWidth<=innerWidth+1")
                 member.close()
+            # Transient campaign rows retain checked values across pages, including off-page selections.
+            (web/"pagination-fixture.html").write_text('<link rel="stylesheet" href="/assets/css/emailalerts.css"><form><div class="scroll"><table><tbody data-pra-paginate="Critical campaign matches">'+''.join(f'<tr><td><label><input type="checkbox" name="matches[]" value="{i}">Match {i}</label></td></tr>' for i in range(1,24))+'</tbody></table></div><textarea name="campaign_message">Keep this note</textarea></form><script defer src="/assets/js/pages/emailalerts-pagination.js"></script>')
+            pag=b.new_page()
+            pag.goto(origin+"/pagination-fixture.html")
+            nav=pag.get_by_role("navigation",name="Critical campaign matches pagination")
+            nav.get_by_text("Showing 1–10 of 23",exact=False).wait_for()
+            assert pag.locator("tbody tr:visible").count()==10
+            pag.get_by_label("Match 1",exact=True).check()
+            nav.get_by_role("button",name="Next",exact=True).click()
+            pag.get_by_label("Match 11",exact=True).check()
+            nav.get_by_role("button",name="Next",exact=True).click()
+            assert pag.locator("tbody tr:visible").count()==3
+            pag.get_by_label("Match 23",exact=True).check()
+            assert pag.locator("form").evaluate("f=>new FormData(f).getAll('matches[]')")==["1","11","23"]
+            assert pag.locator("textarea").input_value()=="Keep this note"
+            nav.get_by_role("button",name="Previous",exact=True).click()
+            assert pag.get_by_label("Match 11",exact=True).is_checked()
+            pag.close()
+            # Generate synthetic SMTP-accepted tokens in the isolated private registry.
+            # No real SMTP or provider interaction is performed.
+            token_seed=r'''require $argv[1].'/server/emailalerts/src/Registry.php';
+            $s=\P2K\EmailAlerts\Registry::open($argv[1]);$now=time();
+            $s->save('@pid:102',['frequency'=>'weekly','category'=>'all','variants'=>['standard'],'all_times'=>true,'timezone'=>'UTC','consent'=>'1','email'=>'beta@example.invalid','revision'=>'0'],'beta');
+            $tokens=[];
+            foreach(['101','102'] as $id){$key='@pid:'.$id;$s->requestVerification($key,$now);$claim=$s->claimVerification($key,$now);$s->finishVerification($key,$claim['attempt'],true,$now);$tokens[]=$claim['token'];}
+            echo json_encode($tokens);'''
+            import json
+            alpha_token,beta_token=json.loads(subprocess.check_output(["php","-r",token_seed,str(web)],text=True))
+            wrong=b.new_page(extra_http_headers={"X-Fixture-User":"beta"})
+            wrong.goto(origin+"/api/emailalerts/?verify=1#verify="+alpha_token)
+            wrong.get_by_text("Invalid or expired verification code.",exact=True).wait_for()
+            wrong.get_by_text("Status: Pending verification",exact=True).wait_for()
+            wrong.close()
+            # A signed-in link performs the real same-origin confirmation POST without a second click.
+            member=b.new_page(extra_http_headers={"X-Fixture-User":"alpha"})
+            member.goto(origin+"/api/emailalerts/?verify=1#verify="+alpha_token)
+            member.get_by_text("Email address verified. Recruitment delivery remains disabled.",exact=True).wait_for()
+            member.get_by_text("Status: Active",exact=True).wait_for()
+            assert alpha_token not in member.url
+            member.goto(origin+"/api/emailalerts/?verify=1#verify="+alpha_token)
+            member.get_by_text("This link cannot be used with the current account",exact=False).wait_for()
+            member.get_by_text("Status: Active",exact=True).wait_for()
+            member.close()
+            # Anonymous GET/link scanning cannot confirm; explicit login carries the fragment in this tab only.
+            guest=b.new_page()
+            guest.goto(origin+"/api/emailalerts/?verify=1#verify="+beta_token)
+            guest.get_by_role("link",name="Sign in with Chess.com").wait_for()
+            assert guest.evaluate("sessionStorage.getItem('p2k.pra.verify.v1')") is None
+            login=guest.get_by_role("link",name="Sign in with Chess.com")
+            assert beta_token not in login.get_attribute("href") and "verify%3D1" in login.get_attribute("href")
+            guest.route("**/server/team-points/public/oauth.php?*",lambda r:r.fulfill(status=200,body="Fixture OAuth",content_type="text/html"))
+            login.click()
+            assert beta_token not in guest.url
+            guest.set_extra_http_headers({"X-Fixture-User":"beta"})
+            guest.goto(origin+"/api/emailalerts/?verify=1&oauth_result=success")
+            guest.get_by_text("Email address verified. Recruitment delivery remains disabled.",exact=True).wait_for()
+            guest.get_by_text("Status: Active",exact=True).wait_for()
+            assert guest.evaluate("sessionStorage.getItem('p2k.pra.verify.v1')") is None
+            guest.close()
             b.close()
+            print("PASS E2 real browser independent 10-entry pages, cross-page campaign selection, same-origin automatic verification, wrong identity, replay and same-tab OAuth return fixture")
         print("PASS original PRA frame clipping reproduced, native parent wheel scroll, full registry/history, pagination shrink/growth, width reflow and standalone member controls at mobile/desktop widths")
     finally:proc.terminate();proc.wait(timeout=10)

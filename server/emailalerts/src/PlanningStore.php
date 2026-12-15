@@ -219,6 +219,30 @@ final class PlanningStore
     {return array_map([self::class,'decode'],$this->db->query('SELECT * FROM pra_runs ORDER BY id DESC LIMIT 20')->fetchAll());}
     public function events(int $id):array
     {$q=$this->db->prepare('SELECT at,actor,kind FROM pra_plan_events WHERE run_id=? ORDER BY id DESC LIMIT 30');$q->execute([$id]);return $q->fetchAll();}
+    /** Display-only pagination. Worker keyset batches and retention stay unchanged. */
+    public function adminPage(string $list,int $page,?int $run=null):array
+    {
+        [$table,$select,$join,$where,$params,$order]=match($list){
+            'runs'=>['pra_runs','t.*','','',[],'t.id DESC'],
+            'plans'=>['pra_plans','t.*,COALESCE(s.display_username,s.username,t.record_key) AS username',' LEFT JOIN subscriptions s ON s.club=? AND s.username=t.record_key',' WHERE t.run_id=?',[Registry::CLUB,$run],'t.id'],
+            'diagnostics'=>['pra_campaign_diagnostics','t.*,COALESCE(s.display_username,s.username,t.record_key) AS username,s.revision AS current_revision',' LEFT JOIN subscriptions s ON s.club=? AND s.username=t.record_key',' WHERE t.run_id=?',[Registry::CLUB,$run],'t.id'],
+            'events'=>['pra_plan_events','t.at,t.actor,t.kind','',' WHERE t.run_id=?',[$run],'t.id DESC'],
+            default=>throw new InvalidArgumentException('Unknown planning list.')
+        };
+        $count=$this->db->prepare('SELECT COUNT(*) FROM '.$table.' t'.$where);
+        $count->execute($list==='runs'?[]:[$run]);$total=(int)$count->fetchColumn();
+        $page=max(1,min(max(1,(int)ceil($total/10)),$page));
+        $q=$this->db->prepare('SELECT '.$select.' FROM '.$table.' t'.$join.$where.' ORDER BY '.$order.' LIMIT 10 OFFSET ?');
+        $i=1;foreach($params as $p)$q->bindValue($i++,$p,is_int($p)?PDO::PARAM_INT:PDO::PARAM_STR);
+        $q->bindValue($i,($page-1)*10,PDO::PARAM_INT);$q->execute();$rows=$q->fetchAll();
+        if($list==='runs')$rows=array_map([self::class,'decode'],$rows);
+        if($list==='plans'||$list==='diagnostics'){
+            $field=$list==='plans'?'matches':'details';
+            foreach($rows as &$row)$row[$field]=json_decode($row[$field],true,32,JSON_THROW_ON_ERROR);
+            unset($row);
+        }
+        return ['rows'=>$rows,'total'=>$total,'page'=>$page,'size'=>10];
+    }
     // Expire old planning-only data, never subscription or consent history.
     public function maintain(int $now):void
     {

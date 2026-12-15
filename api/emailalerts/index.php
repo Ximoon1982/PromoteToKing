@@ -19,8 +19,27 @@ header("Content-Security-Policy: default-src 'self'; style-src 'self'; img-src '
 ini_set('display_errors','0');
 function h(mixed $v):string{return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
 function url(array $q=[]):string{return '/api/emailalerts/'.($q?'?'.http_build_query($q,'','&',PHP_QUERY_RFC3986):'');}
+// Preserve independent pagination, filters and selected detail context.
+function adminUrl(array $changes=[],string $anchor=''):string{
+    $q=['pra_admin'=>'1'];
+    foreach(['q','page','user','history_page','plan_run','runs_page','plans_page','diagnostics_page','events_page','campaign_select'] as $k){
+        if(is_string($_GET[$k]??null))$q[$k]=$_GET[$k];
+    }
+    foreach($changes as $k=>$v){if($v===null)unset($q[$k]);else $q[$k]=$v;}
+    return url($q).($anchor!==''?'#'.$anchor:'');
+}
+function adminPageNumber(string $name):int{
+    $v=$_GET[$name]??'1';return is_string($v)&&ctype_digit($v)?max(1,min(100000,(int)$v)):1;
+}
+function adminPager(array $listing,string $name,string $label,string $anchor,array $context=[]):void{
+    $total=(int)$listing['total'];$page=(int)$listing['page'];$size=(int)$listing['size'];$pages=max(1,(int)ceil($total/$size));
+    echo '<nav class="pra-pager" aria-label="'.h($label).' pagination"><span class="muted">'.($total?'Showing '.h(($page-1)*$size+1).'–'.h(min($page*$size,$total)).' of '.h($total):'No entries').' · Page '.h($page).' of '.h($pages).'</span>';
+    if($page>1)echo '<a href="'.h(adminUrl(array_replace($context,[$name=>$page-1]),$anchor)).'">Previous</a>';
+    if($page<$pages)echo '<a href="'.h(adminUrl(array_replace($context,[$name=>$page+1]),$anchor)).'">Next</a>';
+    echo '</nav>';
+}
 function pageStart(string $title):void{
-    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.11-pra-c"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script></head><body><main><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.11-pra-e2-ui"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script></head><body><main><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
 }
 function finish():never{echo '</main></body></html>';exit;}
 function notice(string $message,int $status=200):never{http_response_code($status);pageStart('Personal Recruitment Alerts');echo '<p class="notice">'.h($message).'</p><p><a href="/">Return to dashboard</a></p>';finish();}
@@ -53,7 +72,10 @@ try{
         if($user===''){
             if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
             http_response_code(401);pageStart('Personal Recruitment Alerts');
-            echo '<p>Sign in with Chess.com to access your subscription.</p><a class="button" href="/server/team-points/public/oauth.php?action=login&amp;return='.h(rawurlencode(url($admin?['pra_admin'=>'1']:[]))).'">Sign in with Chess.com</a>';
+            $verifyLanding=!$admin&&($_GET['verify']??'')==='1';
+            $return=$admin?['pra_admin'=>'1']:($verifyLanding?['verify'=>'1']:[]);
+            echo '<p>Sign in with Chess.com to access your subscription.</p><a class="button"'.($verifyLanding?' id="praVerificationLogin"':'').' href="/server/team-points/public/oauth.php?action=login&amp;return='.h(rawurlencode(url($return))).'">Sign in with Chess.com</a>';
+            if($verifyLanding)echo '<p id="praVerificationNotice" role="status">Sign in using the Chess.com account that requested verification. If verification does not resume, reopen the email link after signing in.</p><script defer src="/assets/js/pages/emailalerts-verification.js?v=2.16.11-pra-e2-ui"></script>';
             finish();
         }
         $user=Registry::username($user);
@@ -184,6 +206,7 @@ try{
             PlanningAdmin::preview($store,$planRunId,max(0,(int)$_GET['plan_preview']),is_string($_GET['format']??null)?$_GET['format']:'html');
         }
         pageStart('Recruitment Alerts — Administration');
+        echo '<script defer src="/assets/js/pages/emailalerts-pagination.js?v=2.16.11-pra-e2-ui"></script>';
         echo '<p><a href="'.h(url()).'">Member subscription page</a> · <a href="/?ui=v3&amp;page=administration">Return to Administration</a></p>';
         if($preview)echo '<p class="notice">Candidate preview: isolated read-only display. Production registry and key are not accessed.</p>';
         if($message!=='')echo '<p class="notice" role="status">'.h($message).'</p>';
@@ -205,27 +228,28 @@ try{
             echo '<section><h2>Verification transport</h2><dl><dt>SMTP configuration</dt><dd>'.h($transportStatus).'</dd><dt>Queued requests</dt><dd>'.h($vc['queued']??0).'</dd><dt>SMTP accepted</dt><dd>'.h($vc['sent']??0).'</dd><dt>Confirmed</dt><dd>'.h($vc['verified']??0).'</dd><dt>Not confirmed / in progress</dt><dd>'.h(($vc['failed']??0)+($vc['sending']??0)).'</dd></dl><p>Only an explicit server operator command may release a queued verification email. Credentials, addresses and verification codes are not displayed. No recruitment delivery worker exists in this increment.</p></section>';
         }
         if($store&&!$preview)PlanningAdmin::render($store,$csrf,$adminCsrf,$planRunId?:null);
-        echo '<section><h2>Subscriber registry</h2><p>No email addresses, ciphertext, keys or address hashes are exposed by this interface.</p>';
+        echo '<section id="pra-subscribers"><h2>Subscriber registry</h2><p>No email addresses, ciphertext, keys or address hashes are exposed by this interface.</p>';
         if(!$store){echo '<p>No registry data available.</p></section>';finish();}
         $counts=$store->counts();
         echo '<p>Suspended (membership): '.h($counts['suspended_membership']).'</p>';
         if(!$preview){echo '<form method="post" action="'.h(url(['pra_admin'=>'1'])).'">';formToken($csrf,$adminCsrf);echo '<label>Registry page to reconcile <input name="page" type="number" min="1" value="1"></label><button name="action" value="reconcile">Reconcile membership and aliases (50 records)</button></form><p class="muted">Uses synchronized Green data only. No emails are sent.</p>';}
         echo '<div class="stats"><div><strong>'.h($counts['pending_verification']).'</strong>Pending verification</div><div><strong>'.h($counts['active']).'</strong>Active</div><div><strong>'.h($counts['unsubscribed']).'</strong>Unsubscribed</div></div>';
-        $search=is_string($_GET['q']??null)?$_GET['q']:'';$page=max(1,(int)($_GET['page']??1));
-        $listing=$store->list($search,$page);
+        $search=is_string($_GET['q']??null)?$_GET['q']:'';$page=adminPageNumber('page');
+        $listing=$store->list($search,$page,10);
+        $page=min($page,max(1,(int)ceil($listing['total']/10)));
+        if($page!==$listing['page'])$listing=$store->list($search,$page,10);
         echo '<form class="search" method="get" action="/api/emailalerts/"><input type="hidden" name="pra_admin" value="1"><label>Chess.com username <input name="q" value="'.h($search).'" maxlength="80"></label><button>Search</button></form><p>'.h($listing['total']).' matching subscribers</p><div class="scroll"><table><thead><tr><th>Username / player ID</th><th>Status</th><th>Preferences</th><th>Updated (UTC)</th></tr></thead><tbody>';
-        foreach($listing['rows'] as $row)echo '<tr><td><a href="'.h(url(['pra_admin'=>'1','q'=>$search,'page'=>$page,'user'=>$row['record_key']])).'">'.h($row['username']).'</a><br><small>'.h($row['player_id']??'Legacy — not yet bound').'</small></td><td>'.h(labelStatus($row['status'])).'</td><td>'.h(prefText($row['preferences'])).'</td><td>'.h($row['updated_at']).'</td></tr>';
-        echo '</tbody></table></div><nav>';
-        if($page>1)echo '<a href="'.h(url(['pra_admin'=>'1','q'=>$search,'page'=>$page-1])).'">Previous</a> ';
-        if($page*$listing['size']<$listing['total'])echo '<a href="'.h(url(['pra_admin'=>'1','q'=>$search,'page'=>$page+1])).'">Next</a>';
-        echo '</nav></section>';
+        foreach($listing['rows'] as $row)echo '<tr><td><a href="'.h(adminUrl(['q'=>$search,'page'=>$page,'user'=>$row['record_key'],'history_page'=>null],'pra-subscription-history')).'">'.h($row['username']).'</a><br><small>'.h($row['player_id']??'Legacy — not yet bound').'</small></td><td>'.h(labelStatus($row['status'])).'</td><td>'.h(prefText($row['preferences'])).'</td><td>'.h($row['updated_at']).'</td></tr>';
+        echo '</tbody></table></div>';
+        adminPager($listing,'page','Subscriber registry','pra-subscribers');
+        echo '</section>';
         if(is_string($_GET['user']??null)&&$_GET['user']!==''){
             $row=$store->own($_GET['user']);
             if($row){
-                echo '<section><h2>'.h($row['username']).' — subscription history</h2><p>'.h(prefText($row['preferences'])).'</p><p>Consent: '.h($row['consent_version']).' · '.h($row['consented_at']).' UTC</p>';
+                echo '<section id="pra-subscription-history"><h2>'.h($row['username']).' — subscription history</h2><p><a href="'.h(adminUrl(['user'=>null,'history_page'=>null],'pra-subscribers')).'">Close subscriber details</a></p><p>'.h(prefText($row['preferences'])).'</p><p>Consent: '.h($row['consent_version']).' · '.h($row['consented_at']).' UTC</p>';
                 echo '<p>Chess.com player ID: '.h($row['player_id']??'Legacy — not yet bound').'</p>';
                 if(!$preview&&$row['player_id']!==null&&$row['status']!=='unsubscribed'){
-                    echo '<form method="post" action="'.h(url(['pra_admin'=>'1','user'=>$row['record_key']])).'">';formToken($csrf,$adminCsrf);
+                    echo '<form method="post" action="'.h(adminUrl(['user'=>$row['record_key']],'pra-subscription-history')).'">';formToken($csrf,$adminCsrf);
                     echo '<input type="hidden" name="record_key" value="'.h($row['record_key']).'"><button name="action" value="simulate">Simulate recruitment recommendations</button></form>';
                 }
                 if($simulation!==null&&($_POST['record_key']??'')===$row['record_key']){
@@ -239,15 +263,19 @@ try{
                         echo '</div><p class="muted">Green acquisition target: '.h($ctx['freshnessTargetSeconds']===null?'Unavailable':round($ctx['freshnessTargetSeconds']/60,1).' min').' · '.h($cnt['refresh_overdue']).' observations beyond that target. The pilot still requires match verification within 24 hours and ratings within 72 hours. No new acquisition is triggered.</p>';
                     }
                     if($simulation['matches'])echo '<h4>Qualifying matches</h4>';
+                    echo '<div data-pra-paginate="Qualifying matches">';
                     foreach($simulation['matches'] as $m)echo '<article class="event"><strong><a href="'.h($m['url']).'">'.h($m['name']).'</a></strong><p>'.h($m['opponentName']).' · '.h($m['localTime']).'</p><p>'.h($m['reason']).'</p></article>';
+                    echo '</div>';
                     if($simulation['provisional']){
                         echo '<h4>Radar candidates awaiting verification</h4><p class="muted">These are competitive matches under the same Radar model, but cannot yet qualify for a future email. Absent optional rating and team-size restrictions use the same defaults as the Radar. Only genuine data-quality blockers remain.</p>';
+                        echo '<div data-pra-paginate="Radar candidates">';
                         foreach($simulation['provisional'] as $m)echo '<article class="event"><strong><a href="'.h($m['url']).'">'.h($m['name']).'</a></strong><p>'.h($m['localTime']).' · '.h($m['reason']).'</p><p>Awaiting: '.h(implode('; ',$m['blockers'])).'</p></article>';
+                        echo '</div>';
                     }
                     if($simulation['diagnostics']){
-                        echo '<details class="pra-diagnostics"><summary>Exclusion reasons and complete Radar comparison ('.h(count($simulation['diagnostics'])).' matches)</summary><p class="muted">Reason counts may overlap; the match totals above are mutually exclusive. Current-name Radar priority is calculated before preferences and historical-alias exclusion. Missing upper rating limits mean open rating; missing upper team sizes mean unlimited. Missing minimum restrictions mean no minimum. Defaulted values are identified below.</p><div class="scroll"><table><thead><tr><th>Reason</th><th>Matches</th></tr></thead><tbody>';
+                        echo '<details class="pra-diagnostics"><summary>Exclusion reasons and complete Radar comparison ('.h(count($simulation['diagnostics'])).' matches)</summary><p class="muted">Reason counts may overlap; the match totals above are mutually exclusive. Current-name Radar priority is calculated before preferences and historical-alias exclusion. Missing upper rating limits mean open rating; missing upper team sizes mean unlimited. Missing minimum restrictions mean no minimum. Defaulted values are identified below.</p><div class="scroll"><table><thead><tr><th>Reason</th><th>Matches</th></tr></thead><tbody data-pra-paginate="Exclusion reason counts">';
                         foreach($simulation['reasonCounts'] as $why=>$count)echo '<tr><td>'.h($why).'</td><td>'.h($count).'</td></tr>';
-                        echo '</tbody></table></div><div class="scroll"><table class="pra-comparison"><thead><tr><th>Match / start</th><th>Radar priority</th><th>PRA result / reasons</th><th>Rating and lineup facts</th><th>Last verified</th></tr></thead><tbody>';
+                        echo '</tbody></table></div><div class="scroll"><table class="pra-comparison"><thead><tr><th>Match / start</th><th>Radar priority</th><th>PRA result / reasons</th><th>Rating and lineup facts</th><th>Last verified</th></tr></thead><tbody data-pra-paginate="Match diagnostics">';
                         foreach($simulation['diagnostics'] as $m){
                             $min=$m['minimumPlayers']===0?'None':$m['minimumPlayers'];
                             $max=$m['maximumPlayers']===0?'Unlimited':$m['maximumPlayers'];
@@ -260,14 +288,14 @@ try{
                         echo '</tbody></table></div></details>';
                     }
                 }
-                $hp=max(1,(int)($_GET['history_page']??1));$events=$store->history($row['record_key'],$hp);
-                foreach($events as $event){
+                echo '<h3 id="pra-consent-events">Subscription events</h3>';
+                $history=$store->historyPage($row['record_key'],adminPageNumber('history_page'));
+                foreach($history['rows'] as $event){
                     echo '<article class="event"><strong>'.h(str_replace('_',' ',$event['kind'])).'</strong><p>'.h($event['at']).' · '.h($event['actor']).'</p>';
                     foreach(['before'=>'Before','after'=>'After'] as $key=>$label){$v=$event[$key];if($v)echo '<p><b>'.h($label).':</b> '.h($v['username']??'').' · '.h(labelStatus($v['status'])).' · '.h(prefText($v['preferences'])).'</p>';}
                     echo '</article>';
                 }
-                if($hp>1)echo '<a href="'.h(url(['pra_admin'=>'1','user'=>$row['record_key'],'history_page'=>$hp-1])).'">Newer events</a> ';
-                if(count($events)===50)echo '<a href="'.h(url(['pra_admin'=>'1','user'=>$row['record_key'],'history_page'=>$hp+1])).'">Older events</a>';
+                adminPager($history,'history_page','Subscription events','pra-consent-events',['user'=>$row['record_key']]);
                 echo '</section>';
             }
         }
@@ -306,6 +334,10 @@ try{
     echo '<p class="privacy"><strong>Privacy:</strong> Your email address is stored using authenticated encryption and is never displayed to club administrators. Only the protected mail transport needs to decrypt it. Authorized server operators and the mail provider may have technical access. Your username, preferences, consent and subscription change history are visible to authorized club administrators. You can unsubscribe at any time.</p>';
     check('consent','1','I consent to storing my address and preferences for the requested recruitment emails.',false);
     echo '<button name="action" value="save">Save subscription preferences</button></fieldset></form>';
+    if(!$preview&&($_GET['verify']??'')==='1'&&!$post){
+        echo '<p id="praVerificationNotice" class="notice" role="status">Checking verification link for the signed-in account. If it cannot be used, reopen the email or enter the code manually.</p>';
+        if(!$own||$own['status']!=='pending_verification')echo '<script defer src="/assets/js/pages/emailalerts-verification.js?v=2.16.11-pra-e2-ui"></script>';
+    }
     if($own&&$own['status']==='pending_verification'&&!$preview){
         $v=$store->verificationStatus($recordKey);$state=$v['state']??'not_requested';
         echo '<section><h2>Verify your email address</h2><p>Verification request: '.h(str_replace('_',' ',$state)).'. Recruitment delivery remains disabled.</p>';
@@ -313,7 +345,7 @@ try{
             echo '<form method="post" action="/api/emailalerts/">';formToken($csrf);echo '<button name="action" value="request_verification">Request verification email</button></form><p>A server operator must release this request. A new request invalidates the previous code.</p>';
         }else echo '<p>Verification requests are currently paused.</p>';
         echo '<form method="post" action="/api/emailalerts/">';formToken($csrf);
-        echo '<label>Verification code<input id="praVerificationCode" name="verification_code" type="text" autocomplete="off" required maxlength="64" pattern="[a-f0-9]{64}"></label><button name="action" value="confirm_verification">Confirm email address</button></form><script defer src="/assets/js/pages/emailalerts-verification.js?v=2.16.11-pra-e1"></script></section>';
+        echo '<label>Verification code<input id="praVerificationCode" name="verification_code" type="text" autocomplete="off" required maxlength="64" pattern="[a-f0-9]{64}"></label><button id="praConfirmVerification" name="action" value="confirm_verification">Confirm email address</button></form><script defer src="/assets/js/pages/emailalerts-verification.js?v=2.16.11-pra-e2-ui"></script></section>';
     }
     if($own&&$own['status']!=='unsubscribed'&&!$preview){
         echo '<section><h2>Unsubscribe</h2><p>Stop future recruitment notifications and remove your stored address. The non-email subscription history is retained.</p><form method="post" action="/api/emailalerts/">';formToken($csrf);

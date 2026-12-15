@@ -67,26 +67,28 @@ final class PlanningAdmin
         self::action('plan_start','Preview digests now',$csrf,$adminCsrf,['kind'=>'digest_preview']);
         self::action('plan_start','Run due digest planning',$csrf,$adminCsrf,['kind'=>'digest']);
         echo '</div><p class="muted">Preview ignores schedule timing but honors every eligibility and preference filter. Due planning observes local schedule slots and deduplicates them. A completed empty period creates no digest.</p>';
-        echo '<p><a href="'.\h(\url(['pra_admin'=>'1','campaign_select'=>'1'])).'">Select matches for a critical campaign</a></p>';
+        echo '<p><a href="'.\h(\adminUrl(['campaign_select'=>'1'],'pra-campaign-selection')).'">Select matches for a critical campaign</a></p>';
         if(($_GET['campaign_select']??'')==='1'){
             try{
                 $planner=new Planner($registry,GreenConfig::core());$catalog=$planner->catalogue(time());
-                echo '<h3>New critical campaign</h3><p>Choose up to ten matches starting within seven days. Only members opting into critical calls and competitively relevant to the selected matches can qualify.</p>';
+                echo '<h3 id="pra-campaign-selection">New critical campaign</h3><p>Choose up to ten matches starting within seven days. Only members opting into critical calls and competitively relevant to the selected matches can qualify.</p>';
                 self::startForm($csrf,$adminCsrf,['kind'=>'critical']);
-                echo '<div class="scroll"><table><thead><tr><th>Match</th><th>Start (UTC)</th><th>Category</th></tr></thead><tbody>';
+                echo '<div class="scroll"><table><thead><tr><th>Match</th><th>Start (UTC)</th><th>Category</th></tr></thead><tbody data-pra-paginate="Critical campaign matches">';
                 foreach($catalog['matches'] as $m)echo '<tr><td><label class="choice"><input type="checkbox" name="matches[]" value="'.\h($m['matchId']).'"> '.\h($m['name']).'</label></td><td>'.\h(self::time((int)$m['startTime'])).'</td><td>'.\h($m['category']).'</td></tr>';
                 echo '</tbody></table></div><label>Optional administrator message (plain text, maximum 1000 bytes)<textarea name="campaign_message" rows="3" maxlength="1000"></textarea></label><button name="action" value="plan_start">Build critical audience preview</button></form>';
             }catch(\Throwable){echo '<p>Green match catalogue unavailable. No campaign was created.</p>';}
         }
-        echo '<h3>Recent planning runs</h3><div class="scroll"><table><thead><tr><th>Run</th><th>State</th><th>Checked</th><th>Updated (UTC)</th></tr></thead><tbody>';
-        foreach($ledger->recent() as $run){
-            echo '<tr><td><a href="'.\h(\url(['pra_admin'=>'1','plan_run'=>$run['id']])).'">#'.\h($run['id']).' · '.\h(self::kind($run['kind'])).'</a></td><td>'.\h(self::status($run['status'])).'</td><td>'.\h($run['checked']).'</td><td>'.\h(self::time((int)$run['updated'])).'</td></tr>';
+        $runPage=$ledger->adminPage('runs',\adminPageNumber('runs_page'));
+        echo '<h3 id="pra-planning-runs">Recent planning runs</h3><div class="scroll"><table><thead><tr><th>Run</th><th>State</th><th>Checked</th><th>Updated (UTC)</th></tr></thead><tbody>';
+        foreach($runPage['rows'] as $run){
+            echo '<tr><td><a href="'.\h(\adminUrl(['plan_run'=>$run['id'],'plans_page'=>null,'diagnostics_page'=>null,'events_page'=>null],'pra-run-details')).'">#'.\h($run['id']).' · '.\h(self::kind($run['kind'])).'</a></td><td>'.\h(self::status($run['status'])).'</td><td>'.\h($run['checked']).'</td><td>'.\h(self::time((int)$run['updated'])).'</td></tr>';
         }
         echo '</tbody></table></div>';
+        \adminPager($runPage,'runs_page','Recent planning runs','pra-planning-runs',$selected?['plan_run'=>$selected]:[]);
         if($selected){
             try{$run=$ledger->run($selected);}catch(\InvalidArgumentException){echo '<p>Planning run unavailable.</p></section>';return;}
             $counts=$ledger->counts($selected);
-            echo '<h3>Run #'.\h($selected).' · '.\h(self::kind($run['kind'])).'</h3><p><strong>'.\h(self::status($run['status'])).'</strong> · Created by '.\h($run['actor']).' · '.\h(self::time((int)$run['created'])).'</p>';
+            echo '<h3 id="pra-run-details">Run #'.\h($selected).' · '.\h(self::kind($run['kind'])).'</h3><p><strong>'.\h(self::status($run['status'])).'</strong> · Created by '.\h($run['actor']).' · '.\h(self::time((int)$run['created'])).'</p>';
             if($run['selection']){
                 $names=$ledger->campaignNames($selected);
                 // Older PRA-C runs have no name snapshot. Resolve only missing IDs from Green.
@@ -113,11 +115,13 @@ final class PlanningAdmin
             if(in_array($run['status'],['completed','authorized'],true))self::action('plan_review','Revalidate existing plans',$csrf,$adminCsrf,['run_id'=>$selected],$selected);
             if($run['status']!=='cancelled')self::action('plan_cancel','Cancel planning run',$csrf,$adminCsrf,['run_id'=>$selected],$selected);
             echo '</div><p class="muted">Approval does not create an email or activate a subscriber. Revalidation can only remove matches or cancel plans, not enlarge the audience.</p>';
-            $after=max(0,(int)($_GET['plan_after']??0));$rows=$ledger->plans($selected,$after,50);
-            echo '<h4>Recipient plans and previews</h4><div class="scroll"><table><thead><tr><th>Username</th><th>State</th><th>Due / preview time</th><th>Matches and reasons</th></tr></thead><tbody>';
+            $planPage=$ledger->adminPage('plans',\adminPageNumber('plans_page'),$selected);$rows=$planPage['rows'];
+            echo '<h4 id="pra-recipient-plans">Recipient plans and previews</h4><div class="scroll"><table><thead><tr><th>Username</th><th>State</th><th>Due / preview time</th><th>Matches and reasons</th></tr></thead><tbody>';
             foreach($rows as $row){
                 echo '<tr><td>'.\h($row['username']).'</td><td>'.\h(self::status($row['status'])).($row['reason']===self::status($row['status'])?'':'<br><small>'.\h($row['reason']).'</small>').'</td><td>'.\h(self::time((int)$row['due'])).'<br>'.\h($row['slot']??'').'</td><td>';
+                echo '<div data-pra-paginate="Matches for recipient">';
                 foreach($row['matches'] as $m)echo '<p><a href="'.\h($m['url']).'">'.\h($m['name']).'</a><br>'.\h($m['localTime']).'<br><small>'.\h($m['reason']).'</small></p>';
+                echo '</div>';
                 if(self::previewable($row)&&$run['status']!=='cancelled'){
                     $args=['pra_admin'=>'1','plan_run'=>$selected,'plan_preview'=>$row['id']];
                     echo '<p><a target="_blank" rel="noopener" href="'.\h(\url($args+['format'=>'html'])).'">HTML email preview</a> · <a target="_blank" rel="noopener" href="'.\h(\url($args+['format'=>'text'])).'">Plain-text preview</a></p>';
@@ -125,11 +129,10 @@ final class PlanningAdmin
                 echo '</td></tr>';
             }
             echo '</tbody></table></div>';
-            if(count($rows)===50)echo '<p><a href="'.\h(\url(['pra_admin'=>'1','plan_run'=>$selected,'plan_after'=>end($rows)['id']])).'">Next recipient plans</a></p>';
-            if($after>0)echo '<p><a href="'.\h(\url(['pra_admin'=>'1','plan_run'=>$selected])).'">First recipient plans</a></p>';
+            \adminPager($planPage,'plans_page','Recipient plans','pra-recipient-plans',['plan_run'=>$selected]);
             if($run['kind']==='critical'){
-                $diagnosticAfter=max(0,(int)($_GET['diagnostic_after']??0));$diagnostics=$ledger->campaignDiagnostics($selected,$diagnosticAfter,50);
-                echo '<h4>Audience exclusions and unresolved matches</h4><p class="muted">Recorded during audience construction; not a new eligibility assessment. Partial exclusions do not invalidate qualifying matches. Subscription changes may make these historical results obsolete.</p>';
+                $diagnosticPage=$ledger->adminPage('diagnostics',\adminPageNumber('diagnostics_page'),$selected);$diagnostics=$diagnosticPage['rows'];
+                echo '<h4 id="pra-audience-exclusions">Audience exclusions and unresolved matches</h4><p class="muted">Recorded during audience construction; not a new eligibility assessment. Partial exclusions do not invalidate qualifying matches. Subscription changes may make these historical results obsolete.</p>';
                 if(!$diagnostics)echo '<p>No recorded exclusions on this page. Earlier PRA-C runs did not record individual exclusions.</p>';
                 else{
                     echo '<div class="scroll"><table><thead><tr><th>Username</th><th>Result</th><th>Match-level reasons</th></tr></thead><tbody>';
@@ -140,11 +143,12 @@ final class PlanningAdmin
                     }
                     echo '</tbody></table></div>';
                 }
-                if(count($diagnostics)===50)echo '<p><a href="'.\h(\url(['pra_admin'=>'1','plan_run'=>$selected,'diagnostic_after'=>end($diagnostics)['id']])).'">Next exclusion results</a></p>';
-                if($diagnosticAfter>0)echo '<p><a href="'.\h(\url(['pra_admin'=>'1','plan_run'=>$selected])).'">First exclusion results</a></p>';
+                \adminPager($diagnosticPage,'diagnostics_page','Audience exclusions','pra-audience-exclusions',['plan_run'=>$selected]);
             }
-            echo '<details><summary>Planning history</summary>';
-            foreach($ledger->events($selected) as $e)echo '<p>'.\h(self::time((int)$e['at'])).' · '.\h($e['actor']).' · '.\h(str_replace('_',' ',$e['kind'])).'</p>';
+            $eventPage=$ledger->adminPage('events',\adminPageNumber('events_page'),$selected);
+            echo '<details id="pra-planning-history"'.(isset($_GET['events_page'])?' open':'').'><summary>Planning history</summary>';
+            foreach($eventPage['rows'] as $e)echo '<p>'.\h(self::time((int)$e['at'])).' · '.\h($e['actor']).' · '.\h(str_replace('_',' ',$e['kind'])).'</p>';
+            \adminPager($eventPage,'events_page','Planning history','pra-planning-history',['plan_run'=>$selected]);
             echo '</details>';
         }
         echo '</section>';
