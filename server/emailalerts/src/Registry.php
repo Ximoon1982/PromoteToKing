@@ -513,9 +513,9 @@ final class Registry
             $this->event('@settings',$enabled?'automatic_verification_enabled':'automatic_verification_paused',$actor,null,null);
         });
     }
-    public function verificationDue(int $now):bool
+    public function verificationDue(int $now,int $interval=300):bool
     {
-        $state=$this->verificationWorkerState();if(!$state['enabled']||!$this->enrollmentEnabled()||$state['last_attempt']>$now-300)return false;
+        $state=$this->verificationWorkerState();if(!$state['enabled']||!$this->enrollmentEnabled()||$state['last_attempt']>$now-$interval)return false;
         $this->verificationSchema();
         $q=$this->db->prepare("SELECT 1 FROM pra_verification WHERE (state='queued' AND requested>=? AND updated<=?) OR (state='queued' AND requested<?) OR (state='sending' AND updated<?) OR (state='sent' AND expires<=?) LIMIT 1");
         $q->execute([$now-86400,$now,$now-86400,$now-900,$now]);if($q->fetchColumn()!==false)return true;
@@ -549,14 +549,14 @@ final class Registry
         });
     }
     /** One automatic attempt per five minutes across concurrent workers. */
-    public function reserveVerificationAttempt(int $now):bool
+    public function reserveVerificationAttempt(int $now,int $interval=300):bool
     {
         if(PHP_SAPI!=='cli')return false;
         $this->verificationWorkerSchema();
-        return $this->write(function()use($now){
+        return $this->write(function()use($now,$interval){
             if(!$this->enrollmentEnabled())return false;
             $q=$this->db->prepare("UPDATE pra_verification_worker SET last_attempt=?,last_status='attempting' WHERE club=? AND enabled=1 AND last_attempt<=?");
-            $q->execute([$now,self::CLUB,$now-300]);return $q->rowCount()===1;
+            $q->execute([$now,self::CLUB,$now-$interval]);return $q->rowCount()===1;
         });
     }
     public function finishVerificationWorker(string $status,int $now):void

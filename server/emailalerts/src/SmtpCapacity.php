@@ -118,7 +118,7 @@ final class SmtpCapacity
     }
     /** Lock is held through SMTP completion. All reservations count even after
      * a race, failure, ambiguous response or interrupted process. */
-    public function reserve(string $kind,int $now,int $limit,bool $paced=false,string $messageKind=''):bool
+    public function reserve(string $kind,int $now,int $limit,bool $paced=false,string $messageKind='',?array $config=null,string $policyKey=''):bool
     {
         if(PHP_SAPI!=='cli'||$this->reserved||!in_array($kind,['verification','recruitment'],true))return false;
         if(!in_array($messageKind,['','critical','digest','verification'],true)||($kind==='verification'&&$messageKind!==''&&$messageKind!=='verification')||($kind==='recruitment'&&$messageKind==='verification'))return false;
@@ -133,7 +133,8 @@ final class SmtpCapacity
         try{
             $st=fstat($this->lock);
             if(!$st||($st['mode']&0170000)!==0100000||($st['mode']&0777)!==0600||!flock($this->lock,LOCK_EX|LOCK_NB))return false;
-            $this->reserved=$this->write(function()use($kind,$now,$limit,$paced,$messageKind){
+            $this->reserved=$this->write(function()use($kind,$now,$limit,$paced,$messageKind,$config,$policyKey){
+                if($config!==null&&!$this->policyCurrent($config,$policyKey,$limit,$paced,$now))return false;
                 if(!$this->available($now,$limit,$paced))return false;
                 $this->db->prepare('DELETE FROM pra_smtp_attempts WHERE id IN (SELECT id FROM pra_smtp_attempts WHERE attempted<=? LIMIT 500)')->execute([$now-7*86400]);
                 $this->db->prepare("INSERT INTO pra_smtp_attempts(kind,attempted,message_kind,outcome) VALUES(?,?,?,'reserved')")->execute([$kind,$now,$messageKind?:($kind==='verification'?'verification':'')]);
@@ -151,6 +152,11 @@ final class SmtpCapacity
             $this->db->prepare('UPDATE pra_smtp_policy SET penalty=?,penalty_at=? WHERE id=1')->execute([min(6,$steps+1),$now]);
             $this->event('provider_backoff',0,$now);
         });
+    }
+    public function policyCurrent(array $cfg,string $key,int $limit,bool $paced,int $now):bool
+    {
+        $p=$this->profile($cfg,$now);
+        return hash_equals($p['policy_key'],$key)&&$p['limit']>=$limit&&(!$paced||$p['fast']);
     }
     public function outcome(bool $accepted,int $now):void
     {

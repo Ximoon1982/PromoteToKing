@@ -12,9 +12,10 @@ final class SenderStore
 {
     public const PILOT='@pid:97178750';
     public const INTERVAL=300;
+    public const CRITICAL_VALIDITY=21600;
     public function __construct(private PDO $db)
     {
-        if((int)$db->query("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('pra_sender_controls','pra_sender_intents','pra_sender_jobs','pra_sender_matches','pra_sender_clock','pra_sender_modes','pra_sender_pilots','pra_sender_monitor','pra_critical_attempts')")->fetchColumn()===9&&in_array('audience_count',array_column($db->query('PRAGMA table_info(pra_sender_intents)')->fetchAll(PDO::FETCH_ASSOC),'name'),true))return;
+        if((int)$db->query("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('pra_sender_controls','pra_sender_intents','pra_sender_jobs','pra_sender_matches','pra_sender_clock','pra_sender_modes','pra_sender_pilots','pra_sender_monitor','pra_critical_attempts')")->fetchColumn()===9&&!array_diff(['audience_count','valid_until'],array_column($db->query('PRAGMA table_info(pra_sender_intents)')->fetchAll(PDO::FETCH_ASSOC),'name')))return;
         $this->write(function(){
             $this->db->exec("CREATE TABLE IF NOT EXISTS pra_sender_controls(kind TEXT PRIMARY KEY CHECK(kind IN ('critical','digest')),enabled INTEGER NOT NULL DEFAULT 0,epoch INTEGER NOT NULL DEFAULT 0,armed_at INTEGER NOT NULL DEFAULT 0,actor TEXT NOT NULL DEFAULT '');
                 INSERT OR IGNORE INTO pra_sender_controls(kind) VALUES('critical'),('digest');
@@ -45,6 +46,7 @@ final class SenderStore
                 if($mode==='pilot')$this->db->prepare('INSERT OR IGNORE INTO pra_sender_pilots(kind,record_key) VALUES(?,?)')->execute([$kind,self::PILOT]);
             }
             if(!in_array('audience_count',array_column($this->db->query('PRAGMA table_info(pra_sender_intents)')->fetchAll(PDO::FETCH_ASSOC),'name'),true))$this->db->exec('ALTER TABLE pra_sender_intents ADD COLUMN audience_count INTEGER NOT NULL DEFAULT 1');
+            if(!in_array('valid_until',array_column($this->db->query('PRAGMA table_info(pra_sender_intents)')->fetchAll(PDO::FETCH_ASSOC),'name'),true))$this->db->exec('ALTER TABLE pra_sender_intents ADD COLUMN valid_until INTEGER NOT NULL DEFAULT 0');
         });
     }
     private function write(callable $fn):mixed
@@ -158,7 +160,7 @@ final class SenderStore
             if(!$c['enabled']||(int)$c['epoch']!==$expectedEpoch||!$r||$r['kind']!=='critical'||$r['status']!=='authorizing'||(int)$r['created']<=(int)$c['armed_at']||$r['authorized_by']!==$actor||(int)$r['authorized_at']!==$now)throw new InvalidArgumentException('Live authorization changed. Create a fresh preview.');
             $count=$this->eligibleCount($id);
             if($count<1)throw new InvalidArgumentException('No current recipients in the selected live scope.');
-            $this->db->prepare('INSERT INTO pra_sender_intents(run_id,epoch,authorized_at,actor,audience_count) VALUES(?,?,?,?,?)')->execute([$id,$expectedEpoch,$now,$actor,$count]);
+            $this->db->prepare('INSERT INTO pra_sender_intents(run_id,epoch,authorized_at,actor,audience_count,valid_until) VALUES(?,?,?,?,?,?)')->execute([$id,$expectedEpoch,$now,$actor,$count,$now+self::CRITICAL_VALIDITY]);
         });
     }
     public function hasIntent(int $id):bool{return $this->one('SELECT 1 FROM pra_sender_intents WHERE run_id=?',[$id])!==null;}
@@ -166,7 +168,7 @@ final class SenderStore
     {
         $c=$this->controls()['critical'];$i=$this->one('SELECT * FROM pra_sender_intents WHERE run_id=?',[$run['id']]);
         if(!$i||!$c['enabled']||(int)$i['epoch']!==(int)$c['epoch'])return 'Authorization paused or revoked';
-        if((int)$i['authorized_at']<=$now-3600)return 'Authorization expired';
+        if(self::intentExpiry($i)<=$now)return 'Authorization expired';
         $id=(int)$run['id'];$counts=$this->counts($now,$id);
         if($this->awaiting($now,$id)>0)return 'Authorized; awaiting maintenance admission';
         if($counts['queued']||$counts['sending'])return 'Delivery queued or in progress';
@@ -183,8 +185,12 @@ final class SenderStore
         AND p.status='planned' AND p.matches<>'[]' AND p.created>? AND p.created<=? AND p.due>? AND p.due<=?
         AND NOT EXISTS(SELECT 1 FROM pra_delivery_queue h WHERE h.plan_id=p.id)
         AND ((p.kind='digest' AND r.status='completed' AND p.created>c.armed_at AND p.due>c.armed_at)
-          OR (p.kind='critical' AND r.status='authorized' AND i.epoch=c.epoch AND i.authorized_at=r.authorized_at AND i.actor=r.authorized_by AND r.created>c.armed_at AND r.authorized_at>? AND r.authorized_at<=?))";
-    private static function args(int $now):array{return [$now-86400,$now,$now-86400,$now,$now-3600,$now];}
+          OR (p.kind='critical' AND r.status='authorized' AND i.epoch=c.epoch AND i.authorized_at=r.authorized_at AND i.actor=r.authorized_by AND r.created>c.armed_at AND (CASE WHEN i.valid_until>0 THEN i.valid_until ELSE i.authorized_at+3600 END)>? AND r.authorized_at<=?))";
+    private static function args(int $now):array{return [$now-86400,$now,$now-86400,$now,$now,$now];}
+    private static function intentExpiry(array $i):int
+    {return (int)($i['valid_until']??0)>0?(int)$i['valid_until']:(int)$i['authorized_at']+3600;}
+    public function authorizationExpiry(int $run):int
+    {$i=$this->one('SELECT authorized_at,valid_until FROM pra_sender_intents WHERE run_id=?',[$run]);return $i?self::intentExpiry($i):0;}
     private static function fingerprint(array $r):string
     {return hash('sha256',json_encode($r,JSON_THROW_ON_ERROR));}
     private function source(int $id,int $now):?array
@@ -216,18 +222,18 @@ final class SenderStore
                 $q->execute([...self::args($now),$kind]);
                 foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){
                     if(!$this->sourceMatches($r))continue;
-                    $expires=min((int)$r['plan_created']+86400,(int)$r['due']+86400,$kind==='critical'?(int)$r['authorized_at']+3600:PHP_INT_MAX);
+                    $expires=min((int)$r['plan_created']+86400,(int)$r['due']+86400,$kind==='critical'?$this->authorizationExpiry((int)$r['run_id']):PHP_INT_MAX);
                     $this->db->prepare("INSERT OR IGNORE INTO pra_sender_jobs(plan_id,run_id,record_key,revision,kind,epoch,fingerprint,created,expires,state,updated) VALUES(?,?,?,?,?,?,?,?,?,'queued',?)")->execute([$r['plan_id'],$r['run_id'],$r['record_key'],$r['revision'],$kind,$r['epoch'],self::fingerprint($r),$now,$expires,$now]);
                 }
             }
         });
     }
     private function cli():void{if(PHP_SAPI!=='cli')throw new RuntimeException('Live transport requires CLI.');}
-    public function next(int $now):?array
+    public function next(int $now,int $interval=self::INTERVAL):?array
     {
         $this->cli();$last=(int)$this->db->query('SELECT last_attempt FROM pra_sender_clock WHERE id=1')->fetchColumn();
-        if($last>$now-self::INTERVAL)return null;
-        $job=$this->one("SELECT * FROM pra_sender_jobs WHERE state='queued' AND expires>? ORDER BY expires,created,plan_id LIMIT 1",[$now]);
+        if($last>$now-$interval)return null;
+        $job=$this->one("SELECT * FROM pra_sender_jobs WHERE state='queued' AND expires>? ORDER BY CASE WHEN kind='critical' THEN 0 ELSE 1 END,expires,created,plan_id LIMIT 1",[$now]);
         if(!$job)return null;
         $r=$this->validSource($job,$now);if(!$r)return null;
         $job['matches']=$this->sourceMatches($r);$job['message']=$r['message'];return $job;
@@ -244,11 +250,11 @@ final class SenderStore
     }
     /** Atomic claim + match reservations + global cadence. Even an ambiguous
      * critical attempt suppresses later critical calls for the same recipient/match for 24 hours. Digest slots remain unique. */
-    public function claim(int $id,array $matches,int $now):bool
+    public function claim(int $id,array $matches,int $now,int $interval=self::INTERVAL):bool
     {
-        $this->cli();return $this->write(function()use($id,$matches,$now){
+        $this->cli();return $this->write(function()use($id,$matches,$now,$interval){
             $j=$this->one("SELECT * FROM pra_sender_jobs WHERE plan_id=? AND state='queued'",[$id]);
-            if(!$j||!($r=$this->validSource($j,$now))||!$matches||(int)$this->db->query('SELECT last_attempt FROM pra_sender_clock WHERE id=1')->fetchColumn()>$now-self::INTERVAL)return false;
+            if(!$j||!($r=$this->validSource($j,$now))||!$matches||(int)$this->db->query('SELECT last_attempt FROM pra_sender_clock WHERE id=1')->fetchColumn()>$now-$interval)return false;
             $allowed=array_map('strval',array_column($this->sourceMatches($r),'matchId'));$ids=array_map('strval',array_column($matches,'matchId'));
             if(count($ids)!==count($matches)||count(array_unique($ids))!==count($ids)||array_diff($ids,$allowed)||count($this->removeRecent($j['record_key'],$matches,$now,$j['kind']))!==count($matches))return false;
             foreach($ids as $mid)$this->db->prepare('INSERT INTO pra_sender_matches(record_key,match_id,plan_id,attempted) VALUES(?,?,?,?) ON CONFLICT(record_key,match_id) DO UPDATE SET plan_id=excluded.plan_id,attempted=excluded.attempted')->execute([$j['record_key'],$mid,$id,$now]);
