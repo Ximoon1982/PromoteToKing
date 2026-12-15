@@ -1,6 +1,35 @@
 (() => {
   'use strict';
   const size = 10;
+  // Preserve the tab bar's position when navigating, including when the page
+  // is embedded in the same-origin dashboard's content-height iframe.
+  const tabs=document.querySelector('#pra-tabs');
+  if(tabs){
+    const viewport=()=>{
+      try{if(window.parent!==window&&window.frameElement)return {host:window.parent,top:window.frameElement.getBoundingClientRect().top+tabs.getBoundingClientRect().top};}catch(_){}
+      return {host:window,top:tabs.getBoundingClientRect().top};
+    };
+    const storageKey='p2k.pra.tabPosition.v1';
+    tabs.addEventListener('click',e=>{
+      const link=e.target.closest('a[href]');
+      if(!link||e.defaultPrevented||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
+      try{const u=new URL(link.href,location.href);if(u.origin!==location.origin||u.pathname!==location.pathname)return;sessionStorage.setItem(storageKey,JSON.stringify({url:u.pathname+u.search,top:viewport().top,at:Date.now()}));}catch(_){}
+    });
+    let target=null;
+    try{const raw=sessionStorage.getItem(storageKey);sessionStorage.removeItem(storageKey);if(raw){const v=JSON.parse(raw);if(v.url===location.pathname+location.search&&Number.isFinite(v.top)&&Date.now()-v.at<15000)target=v.top;}}catch(_){}
+    const restore=()=>{
+      const v=viewport();
+      if(target!==null){
+        const delta=v.top-target;
+        if(Math.abs(delta)>2)v.host.scrollBy(0,delta);
+      }else if(tabs.dataset.praReview==='1'&&(v.top<0||v.top+tabs.getBoundingClientRect().height>v.host.innerHeight)){
+        // A form submitted from the bottom returns to the review workspace,
+        // never to an unrelated folded detail or an anchor below the tabs.
+        v.host.scrollBy(0,v.top-8);
+      }
+    };
+    window.addEventListener('load',()=>requestAnimationFrame(()=>requestAnimationFrame(restore)),{once:true});
+  }
   // Transient lists (e.g. a simulation or a single campaign form) retain their
   // original DOM and checked inputs. Paging never submits or recalculates.
   document.querySelectorAll('[data-pra-paginate]').forEach(list => {
@@ -61,7 +90,7 @@
       if (list.dataset.praMatchPicker === '1') {
         const form = list.closest('form');
         const find = name => form.querySelector('[data-pra-'+name+']');
-        const search = find('search'), category = find('category'), sort = find('sort'), variant = find('variant'), rating = find('rating'), control = find('control'), starts = find('start'), selectedOnly = find('selected-only');
+        const search = find('search'), category = find('category'), sort = find('sort'), variant = find('variant'), rating = find('rating'), control = find('control'), starts = find('start'), selectedOnly = find('selected-only'), showLocked=find('show-locked');
         const model = globalThis.P2K_MATCH_LINEUP_MODEL;
         const now = Number(list.dataset.now);
         const metrics = new Map();
@@ -77,7 +106,7 @@
           metrics.set(row, win);
           const cell = row.querySelector('[data-pra-win]');
           if (win === null) cell.setAttribute('data-unavailable','');
-          else cell.textContent = (100*win).toFixed(1)+'%';
+          else cell.textContent = win>0.999?'>99.9%':win<0.001?'<0.1%':(100*win).toFixed(1)+'%';
           const time = row.querySelector('[data-pra-local-time]');
           if(time)try{time.textContent=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(new Date(time.dateTime));}catch(_){}
         });
@@ -87,7 +116,7 @@
           const words = norm(search.value).trim().split(/\s+/).filter(Boolean);
           visibleRows = rows.filter(row => {
             const d = row.dataset;
-            return words.every(w=>norm(d.search).includes(w)) &&
+            return (d.locked!=='1'||showLocked.checked) && words.every(w=>norm(d.search).includes(w)) &&
               (category.value==='all'||d.category===category.value) &&
               (variant.value==='all'||d.variant===variant.value) &&
               (rating.value==='all'||d.rating===rating.value) &&
@@ -111,7 +140,7 @@
           show();
         };
         search.addEventListener('input',refresh);
-        [category,sort,variant,rating,control,starts,selectedOnly].forEach(el=>el.addEventListener('change',refresh));
+        [category,sort,variant,rating,control,starts,selectedOnly,showLocked].forEach(el=>el.addEventListener('change',refresh));
         list.addEventListener('change',()=>{if(selectedOnly.checked)refresh();});
         form.addEventListener('submit',e=>{
           if(!checks.some(c=>c.checked)){e.preventDefault();resultCount.textContent='Select at least one match before previewing the audience.';search.focus();}

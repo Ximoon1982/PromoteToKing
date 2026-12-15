@@ -11,7 +11,7 @@ require_once __DIR__.'/VerificationTransport.php';
 final class VerificationWorker
 {
     public const BUDGET=13.0;
-    private static function publicRoot():?string
+    public static function publicRoot():?string
     {
         if(PHP_SAPI!=='cli')return null;
         $config=(string)getenv('P2K_TP_CONFIG');

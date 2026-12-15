@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as d:
     Path(ext).write_text('subjectAltName=DNS:'+HOST+'\nextendedKeyUsage=serverAuth\n')
     openssl('x509','-req','-in',csr,'-CA',ca,'-CAkey',key,'-CAcreateserial','-days','1','-extfile',ext,'-out',cert)
     tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.minimum_version=ssl.TLSVersion.TLSv1_2;tls.load_cert_chain(cert,skey)
-    def run(mode,trust=True,current=True,worker_root=None):
+    def run(mode,trust=True,current=True,worker_root=None,sender_root=None,expected_match=None,lose_ack=False):
         port=465 if mode=='tls' else 587
         listener=socket.socket();listener.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);listener.bind(('127.0.0.1',port));listener.listen(1);listener.settimeout(8)
         transcript=[];fail=[]
@@ -44,8 +44,15 @@ with tempfile.TemporaryDirectory() as d:
                     if v==b'.\r\n':break
                     raw.append(v)
                 msg=email.message_from_bytes(b''.join(raw));assert msg.is_multipart() and len(msg.get_payload())==2
-                assert (re.search(rb'#verify=[a-f0-9]{64}',msg.get_payload(0).get_payload(decode=True)) if worker_root else b'#verify='+b'a'*64 in msg.get_payload(0).get_payload(decode=True))
-                sock.sendall(b'250 queued\r\n')
+                text=msg.get_payload(0).get_payload(decode=True)
+                if sender_root:
+                    assert re.search(rb'#unsubscribe=[a-f0-9]{64}',text)
+                    assert re.findall(rb'https://www\.chess\.com/club/matches/(\d+)',text)==[str(expected_match).encode()]
+                    assert b'Fixture administrator note' in text if expected_match!=903 else b'daily recruitment digest' in text
+                    assert b'#verify=' not in text
+                else:
+                    assert (re.search(rb'#verify=[a-f0-9]{64}',text) if worker_root else b'#verify='+b'a'*64 in text)
+                if not lose_ack:sock.sendall(b'250 queued\r\n')
             except (ssl.SSLError,AssertionError,OSError) as exc:
                 if trust:fail.append(type(exc).__name__)
             finally:
@@ -56,9 +63,13 @@ with tempfile.TemporaryDirectory() as d:
         args=['php']+(['-d','openssl.cafile='+ca] if trust else [])+['-r',PHP,str(ROOT),str(port),mode,'yes' if current else 'no']
         if worker_root:
             args=['php']+(['-d','openssl.cafile='+ca] if trust else [])+[str(ROOT/'tests/pra_e2_verification_worker_v21611.php'),str(worker_root),'process']
+        if sender_root:
+            args=['php','-d','openssl.cafile='+ca,str(ROOT/'tests/pra_e2_sender_worker_v21611.php'),str(sender_root),'process']
         result=subprocess.run(args,capture_output=True,timeout=25);worker.join(10)
         assert not worker.is_alive() and not fail,(mode,trust,current,fail)
-        if worker_root:
+        if sender_root:
+            assert result.returncode==0 and json.loads(result.stdout)['status']==('transport_not_confirmed' if lose_ack else 'smtp_accepted'),(result.stdout,result.stderr)
+        elif worker_root:
             assert result.returncode==0 and json.loads(result.stdout)['status']==('smtp_accepted' if trust else 'transport_not_confirmed'),(result.stdout,result.stderr)
         else:assert (result.returncode==0)==(trust and current),(mode,trust,current,result.stdout)
         if not trust:assert not any(v.startswith(b'AUTH ') for v in transcript)
@@ -82,3 +93,26 @@ with tempfile.TemporaryDirectory() as d:
     fixture('assert_accept')
     run('tls',trust=False,worker_root=physical)
     fixture('assert_failure')
+
+    # Separate physical runtime, private registry and Green fixtures for actual
+    # critical and scheduled recruitment delivery. No provider interaction.
+    physical2=Path(d)/'physical-sender';physical2.mkdir()
+    control2=physical2/'runtime/release-control'
+    app2=control2/'runtime-trees/fixture/app'
+    for name in ('Registry.php','Identity.php','VerificationTransport.php','VerificationWorker.php','SenderWorker.php','SenderStore.php','Planner.php','PlanningStore.php','DeliveryStore.php','Simulation.php','MemberReason.php','MessageRenderer.php'):
+        rel=Path('server/emailalerts/src')/name
+        dst=app2/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
+    for rel in ('server/widgets/src/RecruitmentNeed.php','server/widgets/src/RecruitmentRadarGreenReadService.php','server/team-points-green/src/RegistrationRoster.php'):
+        dst=app2/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
+    (control2/'state.json').write_text(json.dumps({'mode':'slots','public_release':'fixture'}))
+    conf2=physical2/'server/team-points/config/config.local.php';conf2.parent.mkdir(parents=True)
+    conf2.write_text("<?php return ['storage'=>['runtime_dir'=>"+repr(str(physical2/'runtime'))+"]];")
+    def sender_fixture(action):
+        subprocess.run(['php',str(ROOT/'tests/pra_e2_sender_worker_v21611.php'),str(physical2),action],check=True,timeout=25)
+    sender_fixture('seed')
+    run('tls',sender_root=physical2,expected_match=900)
+    sender_fixture('assert_accept')
+    run('tls',sender_root=physical2,expected_match=902,lose_ack=True)
+    sender_fixture('assert_failure')
+    run('tls',sender_root=physical2,expected_match=903)
+    sender_fixture('assert_digest')

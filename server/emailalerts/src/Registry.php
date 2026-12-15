@@ -340,7 +340,26 @@ final class Registry
     {
         $this->planning();require_once __DIR__.'/DeliveryStore.php';return new DeliveryStore($this->db);
     }
-    /** Future CLI transport only: stable, opaque bearer link for the current address.
+    public function sender():SenderStore
+    {
+        $this->delivery();require_once __DIR__.'/SenderStore.php';return new SenderStore($this->db);
+    }
+    /** Decrypt a current active address only for a reserved live attempt. */
+    public function recruitmentAddress(int $planId,string $key,int $revision,int $now):string
+    {
+        if(PHP_SAPI!=='cli')throw new RuntimeException('Protected transport requires CLI.');
+        $sender=$this->sender();
+        if($key!==SenderStore::PILOT||!$sender->stillCurrent($planId,$now))throw new RuntimeException('Current live reservation required.');
+        $q=$this->db->prepare("SELECT s.email_cipher FROM subscriptions s JOIN pra_sender_jobs j ON j.record_key=s.username AND j.revision=s.revision WHERE s.club=? AND s.username=? AND s.revision=? AND s.status='active' AND s.onboarding=0 AND s.consent_version IS NOT NULL AND j.plan_id=? AND j.state='sending'");
+        $q->execute([self::CLUB,$key,$revision,$planId]);$cipher=$q->fetchColumn();
+        if(!is_string($cipher)||!str_starts_with($cipher,'v2:'))throw new RuntimeException('Address unavailable.');
+        $bytes=base64_decode(substr($cipher,3),true);
+        if($bytes===false||strlen($bytes)<40)throw new RuntimeException('Address unavailable.');
+        $email=sodium_crypto_aead_xchacha20poly1305_ietf_decrypt(substr($bytes,24),self::CLUB."\0".$key."\0v2",substr($bytes,0,24),$this->key);
+        if($email===false)throw new RuntimeException('Address unavailable.');
+        return self::email($email);
+    }
+    /** CLI transport only: stable, opaque bearer link for the current address.
      * Preference revisions do not revoke unsubscribe; replacement/withdrawal does.
      * The token is not returned in any browser/admin projection or stored in plaintext. */
     public function unsubscribeLink(string $key,int $revision):string

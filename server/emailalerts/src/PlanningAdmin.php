@@ -8,7 +8,7 @@ final class PlanningAdmin
 {
     private static function startForm(string $csrf,string $adminCsrf,array $hidden=[],?int $id=null):void
     {
-        echo '<form method="post" action="'.\h(\adminUrl($id?['plan_run'=>$id]:[],$id?'pra-run-details':'pra-workspace')).'">';
+        echo '<form method="post" action="'.\h(\adminUrl($id?['plan_run'=>$id]:[])).'">';
         \formToken($csrf,$adminCsrf);
         foreach($hidden as $key=>$value)echo '<input type="hidden" name="'.\h($key).'" value="'.\h($value).'">';
     }
@@ -16,7 +16,7 @@ final class PlanningAdmin
     {
         self::startForm($csrf,$adminCsrf,$hidden,$id);
         $secondary=in_array($action,['plan_review','plan_cancel','plan_automatic'],true);
-        echo '<button'.($secondary?' class="secondary"':'').($action==='plan_cancel'?' data-pra-confirm="Cancel this planning run and any held deliveries?"':'').' name="action" value="'.\h($action).'">'.\h($label).'</button></form>';
+        echo '<button'.($secondary?' class="secondary"':'').($action==='plan_cancel'?' data-pra-confirm="Cancel this planning run and any remaining queued or held deliveries?"':'').' name="action" value="'.\h($action).'">'.\h($label).'</button></form>';
     }
     private static function time(int $ts):string{return gmdate('Y-m-d H:i:s',$ts).' UTC';}
     private static function kind(string $kind):string
@@ -72,8 +72,8 @@ final class PlanningAdmin
             self::startForm($csrf,$adminCsrf,['kind'=>'critical']+($draft?['replace_preview'=>(int)$draft['id']]:[]));
             echo '<div class="pra-picker-controls"><label>Search matches<input type="search" data-pra-search placeholder="Match ID, name, opponent, club slug or URL"></label><label>Category<select aria-label="Category" data-pra-category><option value="all">All matches</option><option value="league">League</option><option value="friendly">Friendly</option></select></label><label>Sort by<select aria-label="Sort by" data-pra-sort><option value="win-low">Lowest win probability</option><option value="win-high">Highest win probability</option><option value="start">Starting soonest</option><option value="shortage">Largest player shortage</option><option value="name">Match name</option></select></label><label>Variant<select aria-label="Variant" data-pra-variant><option value="all">All variants</option><option value="standard">Standard</option><option value="chess960">Chess960</option><option value="unknown">Unknown</option></select></label><label>Maximum rating<select aria-label="Maximum rating" data-pra-rating><option value="all">All rating limits</option><option value="open">Open</option><option value="1000">Up to 1000</option><option value="1200">Up to 1200</option><option value="1400">Up to 1400</option><option value="1600">Up to 1600</option><option value="1800">Up to 1800</option><option value="other">Other capped</option><option value="unknown">Unknown</option></select></label><label>Time control<select aria-label="Time control" data-pra-control><option value="all">All time controls</option>';
             foreach([1,2,3,4,5,7,10,14] as $days)echo '<option value="'.\h($days*86400).'">'.\h($days).' d/m</option>';
-            echo '<option value="other">Other / unknown</option></select></label><label>Starts within<select aria-label="Starts within" data-pra-start><option value="all">Seven days</option><option value="24">24 hours</option><option value="48">48 hours</option><option value="72">72 hours</option></select></label><label class="choice"><input type="checkbox" data-pra-selected-only> Show selected only</label></div>';
-            echo '<p class="muted">Win probability is for the current eligible paired lineup, using the same model as Analyze Match. Incomplete, stale, empty or oversized lineups have no estimate. Times use your browser time zone (UTC fallback).</p>';
+            echo '<option value="other">Other / unknown</option></select></label><label>Starts within<select aria-label="Starts within" data-pra-start><option value="all">Seven days</option><option value="24">24 hours</option><option value="48">48 hours</option><option value="72">72 hours</option></select></label><label class="choice"><input type="checkbox" data-pra-selected-only> Show selected only</label><label class="choice"><input type="checkbox" data-pra-show-locked> Show locked matches</label></div>';
+            echo '<p class="muted">Win probability is for the current eligible paired lineup, using the same model as Analyze Match. Missing ratings permit an indicative estimate from rated players only. Incomplete roster evidence, stale, empty or oversized lineups have no estimate. Locked matches cannot be selected. Times use your browser time zone (UTC fallback).</p>';
             echo '<div class="scroll"><table class="pra-match-table"><thead><tr><th>Match / opponent</th><th>Start / category</th><th>Registration / rating</th><th>P2K win</th></tr></thead><tbody data-pra-paginate="Critical campaign matches" data-pra-match-picker="1" data-now="'.\h($now).'">';
             foreach($catalog['matches'] as $m){
                 $d=$details[$m['matchId']]??[];$ours=(int)($d['oursCount']??0);$other=(int)($d['opponentCount']??0);
@@ -83,23 +83,63 @@ final class PlanningAdmin
                 $cap=!$ratingKnown?'unknown':($max===0?'open':(in_array($max,[1000,1200,1400,1600,1800],true)?(string)$max:'other'));
                 $ratingText=!$ratingKnown?'Unknown rating limit':($min?($min.'–'.($max?:'open')):($max?'U'.$max:'Open'));
                 $stamp=empty($d['lastVerifiedAt'])?false:strtotime((string)$d['lastVerifiedAt'].' UTC');
-                $good=!empty($d['verified'])&&!empty($d['rosterComplete'])&&$stamp!==false&&$stamp<=$now&&$stamp>=$now-86400&&$ours>0&&$other>0&&count($d['oursRatings']??[])===$ours&&count($d['opponentRatings']??[])===$other&&$ratingKnown&&min($ours,$other,$maxPlayers?:PHP_INT_MAX)<=2048;
-                $model=$good?json_encode(['ours'=>$d['oursRatings'],'other'=>$d['opponentRatings'],'settings'=>['min_rating'=>$min,'max_rating'=>$max,'max_team_players'=>$maxPlayers]],JSON_THROW_ON_ERROR):'';
+                $locked=($d['locked']??null)===true;$unknownLock=($d['locked']??null)===null;
+                $or=$d['oursRatings']??[];$tr=$d['opponentRatings']??[];
+                $missing=count($or)!==$ours||count($tr)!==$other;
+                $why=match(true){
+                    $other===0=>'No opposing players',
+                    $ours===0=>'No P2K players',
+                    $stamp===false||$stamp>$now+60=>'Verification time unavailable',
+                    $stamp<$now-86400=>'Stale snapshot',
+                    empty($d['verified'])||empty($d['rosterComplete'])=>'Incomplete roster',
+                    !$or||!$tr=>'Missing ratings',
+                    !$ratingKnown||($max>0&&$min>$max)=>'Unknown/conflicting rating limit',
+                    min(count($or),count($tr),$maxPlayers?:PHP_INT_MAX)>2048=>'Lineup too large',
+                    default=>'No eligible boards'
+                };
+                $good=$why==='No eligible boards';
+                $model=$good?json_encode(['ours'=>$or,'other'=>$tr,'settings'=>['min_rating'=>$min,'max_rating'=>$max,'max_team_players'=>$maxPlayers]],JSON_THROW_ON_ERROR):'';
+                $need=\P2K\Widgets\RecruitmentNeed::forPlayer($m,$d,null,$now);
+                $recruitment=$locked?'Registration locked':($unknownLock?'Lock status unknown':(empty($d['verified'])||$stamp===false||$stamp<$now-86400||$missing?'Evidence incomplete — sending withheld':(string)$need['reason']));
+                $oddsNote=$missing&&$good?'Indicative: '.(count($or)+count($tr)).'/'.($ours+$other).' ratings known':'';
+                $verifiedTime=$stamp!==false?self::time($stamp):'Unknown';
                 $opponent=(string)($m['opponentName']??'Opponent');$opponentUrl=(string)($m['opponentUrl']??'');
                 $slug='';if(preg_match('~^https://(?:www\.)?chess\.com/(?:club|club/home)/([^/?#]+)~i',$opponentUrl,$match))$slug=rawurldecode($match[1]);
                 $search=implode(' ',[$m['matchId'],$m['name'],$opponent,$slug,$opponentUrl,$m['url'],Registry::CLUB,'Promote to King']);
                 $shortage=max(0,min(max((int)($d['minimumPlayers']??0),$other),$maxPlayers?:PHP_INT_MAX)-$ours);
-                echo '<tr data-search="'.\h($search).'" data-name="'.\h($m['name']).'" data-category="'.\h($m['category']).'" data-variant="'.\h($variant).'" data-rating="'.\h($cap).'" data-control="'.\h($seconds??'other').'" data-start="'.\h($m['startTime']).'" data-shortage="'.\h($shortage).'" data-model="'.\h($model).'"><td><label class="choice"><input type="checkbox" name="matches[]" value="'.\h($m['matchId']).'"'.(in_array((string)$m['matchId'],$selected,true)?' checked':'').'> <span>'.\h($m['name']).'<br><small>'.\h($opponent).' · #'.\h($m['matchId']).'</small></span></label><a target="_blank" rel="noopener" href="'.\h($m['url']).'">Match</a> · <a target="_blank" rel="noopener" href="/AnalyzeMatch.html?match='.\h($m['matchId']).'&amp;club=promote-to-king">Analyze</a></td><td><time datetime="'.\h(gmdate(DATE_ATOM,(int)$m['startTime'])).'" data-pra-local-time>'.\h(self::time((int)$m['startTime'])).'</time><br>'.\h(ucfirst($m['category'])).' · '.\h($variant==='chess960'?'Chess960':ucfirst($variant)).'</td><td>'.\h($ours).' vs '.\h($other).' · '.\h($ratingText).'<br><small>'.\h($seconds&&$seconds%86400===0?($seconds/86400).' d/m':'Other time control').($shortage?' · shortage '.\h($shortage):'').'</small></td><td data-pra-win>Unavailable</td></tr>';
+                echo '<tr'.($locked?' hidden':'').' data-locked="'.($locked?'1':'0').'" data-search="'.\h($search).'" data-name="'.\h($m['name']).'" data-category="'.\h($m['category']).'" data-variant="'.\h($variant).'" data-rating="'.\h($cap).'" data-control="'.\h($seconds??'other').'" data-start="'.\h($m['startTime']).'" data-shortage="'.\h($shortage).'" data-model="'.\h($model).'"><td><label class="choice"><input type="checkbox" name="matches[]" value="'.\h($m['matchId']).'"'.($locked?' disabled':(in_array((string)$m['matchId'],$selected,true)?' checked':'')).'> <span>'.\h($m['name']).'<br><small>'.\h($opponent).' · #'.\h($m['matchId']).'</small></span></label><a target="_blank" rel="noopener" href="'.\h($m['url']).'">Match</a> · <a target="_blank" rel="noopener" href="/AnalyzeMatch.html?match='.\h($m['matchId']).'&amp;club=promote-to-king">Analyze</a></td><td><time datetime="'.\h(gmdate(DATE_ATOM,(int)$m['startTime'])).'" data-pra-local-time>'.\h(self::time((int)$m['startTime'])).'</time><br>'.\h(ucfirst($m['category'])).' · '.\h($variant==='chess960'?'Chess960':ucfirst($variant)).'</td><td>'.\h($ours).' vs '.\h($other).' · '.\h($ratingText).'<br><small>'.\h($seconds&&$seconds%86400===0?($seconds/86400).' d/m':'Other time control').($shortage?' · shortage '.\h($shortage):'').'</small><br><small>'.\h($recruitment).'</small></td><td><span data-pra-win>'.\h($why).'</span>'.($oddsNote!==''?'<br><small>'.\h($oddsNote).'</small>':'').'<br><small>Verified '.\h($verifiedTime).'</small></td></tr>';
             }
             echo '</tbody></table></div><h3>2. Write message</h3><label>Administrator message (optional, plain text, maximum 1000 bytes)<textarea name="campaign_message" rows="3" maxlength="1000">'.\h($draft['message']??'').'</textarea></label><button name="action" value="plan_start">Preview eligible players</button></form>';
         }catch(\Throwable){echo '<p>Green match catalogue unavailable. No campaign was created.</p>';}
     }
+    private static function recipientTable(array $listing,array $run,int $selected,string $page,string $label,string $anchor,bool $critical):void
+    {
+        if(!$listing['rows'])echo '<p>No eligible recipients in this view.</p>';
+        else{
+            echo '<div class="scroll"><table><thead><tr><th>Username</th><th>State</th><th>Matches and reasons</th></tr></thead><tbody>';
+            foreach($listing['rows'] as $row){
+                $eligible=in_array($row['status'],['candidate','planned'],true);
+                $labelText=$critical&&$eligible?($row['record_key']===SenderStore::PILOT?'Eligible pilot recipient':'Eligible — outside live pilot'):self::status($row['status']);
+                echo '<tr><td>'.\h($row['username']).'</td><td>'.\h($labelText).($eligible||$row['reason']===$labelText?'':'<br><small>'.\h($row['reason']).'</small>').'</td><td>';
+                echo '<div data-pra-paginate="Matches for recipient">';
+                foreach($row['matches'] as $m)echo '<p><a href="'.\h($m['url']).'">'.\h($m['name']).'</a><br>'.\h($m['localTime']).'<br><small>'.\h($m['reason']).'</small></p>';
+                echo '</div>';
+                if(self::previewable($row)&&$run['status']!=='cancelled'){
+                    $args=['pra_admin'=>'1','plan_run'=>$selected,'plan_preview'=>$row['id']];
+                    echo '<p><a target="_blank" rel="noopener" href="'.\h(\url($args+['format'=>'html'])).'">HTML email preview</a> · <a target="_blank" rel="noopener" href="'.\h(\url($args+['format'=>'text'])).'">Plain-text preview</a></p>';
+                }
+                echo '</td></tr>';
+            }
+            echo '</tbody></table></div>';
+        }
+        \adminPager($listing,$page,$label,$anchor,['plan_run'=>$selected]);
+    }
     public static function render(Registry $registry,string $csrf,string $adminCsrf,?int $selected,string $tab='digests'):void
     {
-        $ledger=$registry->planning();$critical=$tab==='critical';
+        $ledger=$registry->planning();$sender=$registry->sender();$controls=$sender->controls();$critical=$tab==='critical';
         $run=null;
         if($selected)try{$run=$ledger->run($selected);}catch(\InvalidArgumentException){$selected=null;}
-        echo '<section><h2>'.($critical?'Critical alerts':'Notification planning — Digests').'</h2><p class="notice">Recruitment delivery is disabled. Preview and held staging only.</p>';
+        echo '<section><h2>'.($critical?'Critical alerts':'Notification planning — Digests').'</h2><p class="notice">'.($controls[$critical?'critical':'digest']['enabled']?'Live delivery enabled for ximoon only.':'Live delivery paused. Preview and held staging only.').' <a href="'.\h(\adminUrl(['tab'=>'settings','plan_run'=>null,'campaign_select'=>null])).'">Delivery settings</a></p>';
         if(!$critical){
             echo '<dl><dt>Automatic digest planning</dt><dd>'.($ledger->automatic()?'Enabled':'Paused').'</dd><dt>Schedule</dt><dd>Daily 08:00 / weekly Monday 08:00, subscriber local time (UTC fallback)</dd><dt>Recruitment window</dt><dd>Next seven days</dd></dl>';
             self::action('plan_automatic',$ledger->automatic()?'Pause automatic planning':'Enable automatic planning',$csrf,$adminCsrf,['enabled'=>$ledger->automatic()?'0':'1']);
@@ -113,14 +153,16 @@ final class PlanningAdmin
             if(!$selected||($edit&&$editable)){self::picker($registry,$csrf,$adminCsrf,$edit&&$editable?$run:null);$selected=null;}
             else{
                 echo '<div class="pra-plan-actions">';
-                if($editable)echo '<a class="button secondary" href="'.\h(\adminUrl(['campaign_select'=>'1'],'pra-campaign-selection')).'">Edit preview</a>';
-                echo '<a class="button secondary" href="'.\h(\adminUrl(['plan_run'=>null,'campaign_select'=>null],'pra-workspace')).'">New critical alert</a></div>';
+                if($editable)echo '<a class="button secondary" href="'.\h(\adminUrl(['campaign_select'=>'1'])).'">Edit preview</a>';
+                echo '<a class="button secondary" href="'.\h(\adminUrl(['plan_run'=>null,'campaign_select'=>null])).'">New critical alert</a></div>';
             }
         }
         if($selected){
             try{$run=$ledger->run($selected);}catch(\InvalidArgumentException){echo '<p>Planning run unavailable.</p></section>';return;}
             $counts=$ledger->counts($selected);
-            echo '<h3 id="pra-run-details">Run #'.\h($selected).' · '.\h(self::kind($run['kind'])).'</h3><p><strong>'.\h(self::status($run['status'])).'</strong> · Created by '.\h($run['actor']).' · '.\h(self::time((int)$run['created'])).'</p>';
+            echo '<h3 id="pra-run-details">'.($critical?'2. Review audience':'Run details').' — #'.\h($selected).'</h3><p><strong>'.\h(self::status($run['status'])).'</strong> · Created by '.\h($run['actor']).' · '.\h(self::time((int)$run['created'])).'</p>';
+            if($critical)echo '<div class="stats"><div><strong>'.\h(count($run['selection'])).'</strong>Selected matches</div><div><strong>'.\h(($counts['candidate']??0)+($counts['planned']??0)).'</strong>Eligible players</div><div><strong>'.\h($sender->pilotPlan($selected)?1:0).'</strong>Eligible pilot recipients</div></div>';
+            ob_start();
             if($run['selection']){
                 $names=$ledger->campaignNames($selected);
                 // Older PRA-C runs have no name snapshot. Resolve only missing IDs from Green.
@@ -139,37 +181,42 @@ final class PlanningAdmin
             foreach(['checked'=>'Subscribers checked','skipped'=>'Skipped / duplicate / not due','deferred'=>'Deferred / changed'] as $key=>$label)echo '<div><strong>'.\h($run[$key]).'</strong>'.\h($label).'</div>';
             foreach(['planned'=>'Verified plans','candidate'=>'Verified candidates','preview_pending'=>'Pending previews','preview_active'=>'Verified previews','empty'=>'Empty due periods','cancelled'=>'Cancelled plans'] as $key=>$label)echo '<div><strong>'.\h($counts[$key]??0).'</strong>'.\h($label).'</div>';
             echo '</div>';
+            $summary=ob_get_clean();
             if(in_array($run['status'],['building','authorizing','reviewing'],true)){
                 echo '<p role="status">Audience processing: '.\h($run['checked']).' subscribers checked. Continue if the bounded evaluation is not complete.</p>';
-                self::action('plan_step','Continue audience evaluation',$csrf,$adminCsrf,['run_id'=>$selected]+($run['status']==='authorizing'?['stage_after_approval'=>'1']:[]),$selected);
+                self::action('plan_step','Continue audience evaluation',$csrf,$adminCsrf,['run_id'=>$selected]+($run['status']==='authorizing'&&!$sender->hasIntent($selected)?['stage_after_approval'=>'1']:[]),$selected);
             }
-            $planPage=$ledger->adminPage('plans',\adminPageNumber('plans_page'),$selected);$rows=$planPage['rows'];
-            echo '<h4 id="pra-recipient-plans">Recipient plans and previews</h4><div class="scroll"><table><thead><tr><th>Username</th><th>State</th><th>Due / preview time</th><th>Matches and reasons</th></tr></thead><tbody>';
-            foreach($rows as $row){
-                echo '<tr><td>'.\h($row['username']).'</td><td>'.\h(self::status($row['status'])).($row['reason']===self::status($row['status'])?'':'<br><small>'.\h($row['reason']).'</small>').'</td><td>'.\h(self::time((int)$row['due'])).'<br>'.\h($row['slot']??'').'</td><td>';
-                echo '<div data-pra-paginate="Matches for recipient">';
-                foreach($row['matches'] as $m)echo '<p><a href="'.\h($m['url']).'">'.\h($m['name']).'</a><br>'.\h($m['localTime']).'<br><small>'.\h($m['reason']).'</small></p>';
-                echo '</div>';
-                if(self::previewable($row)&&$run['status']!=='cancelled'){
-                    $args=['pra_admin'=>'1','plan_run'=>$selected,'plan_preview'=>$row['id']];
-                    echo '<p><a target="_blank" rel="noopener" href="'.\h(\url($args+['format'=>'html'])).'">HTML email preview</a> · <a target="_blank" rel="noopener" href="'.\h(\url($args+['format'=>'text'])).'">Plain-text preview</a></p>';
-                }
-                echo '</td></tr>';
-            }
-            echo '</tbody></table></div>';
-            \adminPager($planPage,'plans_page','Recipient plans','pra-recipient-plans',['plan_run'=>$selected]);
+            $planPage=$ledger->adminPage($critical?'eligible_plans':'plans',\adminPageNumber('plans_page'),$selected);
+            echo '<h4 id="pra-recipient-plans">'.($critical?'Eligible recipients':'Recipient plans and previews').'</h4>';
+            self::recipientTable($planPage,$run,$selected,'plans_page','Recipient plans','pra-recipient-plans',$critical);
             echo '<div class="pra-plan-actions">';
             if($run['kind']==='critical'&&$run['status']==='previewed'){
-                self::startForm($csrf,$adminCsrf,['run_id'=>$selected,'stage_after_approval'=>'1'],$selected);
-                echo '<label class="choice"><input type="checkbox" name="confirm_plan" value="1" required> Authorize this reviewed audience only. Pending members remain preview-only; no emails will be sent.</label><button name="action" value="plan_approve">Authorize &amp; stage (no sending)</button></form>';
+                if($sender->canAuthorize($run,time())){
+                    self::startForm($csrf,$adminCsrf,['run_id'=>$selected,'sender_epoch'=>(int)$controls['critical']['epoch']],$selected);
+                    echo '<label class="choice"><input type="checkbox" name="confirm_plan" value="1" required> I authorize this campaign to the eligible ximoon pilot only. Eligibility will be checked again before transmission.</label><button name="action" value="plan_send">Send critical alert</button></form>';
+                }else{
+                    if($controls['critical']['enabled'])echo '<p>No current live pilot authorization is possible for this preview. A fresh preview with an eligible ximoon is required.</p>';
+                    self::startForm($csrf,$adminCsrf,['run_id'=>$selected,'stage_after_approval'=>'1'],$selected);
+                    echo '<label class="choice"><input type="checkbox" name="confirm_plan" value="1" required> Authorize this reviewed audience only. Pending members remain preview-only; no emails will be sent.</label><button name="action" value="plan_approve">Authorize &amp; stage (no sending)</button></form>';
+                }
             }
-            if(in_array($run['status'],['completed','authorized'],true)){
+            if($sender->hasIntent($selected)){
+                $live=$sender->runState($selected);
+                echo '<p role="status"><strong>Live pilot delivery:</strong> '.\h($live?str_replace('_',' ',$live['state']).' — '.$live['reason']:($run['status']==='cancelled'?'Cancelled':($run['status']==='authorized'?$sender->admissionStatus($run,time()):'Awaiting completed audience revalidation'))).' · <a href="'.\h(\adminUrl(['tab'=>$tab,'plan_run'=>$selected])).'">Refresh status</a></p>';
+            }elseif(in_array($run['status'],['completed','authorized'],true)){
                 self::startForm($csrf,$adminCsrf,['run_id'=>$selected],$selected);
                 echo '<label class="choice"><input type="checkbox" name="confirm_delivery" value="1" required> Confirm staging (up to 50 additional held entries; no sending)</label><button name="action" value="delivery_stage">Stage held recipients</button> <button class="secondary" name="action" value="delivery_cancel">Cancel held recipients</button></form>';
                 self::action('plan_review','Revalidate existing plans',$csrf,$adminCsrf,['run_id'=>$selected],$selected);
             }
             if($run['status']!=='cancelled')self::action('plan_cancel','Cancel planning run',$csrf,$adminCsrf,['run_id'=>$selected],$selected);
-            echo '</div><p class="muted">Revalidation can only remove matches or cancel plans, not enlarge the audience. Live sending will be added in the sender increment.</p>';
+            echo '</div><p class="muted">Revalidation can only remove matches or cancel plans, not enlarge the audience. Only explicitly authorized pilot delivery may transmit.</p>';
+            echo '<details id="pra-campaign-summary"><summary>Selected matches, message and planning details</summary>'.$summary.'</details>';
+            if($critical){
+                $otherPage=$ledger->adminPage('other_plans',\adminPageNumber('other_plans_page'),$selected);
+                echo '<details id="pra-other-plans"'.(isset($_GET['other_plans_page'])?' open':'').'><summary>Preview-only, cancelled or empty plans ('.\h($otherPage['total']).')</summary>';
+                self::recipientTable($otherPage,$run,$selected,'other_plans_page','Other recipient plans','pra-other-plans',true);
+                echo '</details>';
+            }
             if($run['kind']==='critical'){
                 $diagnosticPage=$ledger->adminPage('diagnostics',\adminPageNumber('diagnostics_page'),$selected);$diagnostics=$diagnosticPage['rows'];
                 echo '<details id="pra-audience-exclusions"'.(isset($_GET['diagnostics_page'])?' open':'').'><summary>Audience exclusions and unresolved matches</summary><p class="muted">Recorded during audience construction; not a new eligibility assessment. Partial exclusions do not invalidate qualifying matches. Subscription changes may make these historical results obsolete.</p>';
@@ -194,7 +241,7 @@ final class PlanningAdmin
         $runPage=$ledger->adminPage($critical?'critical_runs':'digest_runs',\adminPageNumber('runs_page'));
         echo '<details id="pra-planning-runs"'.(isset($_GET['runs_page'])||!$critical?' open':'').'><summary>Recent planning runs</summary><div class="scroll"><table><thead><tr><th>Run</th><th>State</th><th>Checked</th><th>Updated (UTC)</th></tr></thead><tbody>';
         foreach($runPage['rows'] as $historyRun){
-            echo '<tr><td><a href="'.\h(\adminUrl(['plan_run'=>$historyRun['id'],'campaign_select'=>null,'plans_page'=>null,'diagnostics_page'=>null,'events_page'=>null],'pra-run-details')).'">#'.\h($historyRun['id']).' · '.\h(self::kind($historyRun['kind'])).'</a></td><td>'.\h(self::status($historyRun['status'])).'</td><td>'.\h($historyRun['checked']).'</td><td>'.\h(self::time((int)$historyRun['updated'])).'</td></tr>';
+            echo '<tr><td><a href="'.\h(\adminUrl(['plan_run'=>$historyRun['id'],'campaign_select'=>null,'plans_page'=>null,'other_plans_page'=>null,'diagnostics_page'=>null,'events_page'=>null],'pra-run-details')).'">#'.\h($historyRun['id']).' · '.\h(self::kind($historyRun['kind'])).'</a></td><td>'.\h(self::status($historyRun['status'])).'</td><td>'.\h($historyRun['checked']).'</td><td>'.\h(self::time((int)$historyRun['updated'])).'</td></tr>';
         }
         echo '</tbody></table></div>';
         \adminPager($runPage,'runs_page','Recent planning runs','pra-planning-runs',$selected?['plan_run'=>$selected]:[]);echo '</details></section>';

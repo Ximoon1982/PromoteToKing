@@ -21,7 +21,7 @@ parent="""<!doctype html><meta name="viewport" content="width=device-width,initi
 <script>window.P2K_REAL_OAUTH_READY=Promise.resolve(null);P2K_DASHBOARD_MODULES.dashboardBootstrap.create(new Proxy({state:{view:"admin"},byId:id=>document.getElementById(id)||document.createElement("button")},{get:(target,key)=>target[key]||(()=>{})}));</script>"""
 with tempfile.TemporaryDirectory() as tmp:
     web=Path(tmp)/"web";web.mkdir()
-    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/DeliveryStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","assets/js/pages/emailalerts-pagination.js","assets/js/shared/match-lineup-model.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/js/pages/emailalerts-timezone.js","assets/css/emailalerts.css","assets/js/pages/emailalerts-frame.js","assets/css/site.css","assets/css/dashboard-v2.css","assets/js/dashboard/dashboard-bootstrap.js","assets/images/p2k-logo.jpg"]:
+    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/DeliveryStore.php","server/emailalerts/src/SenderStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","assets/js/pages/emailalerts-pagination.js","assets/js/shared/match-lineup-model.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/js/pages/emailalerts-timezone.js","assets/css/emailalerts.css","assets/js/pages/emailalerts-frame.js","assets/css/site.css","assets/css/dashboard-v2.css","assets/js/dashboard/dashboard-bootstrap.js","assets/images/p2k-logo.jpg"]:
         dst=web/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     boot=web/"server/team-points/src/bootstrap.php";boot.parent.mkdir(parents=True);boot.write_text(bootstrap)
     green=web/"server/team-points-green/src/GreenConfig.php";green.parent.mkdir(parents=True,exist_ok=True);green.write_text(green_config)
@@ -148,6 +148,13 @@ with tempfile.TemporaryDirectory() as tmp:
             assert shown.count()==10
             assert shown.first.locator('input').get_attribute('value')=='900'
             assert shown.nth(1).locator('input').get_attribute('value')=='901'
+            assert "Indicative: 4/5 ratings known" in shown.nth(1).inner_text()
+            picker.get_by_label("Search matches").fill("914")
+            assert shown.count()==0
+            picker.get_by_label("Show locked matches").check()
+            assert shown.count()==1 and shown.first.locator('input').is_disabled()
+            picker.get_by_label("Show locked matches").uncheck()
+            picker.get_by_label("Search matches").fill("")
             for i in (0,1):
                 row=shown.nth(i)
                 expected=row.evaluate("""r=>{const d=JSON.parse(r.dataset.model),m=P2K_MATCH_LINEUP_MODEL,t=a=>({players:a.map(rating=>({rating}))});return (100*m.pairedLineup(t(d.ours),t(d.other),m.ratingBounds(d),m.maximumTeamPlayers(d)).probabilities.p2kWin).toFixed(1)+'%'}""")
@@ -162,7 +169,7 @@ with tempfile.TemporaryDirectory() as tmp:
             picker.get_by_role("navigation",name="Critical campaign matches pagination").get_by_role("button",name="Next").click()
             assert shown.count()==3
             picker.get_by_label("Search matches").fill("913")
-            assert shown.count()==1 and shown.first.locator('[data-pra-win]').inner_text()=="Unavailable"
+            assert shown.count()==1 and shown.first.locator('[data-pra-win]').inner_text()=="No opposing players"
             shown.first.locator('input').check()
             picker.get_by_label("Search matches").fill("")
             picker.get_by_label("Category",exact=True).select_option("all")
@@ -176,6 +183,9 @@ with tempfile.TemporaryDirectory() as tmp:
             picker.locator("#pra-run-details").wait_for()
             assert "tab=critical" in picker.url and picker.locator('textarea[name=campaign_message]').count()==0
             assert picker.get_by_text("Keep this campaign note",exact=False).count()>=1
+            assert picker.locator("#pra-recipient-plans").is_visible()
+            assert not picker.locator("#pra-campaign-summary").evaluate("e=>e.open")
+            assert all("#" not in href for href in picker.locator("#pra-tabs a").evaluate_all("aa=>aa.map(a=>a.getAttribute('href'))"))
             picker.get_by_role("link",name="Technical diagnostics & installation").click()
             picker.get_by_role("heading",name="Technical diagnostics & installation",exact=True).wait_for()
             assert picker.locator("#pra-campaign-selection").count()==0

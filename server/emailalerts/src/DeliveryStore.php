@@ -51,6 +51,10 @@ final class DeliveryStore
         return $this->write(function()use($run,$actor,$now){
             $q=$this->db->prepare('SELECT kind,status,authorized_by,authorized_at FROM pra_runs WHERE id=?');$q->execute([$run]);$r=$q->fetch();
             $critical=($r['kind']??'')==='critical';
+            if((int)$this->db->query("SELECT COUNT(*) FROM sqlite_master WHERE name='pra_sender_intents'")->fetchColumn()){
+                $live=$this->db->prepare('SELECT 1 FROM pra_sender_intents WHERE run_id=? UNION ALL SELECT 1 FROM pra_sender_jobs WHERE run_id=? LIMIT 1');$live->execute([$run,$run]);
+                if($live->fetchColumn()!==false)throw new InvalidArgumentException('This run has live delivery history. It cannot be staged in the held queue.');
+            }
             if(!$r)throw new InvalidArgumentException('Planning run #'.$run.' does not exist.');
             if($critical){
                 if($r['status']!=='authorized'||$r['authorized_by']===null)throw new InvalidArgumentException('Critical run #'.$run.' is not authorized. Preview and authorize the audience first.');

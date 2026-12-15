@@ -43,11 +43,13 @@ final class Planner
     {
         $names=[];
         if($kind==='critical'){
-            $catalogue=$this->catalogue($now)['matches'];
+            $snapshot=$this->catalogue($now);
+            $details=array_column($snapshot['details'],null,'matchId');
+            $catalogue=array_values(array_filter($snapshot['matches'],static fn($m)=>(($details[$m['matchId']]['locked']??null)!==true)));
             $allowed=array_column($catalogue,'matchId');$byId=array_column($catalogue,'name','matchId');
             $unique=[];
             foreach($ids as $id){
-                if(!is_scalar($id)||!preg_match('/^[1-9][0-9]{0,18}$/D',(string)$id)||!in_array((string)$id,$allowed,true))throw new InvalidArgumentException('Choose only current upcoming matches within seven days.');
+                if(!is_scalar($id)||!preg_match('/^[1-9][0-9]{0,18}$/D',(string)$id)||!in_array((string)$id,$allowed,true))throw new InvalidArgumentException('Choose only current upcoming matches with registrations not confirmed locked.');
                 $unique[(string)$id]=(string)$id;
             }
             $ids=array_values($unique);

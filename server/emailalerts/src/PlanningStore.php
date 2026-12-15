@@ -175,8 +175,14 @@ final class PlanningStore
             $r=$this->run($run);
             if(!in_array($r['status'],['authorizing','reviewing'],true)||(int)$r['plan_cursor']!==$expected)return false;
             $q=$this->db->prepare("UPDATE pra_plans SET status=?,matches=?,reason=?,updated=? WHERE id=? AND run_id=? AND status IN ('planned','candidate') AND EXISTS(SELECT 1 FROM subscriptions s WHERE s.club=? AND s.username=pra_plans.record_key AND s.revision=pra_plans.revision AND s.status='active' AND s.onboarding=0 AND s.email_cipher IS NOT NULL)");
+            // Planning-only cooldown remains unchanged. Live intents use
+            // the atomic actual-attempt ledger, not abandoned held/test plans.
+            $live=false;
+            if($r['kind']==='critical'&&(int)$this->db->query("SELECT COUNT(*) FROM sqlite_master WHERE name='pra_sender_intents'")->fetchColumn()){
+                $i=$this->db->prepare('SELECT 1 FROM pra_sender_intents WHERE run_id=?');$i->execute([$run]);$live=$i->fetchColumn()!==false;
+            }
             foreach($updates as $u){
-                if($r['kind']==='critical'&&$u['status']==='planned'){
+                if(!$live&&$r['kind']==='critical'&&$u['status']==='planned'){
                     $dupes=$this->db->prepare("SELECT matches FROM pra_plans WHERE kind='critical' AND status='planned' AND run_id<>? AND updated>=? AND record_key=(SELECT record_key FROM pra_plans WHERE id=?)");
                     $dupes->execute([$run,$now-86400,$u['id']]);$seen=[];
                     foreach($dupes->fetchAll(PDO::FETCH_COLUMN) as $json)foreach(json_decode($json,true,32,JSON_THROW_ON_ERROR) as $m)$seen[(string)$m['matchId']]=true;
@@ -228,6 +234,8 @@ final class PlanningStore
             'critical_runs'=>['pra_runs','t.*',''," WHERE t.kind='critical'",[],'t.id DESC'],
             'digest_runs'=>['pra_runs','t.*',''," WHERE t.kind IN ('digest','digest_preview')",[],'t.id DESC'],
             'plans'=>['pra_plans','t.*,COALESCE(s.display_username,s.username,t.record_key) AS username',' LEFT JOIN subscriptions s ON s.club=? AND s.username=t.record_key',' WHERE t.run_id=?',[Registry::CLUB,$run],'t.id'],
+            'eligible_plans'=>['pra_plans','t.*,COALESCE(s.display_username,s.username,t.record_key) AS username',' LEFT JOIN subscriptions s ON s.club=? AND s.username=t.record_key'," WHERE t.run_id=? AND t.status IN ('candidate','planned')",[Registry::CLUB,$run],"CASE WHEN t.record_key='@pid:97178750' THEN 0 ELSE 1 END,t.id"],
+            'other_plans'=>['pra_plans','t.*,COALESCE(s.display_username,s.username,t.record_key) AS username',' LEFT JOIN subscriptions s ON s.club=? AND s.username=t.record_key'," WHERE t.run_id=? AND t.status NOT IN ('candidate','planned')",[Registry::CLUB,$run],'t.id'],
             'diagnostics'=>['pra_campaign_diagnostics','t.*,COALESCE(s.display_username,s.username,t.record_key) AS username,s.revision AS current_revision',' LEFT JOIN subscriptions s ON s.club=? AND s.username=t.record_key',' WHERE t.run_id=?',[Registry::CLUB,$run],'t.id'],
             'events'=>['pra_plan_events','t.at,t.actor,t.kind','',' WHERE t.run_id=?',[$run],'t.id DESC'],
             default=>throw new InvalidArgumentException('Unknown planning list.')
@@ -239,8 +247,8 @@ final class PlanningStore
         $i=1;foreach($params as $p)$q->bindValue($i++,$p,is_int($p)?PDO::PARAM_INT:PDO::PARAM_STR);
         $q->bindValue($i,($page-1)*10,PDO::PARAM_INT);$q->execute();$rows=$q->fetchAll();
         if(in_array($list,['runs','critical_runs','digest_runs'],true))$rows=array_map([self::class,'decode'],$rows);
-        if($list==='plans'||$list==='diagnostics'){
-            $field=$list==='plans'?'matches':'details';
+        if(in_array($list,['plans','eligible_plans','other_plans','diagnostics'],true)){
+            $field=$list==='diagnostics'?'details':'matches';
             foreach($rows as &$row)$row[$field]=json_decode($row[$field],true,32,JSON_THROW_ON_ERROR);
             unset($row);
         }

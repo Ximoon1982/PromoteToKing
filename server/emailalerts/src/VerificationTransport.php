@@ -51,8 +51,18 @@ final class VerificationTransport
      * Only success after final SMTP 250 is recorded; no automatic retry. */
     public static function send(array $cfg,string $to,array $message,callable $stillCurrent,?float $hardDeadline=null):void
     {
-        if(PHP_SAPI!=='cli')throw new RuntimeException('Verification transport requires CLI.');
-        $cfg=self::validate($cfg);if(!$cfg['verification_enabled']||!self::address($to))throw new RuntimeException('Verification transport disabled.');
+        self::transmit($cfg,$to,$message,$stillCurrent,$hardDeadline,true);
+    }
+    /** Independent recruitment permission is checked by the live sender callback.
+     * The verification switch is deliberately not the recruitment switch. */
+    public static function sendRecruitment(array $cfg,string $to,array $message,callable $stillCurrent,?float $hardDeadline=null):void
+    {
+        self::transmit($cfg,$to,$message,$stillCurrent,$hardDeadline,false);
+    }
+    private static function transmit(array $cfg,string $to,array $message,callable $stillCurrent,?float $hardDeadline,bool $verification):void
+    {
+        if(PHP_SAPI!=='cli')throw new RuntimeException('SMTP transport requires CLI.');
+        $cfg=self::validate($cfg);if(($verification&&!$cfg['verification_enabled'])||!self::address($to))throw new RuntimeException('SMTP transport disabled.');
         $data=self::mime($cfg['from'],$to,$message);$deadline=min($hardDeadline??INF,microtime(true)+18);
         $connectTimeout=min(5.0,$deadline-microtime(true));if($connectTimeout<0.25)throw new RuntimeException('SMTP deadline exceeded.');
         $ctx=stream_context_create(['ssl'=>['verify_peer'=>true,'verify_peer_name'=>true,'peer_name'=>$cfg['host'],'SNI_enabled'=>true,'allow_self_signed'=>false,'crypto_method'=>STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT|STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT]]);

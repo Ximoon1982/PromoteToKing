@@ -37,3 +37,11 @@ details summary{cursor:pointer;font-weight:650;color:var(--accent)}
 @media(max-width:600px){.pra-picker-controls{grid-template-columns:repeat(2,minmax(0,1fr))}.pra-tabs a{font-size:.85rem;padding:8px 10px}.pra-technical-link{text-align:left}}
 
 .pra-pager[hidden]{display:none}
+
+/* Sender workspace: the selected audience remains above secondary details. */
+.pra-danger{background:#a82d32!important;color:#fff!important;border-color:#a82d32!important}
+#pra-campaign-summary,#pra-other-plans{margin-top:16px;border:1px solid var(--border);border-radius:8px;padding:12px}
+.pra-match-table [data-pra-win]{font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}
+.pra-match-table [data-pra-win][data-unavailable]{font-weight:400;color:var(--muted);white-space:normal}
+.pra-match-table tr[data-locked="1"]{opacity:.72}
+.pra-match-table tr[hidden]{display:none}

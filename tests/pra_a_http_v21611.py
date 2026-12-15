@@ -14,7 +14,7 @@ class PreviewIsolation{
 class OAuthSession{
  static function authenticatedUsername(bool $close=true):string{
   $u=$_SERVER['HTTP_X_FIXTURE_USER']??'';
-  if(!$close){$id=['alpha'=>101,'beta'=>102,'admin'=>103,'former'=>104,'unknown'=>105,'renamed'=>101][$u]??null;$_SESSION=['oauth_csrf'=>'fixture-csrf','oauth_claims'=>['user_id'=>$id]];}
+  if(!$close){$id=['alpha'=>101,'beta'=>102,'admin'=>103,'former'=>104,'unknown'=>105,'renamed'=>101,'ximoon'=>97178750][$u]??null;$_SESSION=['oauth_csrf'=>'fixture-csrf','oauth_claims'=>['user_id'=>$id]];}
   return $u;
  }
  static function assertCsrf(string $v):void{if($v!=='fixture-csrf')throw new ApiException;}
@@ -41,7 +41,7 @@ class GreenConfig{
   if(($_SERVER['HTTP_X_FIXTURE_PREVIEW']??'')==='1')throw new \RuntimeException('Preview must not open production Green');
   $p=new \PDO('sqlite::memory:');$p->setAttribute(\PDO::ATTR_ERRMODE,\PDO::ERRMODE_EXCEPTION);
   $p->exec("CREATE TABLE p2k_g_players(chess_player_id TEXT UNIQUE,username_key TEXT,current_member INT,account_status TEXT,daily_rating INT,chess960_rating INT,stats_checked_at TEXT);
-    INSERT INTO p2k_g_players VALUES('101','alpha',1,'basic',1750,1950,datetime('now')),('102','beta',1,'basic',1300,1500,datetime('now')),('103','admin',1,'basic',1500,1500,datetime('now')),('104','former',0,'basic',1500,1500,datetime('now'));
+    INSERT INTO p2k_g_players VALUES('101','alpha',1,'basic',1750,1950,datetime('now')),('102','beta',1,'basic',1300,1500,datetime('now')),('103','admin',1,'basic',1500,1500,datetime('now')),('104','former',0,'basic',1500,1500,datetime('now')),('97178750','ximoon',1,'basic',1750,1750,datetime('now'));
     CREATE TABLE p2k_g_player_aliases(chess_player_id TEXT,username_key TEXT,first_seen_at TEXT);
     INSERT INTO p2k_g_player_aliases SELECT chess_player_id,username_key,'2020-01-01 00:00:00' FROM p2k_g_players;
     CREATE TABLE p2k_g_identity_map(username_key TEXT,chess_player_id TEXT,trusted INT);
@@ -57,7 +57,8 @@ class GreenConfig{
   if(($_SERVER['HTTP_X_FIXTURE_PICKER']??'')==='1'){
    $p->exec("UPDATE p2k_g_matches SET opponent_url='https://www.chess.com/club/philippine-test' WHERE match_id=900; UPDATE p2k_g_matches SET name='Friendly strong lineup',opponent_url='https://www.chess.com/club/strong-test' WHERE match_id=901; UPDATE p2k_g_match_players SET start_rating=1750 WHERE match_id=901 AND is_p2k=1");
    $add=$p->prepare("INSERT INTO p2k_g_matches SELECT ?,?,?, 'Fixture club',?,start_epoch,rules,time_control,max_rating,max_rating_state,last_verified_at,board_count,min_rating,min_team_players,max_team_players,registration_locked,club_verified,verified_club_slug,is_void,time_class,index_time_class,status,index_bucket,NULL FROM p2k_g_matches WHERE match_id=901");
-   foreach(range(902,913) as $id)$add->execute([$id,'https://www.chess.com/club/matches/'.$id,'Friendly fixture '.$id,'https://www.chess.com/club/fixture-'.$id]);
+   foreach(range(902,914) as $id)$add->execute([$id,'https://www.chess.com/club/matches/'.$id,'Friendly fixture '.$id,'https://www.chess.com/club/fixture-'.$id]);
+   $p->exec("UPDATE p2k_g_matches SET registration_locked=1 WHERE match_id=914; INSERT INTO p2k_g_match_players VALUES(901,'unrated',1,NULL)");
   }
   require_once __DIR__.'/RegistrationRoster.php';
   foreach([900,901] as $id){
@@ -73,7 +74,7 @@ class GreenConfig{
 '''
 with tempfile.TemporaryDirectory() as tmp:
     web=Path(tmp)/"web";web.mkdir()
-    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/DeliveryStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/css/emailalerts.css"]:
+    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/DeliveryStore.php","server/emailalerts/src/SenderStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/css/emailalerts.css"]:
         dst=web/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     boot=web/"server/team-points/src/bootstrap.php";boot.parent.mkdir(parents=True);boot.write_text(bootstrap)
     green=web/"server/team-points-green/src/GreenConfig.php";green.parent.mkdir(parents=True,exist_ok=True);green.write_text(green_config)
@@ -280,5 +281,38 @@ with tempfile.TemporaryDirectory() as tmp:
         status,body=req("alpha",data={"csrf":"fixture-csrf","action":"unsubscribe"},left=True,green_down=True)
         assert status==200 and "You have unsubscribed" in body and "Notification preferences" not in body
         assert "Unsubscribed" in req("admin","admin","?admin=1&user=%40pid%3A101")[1]
+        # Actual secured browser POST gates for live authorization. No worker or SMTP.
+        subprocess.check_call(["php","-r",smtp_seed.replace("mkdir($dir,0700);","if(!is_dir($dir))mkdir($dir,0700);"),str(web)])
+        pilot_seed=r'''require $argv[1].'/server/emailalerts/src/Registry.php';
+        $s=\P2K\EmailAlerts\Registry::open($argv[1]);$now=time();$key='@pid:97178750';
+        $s->save($key,['frequency'=>'weekly','critical'=>'1','category'=>'league','variants'=>['standard'],'all_times'=>true,'timezone'=>'Europe/Paris','consent'=>'1','email'=>'pilot@example.invalid','revision'=>'0'],'ximoon');
+        $s->requestVerification($key,$now);$j=$s->claimVerification($key,$now);$s->finishVerification($key,$j['attempt'],true,$now);$s->confirmVerification($key,$j['token'],$now);'''
+        subprocess.check_call(["php","-r",pilot_seed,str(web)])
+        q="?pra_admin=1&tab=settings"
+        st,body=req("admin","admin",q)
+        assert st==200 and "Critical alerts — Paused" in body and "Automatic digests — Paused" in body and "Verified and configured" in body
+        control={**admin,"action":"sender_control","channel":"critical","enabled":"1"}
+        assert req("admin","admin",q,control)[0]==400
+        assert req("admin","admin",q,{**control,"confirm_pilot":"1"},preview=True)[0]==403
+        assert req("admin","admin",q,{**control,"confirm_pilot":"1"},origin="http://evil")[0]==403
+        assert req("alpha",query=q,data={**control,"confirm_pilot":"1"})[0]==401
+        st,body=req("admin","admin",q,{**control,"confirm_pilot":"1"})
+        assert st==200 and "Critical alerts — Enabled for pilot" in body and "Automatic digests — Paused" in body
+        time.sleep(1.05)
+        st,body=req("admin","admin","?pra_admin=1&tab=critical",{**admin,"action":"plan_start","kind":"critical","matches[]":["900"],"campaign_message":"Live pilot fixture"})
+        live_run=re.search(r'Planning run #(\d+) · previewed',body).group(1)
+        epoch=re.search(r'name="sender_epoch" value="(\d+)"',body).group(1)
+        assert st==200 and "Send critical alert" in body and "Eligible pilot recipient" in body and "pilot@example.invalid" not in body
+        assert body.index('id="pra-recipient-plans"')<body.index('id="pra-campaign-summary"')
+        assert '<details id="pra-other-plans">' in body
+        send={**admin,"action":"plan_send","run_id":live_run,"sender_epoch":epoch}
+        assert req("admin","admin","?pra_admin=1&tab=critical",send)[0]==400
+        assert req("admin","admin","?pra_admin=1&tab=critical",{**send,"confirm_plan":"1","sender_epoch":"-1"})[0]==400
+        st,body=req("admin","admin","?pra_admin=1&tab=critical",{**send,"confirm_plan":"1"})
+        assert st==200 and "authorized for live pilot delivery to ximoon only" in body and "No email has been sent by this request" in body
+        assert req("admin","admin","?pra_admin=1&tab=critical",{**send,"confirm_plan":"1"})[0]==400
+        assert req("admin","admin",q,{**admin,"action":"sender_control","channel":"all","enabled":"0"})[0]==200
+        assert "Critical alerts — Paused" in req("admin","admin",q)[1]
+        print("PASS live HTTP pilot opt-in, independent channels, session/origin/confirmation, fresh preview, single authorization, folded secondary detail and emergency stop")
         print("PASS actual HTTP page: guest and simulated access blocked, real identity and admin-session binding, CSRF/origin, membership, preview isolation, pilot initialization, save, private registry/history and withdrawal")
     finally:proc.terminate();proc.wait(timeout=10)
