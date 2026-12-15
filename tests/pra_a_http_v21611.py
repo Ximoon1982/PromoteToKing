@@ -52,7 +52,13 @@ class GreenConfig{
     INSERT INTO p2k_g_matches VALUES(900,'https://www.chess.com/club/matches/900','TCMAC full league','Opponent','',strftime('%s','now')+3600,'chess','86400',1800,'capped',datetime('now'),2,0,2,2,0,1,'promote-to-king',0,'daily','daily','registered','registered');
     INSERT INTO p2k_g_match_players VALUES(900,'p1',1,1300),(900,'p2',1,1400),(900,'q1',0,1500),(900,'q2',0,1600);
     INSERT INTO p2k_g_matches VALUES(901,'https://www.chess.com/club/matches/901','TCMAC optional facts unknown','Opponent','',strftime('%s','now')+7200,'chess','86400',1800,'capped',datetime('now'),2,0,NULL,NULL,0,1,'promote-to-king',0,'daily','daily','registered','registered');
-    INSERT INTO p2k_g_match_players VALUES(901,'p1',1,1300),(901,'p2',1,1400),(901,'q1',0,1500),(901,'q2',0,1600);");
+    INSERT INTO p2k_g_match_players VALUES(901,'p1',1,1300),(901,'p2',1,1400),(901,'q1',0,1500),(901,'q2',0,1600);
+    ALTER TABLE p2k_g_matches ADD COLUMN registration_roster_hash TEXT;");
+  require_once __DIR__.'/RegistrationRoster.php';
+  foreach([900,901] as $id){
+   $q=$p->prepare('SELECT username_key,is_p2k,start_rating FROM p2k_g_match_players WHERE match_id=?');$q->execute([$id]);
+   $p->prepare('UPDATE p2k_g_matches SET registration_roster_hash=? WHERE match_id=?')->execute([RegistrationRoster::signature($q->fetchAll(\PDO::FETCH_ASSOC)),$id]);
+  }
   if(($_SERVER['HTTP_X_FIXTURE_RENAMED']??'')==='1')$p->exec("UPDATE p2k_g_players SET username_key='renamed' WHERE chess_player_id='101';INSERT INTO p2k_g_player_aliases VALUES('101','renamed','2020-01-01 00:00:00')");
   if(($_SERVER['HTTP_X_FIXTURE_STALE']??'')==='1')$p->exec("UPDATE p2k_g_state SET last_roster_fetch='2020-01-01 00:00:00'");
   if(($_SERVER['HTTP_X_FIXTURE_LEFT']??'')==='1')$p->exec("UPDATE p2k_g_players SET current_member=0 WHERE username_key='alpha'");
@@ -62,7 +68,7 @@ class GreenConfig{
 '''
 with tempfile.TemporaryDirectory() as tmp:
     web=Path(tmp)/"web";web.mkdir()
-    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","assets/css/emailalerts.css"]:
+    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/css/emailalerts.css"]:
         dst=web/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     boot=web/"server/team-points/src/bootstrap.php";boot.parent.mkdir(parents=True);boot.write_text(bootstrap)
     green=web/"server/team-points-green/src/GreenConfig.php";green.parent.mkdir(parents=True);green.write_text(green_config)

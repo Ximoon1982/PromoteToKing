@@ -171,6 +171,7 @@ CREATE TABLE IF NOT EXISTS p2k_g_matches (
   min_team_players SMALLINT UNSIGNED NULL,
   max_team_players SMALLINT UNSIGNED NULL,
   registration_locked TINYINT(1) NULL,
+  registration_roster_hash CHAR(64) NULL,
   start_epoch BIGINT NULL,
   end_epoch BIGINT NULL,
   board_count INT UNSIGNED NULL,

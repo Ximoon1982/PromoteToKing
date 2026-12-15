@@ -6,6 +6,8 @@ namespace P2K\Green;
 use PDO;
 use RuntimeException;
 
+require_once __DIR__.'/RegistrationRoster.php';
+
 final class GreenRepository
 {
     public PDO $core;
@@ -25,7 +27,7 @@ final class GreenRepository
             'index_time_class','index_result','club_verified','verified_club_slug',
             'club_side','scoring_eligible','exclusion_reason','trusted_legacy',
             'fact_source','max_rating','max_rating_state',
-            'min_rating','min_team_players','max_team_players','registration_locked',
+            'min_rating','min_team_players','max_team_players','registration_locked','registration_roster_hash',
         ],
         'p2k_g_state'=>[
             'public_read_target','migration_phase','gab_status','gab_phase',
@@ -175,7 +177,8 @@ final class GreenRepository
             'min_rating'=>"SMALLINT UNSIGNED NULL AFTER max_rating_state",
             'min_team_players'=>"SMALLINT UNSIGNED NULL AFTER min_rating",
             'max_team_players'=>"SMALLINT UNSIGNED NULL AFTER min_team_players",
-            'registration_locked'=>"TINYINT(1) NULL AFTER max_team_players"
+            'registration_locked'=>"TINYINT(1) NULL AFTER max_team_players",
+            'registration_roster_hash'=>"CHAR(64) NULL AFTER registration_locked"
         ];
         foreach($columns as $name=>$definition){
             if(!$this->columnExists('p2k_g_matches',$name))$this->core->exec('ALTER TABLE p2k_g_matches ADD COLUMN '.$name.' '.$definition);
@@ -1251,11 +1254,12 @@ final class GreenRepository
             $exclusion=$old['exclusion_reason']??null;
         }
 
-        $q=$this->core->prepare('UPDATE p2k_g_matches SET updated_at=IF(NOT (payload_hash <=> ?),UTC_TIMESTAMP(),updated_at),web_url=?,name=?,opponent_name=?,opponent_url=?,status=?,club_verified=1,verified_club_slug=?,club_side=?,scoring_eligible=?,exclusion_reason=?,fact_source=?,rules=?,time_class=?,time_control=?,max_rating=?,max_rating_state=?,min_rating=?,min_team_players=?,max_team_players=?,registration_locked=?,start_epoch=?,end_epoch=CASE WHEN trusted_legacy=1 THEN end_epoch ELSE ? END,board_count=?,p2k_score=?,opponent_score=?,result=?,competition_points=?,is_void=?,payload_hash=?,last_http_status=?,last_observed_at=UTC_TIMESTAMP(),last_verified_at=UTC_TIMESTAMP(),retry_after=NULL WHERE match_id=?');
+        $q=$this->core->prepare('UPDATE p2k_g_matches SET updated_at=IF(NOT (payload_hash <=> ?),UTC_TIMESTAMP(),updated_at),web_url=?,name=?,opponent_name=?,opponent_url=?,status=?,club_verified=1,verified_club_slug=?,club_side=?,scoring_eligible=?,exclusion_reason=?,fact_source=?,rules=?,time_class=?,time_control=?,max_rating=?,max_rating_state=?,min_rating=?,min_team_players=?,max_team_players=?,registration_locked=?,registration_roster_hash=NULL,start_epoch=?,end_epoch=CASE WHEN trusted_legacy=1 THEN end_epoch ELSE ? END,board_count=?,p2k_score=?,opponent_score=?,result=?,competition_points=?,is_void=?,payload_hash=?,last_http_status=?,last_observed_at=UTC_TIMESTAMP(),last_verified_at=UTC_TIMESTAMP(),retry_after=NULL WHERE match_id=?');
         $q->execute([$hash,(string)($payload['url']??''),(string)($payload['name']??''),(string)($opp['name']??''),(string)($opp['url']??$opp['@id']??''),$status,$this->clubSlug,'team_'.$clubIdx,$eligible?1:0,$exclusion,$trusted?'trusted_legacy_csv':'api',(string)($settings['rules']??''),$timeClass,(string)($settings['time_control']??$settings['time_per_move']??''),$maxRating,$maxRatingState,$minRating,$minPlayers,$maxPlayers,$registrationLocked,is_numeric($payload['start_time']??null)?(int)$payload['start_time']:null,is_numeric($payload['end_time']??null)?(int)$payload['end_time']:null,$boards?:null,$score,$oppScore,$result,$points,$void?1:0,$hash,$httpStatus,$id]);
 
+        $registrationEligible=$timeClass==='daily'&&!$void&&$status==='registered'&&!$historical&&!$trusted;
         $boardEligible=$timeClass==='daily'&&!$void&&in_array($status,['registered','in_progress','finished'],true)&&$boards>0;
-        if(!$boardEligible){
+        if(!$boardEligible&&!$registrationEligible){
             $this->purgeMatchDerivedData($id);$this->releaseMatchClaim($id);
             return ['status'=>$status,'changed'=>$changed,'boards'=>$boards,'void'=>$void,'points'=>$points,'time_class'=>$timeClass,'scoring_eligible'=>$eligible,'trusted_legacy'=>$trusted];
         }
@@ -1267,7 +1271,7 @@ final class GreenRepository
             $this->core->prepare('DELETE FROM p2k_g_point_events WHERE match_id=? AND board_no>?')->execute([$id,$boards]);
             $this->core->prepare('DELETE FROM p2k_g_games WHERE match_id=? AND board_no>?')->execute([$id,$boards]);
             $this->core->prepare('DELETE FROM p2k_g_boards WHERE match_id=? AND board_no>?')->execute([$id,$boards]);
-            $this->core->prepare('DELETE FROM p2k_g_match_players WHERE match_id=? AND board_no>?')->execute([$id,$boards]);
+            if(!$registrationEligible)$this->core->prepare('DELETE FROM p2k_g_match_players WHERE match_id=? AND (board_no IS NULL OR board_no>?)')->execute([$id,$boards]);
         }
 
         $clubPlayers=is_array($club['players']??null)?$club['players']:[];$oppPlayers=is_array($opp['players']??null)?$opp['players']:[];$byBoard=[];
@@ -1277,7 +1281,25 @@ final class GreenRepository
         // longer present on a side before upserting the latest snapshot. Games/point
         // events remain untouched historical evidence. If Chess.com returns an empty
         // side, preserve the prior snapshot defensively rather than deleting it.
-        foreach([[1,$clubPlayers],[0,$oppPlayers]] as $pair){$isP2k=$pair[0];$players=$pair[1];$currentKeys=[];foreach($players as $p){if(!is_array($p))continue;$u=trim((string)($p['username']??''));if($u!=='')$currentKeys[strtolower($u)]=true;}if($currentKeys&&!$historical){$marks=implode(',',array_fill(0,count($currentKeys),'?'));$args=array_merge([$id,$isP2k],array_keys($currentKeys));$this->core->prepare("DELETE FROM p2k_g_match_players WHERE match_id=? AND is_p2k=? AND username_key NOT IN ({$marks})")->execute($args);}foreach($players as $idx=>$p){if(!is_array($p))continue;$u=trim((string)($p['username']??''));if($u==='')continue;$k=strtolower($u);$url=trim((string)($p['board']??''));$b=$idx+1;if($url!==''&&preg_match('/\/(\d+)\/?$/',$url,$mm))$b=(int)$mm[1];if($b<1||$b>$boards)continue;$hint=hash('sha256',json_encode([$p['played_as_white']??null,$p['played_as_black']??null,$p['rating']??$p['start_rating']??null,$p['status']??null,$p['result']??null],JSON_UNESCAPED_SLASHES));$this->core->prepare('INSERT INTO p2k_g_match_players(match_id,username_key,username,is_p2k,board_no,board_url,played_as_white,played_as_black,start_rating,hint_hash,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE username=VALUES(username),is_p2k=VALUES(is_p2k),board_no=VALUES(board_no),board_url=VALUES(board_url),played_as_white=VALUES(played_as_white),played_as_black=VALUES(played_as_black),start_rating=VALUES(start_rating),hint_hash=VALUES(hint_hash),updated_at=UTC_TIMESTAMP()')->execute([$id,$k,$u,$isP2k,$b,$url?:null,$p['played_as_white']??null,$p['played_as_black']??null,is_numeric($p['rating']??$p['start_rating']??null)?(int)($p['rating']??$p['start_rating']):null,$hint]);if($isP2k){$this->core->prepare('INSERT INTO p2k_g_players(username,username_key,current_member,created_at,updated_at) VALUES(?,?,0,UTC_TIMESTAMP(),UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE username=VALUES(username),updated_at=UTC_TIMESTAMP()')->execute([$u,$k]);}}}
+        if($registrationEligible){
+            $roster=RegistrationRoster::observe($club,$opp,$boards);
+            if($roster!==null){
+                // Reconcile both complete sides, including explicitly empty sides. A missing
+                // or malformed side preserves prior rows but cannot attest completeness.
+                $names=array_column($roster,'username_key');
+                if(!$names)$this->core->prepare('DELETE FROM p2k_g_match_players WHERE match_id=?')->execute([$id]);
+                else $this->core->prepare('DELETE FROM p2k_g_match_players WHERE match_id=? AND username_key NOT IN ('.implode(',',array_fill(0,count($names),'?')).')')->execute(array_merge([$id],$names));
+                $upsert=$this->core->prepare('INSERT INTO p2k_g_match_players(match_id,username_key,username,is_p2k,board_no,board_url,played_as_white,played_as_black,start_rating,hint_hash,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE username=VALUES(username),is_p2k=VALUES(is_p2k),board_no=VALUES(board_no),board_url=VALUES(board_url),played_as_white=VALUES(played_as_white),played_as_black=VALUES(played_as_black),start_rating=VALUES(start_rating),hint_hash=VALUES(hint_hash),updated_at=UTC_TIMESTAMP()');
+                $player=$this->core->prepare('INSERT INTO p2k_g_players(username,username_key,current_member,created_at,updated_at) VALUES(?,?,0,UTC_TIMESTAMP(),UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE username=VALUES(username),updated_at=UTC_TIMESTAMP()');
+                foreach($roster as $r){
+                    $upsert->execute([$id,$r['username_key'],$r['username'],$r['is_p2k'],$r['board_no'],$r['board_url'],$r['played_as_white'],$r['played_as_black'],$r['start_rating'],$r['hint_hash']]);
+                    if($r['is_p2k'])$player->execute([$r['username'],$r['username_key']]);
+                }
+                // Reset above before changing rows; attest only after both sides succeed.
+                // Reader checks the stored rows against the source signature, not just counts.
+                $this->core->prepare("UPDATE p2k_g_matches SET registration_roster_hash=?,updated_at=updated_at WHERE match_id=? AND status='registered' AND payload_hash=?")->execute([RegistrationRoster::signature($roster),$id,$hash]);
+            }
+        }else foreach([[1,$clubPlayers],[0,$oppPlayers]] as $pair){$isP2k=$pair[0];$players=$pair[1];$currentKeys=[];foreach($players as $p){if(!is_array($p))continue;$u=trim((string)($p['username']??''));if($u!=='')$currentKeys[strtolower($u)]=true;}if($currentKeys&&!$historical){$marks=implode(',',array_fill(0,count($currentKeys),'?'));$args=array_merge([$id,$isP2k],array_keys($currentKeys));$this->core->prepare("DELETE FROM p2k_g_match_players WHERE match_id=? AND is_p2k=? AND username_key NOT IN ({$marks})")->execute($args);}foreach($players as $idx=>$p){if(!is_array($p))continue;$u=trim((string)($p['username']??''));if($u==='')continue;$k=strtolower($u);$url=trim((string)($p['board']??''));$b=$idx+1;if($url!==''&&preg_match('/\/(\d+)\/?$/',$url,$mm))$b=(int)$mm[1];if($b<1||$b>$boards)continue;$hint=hash('sha256',json_encode([$p['played_as_white']??null,$p['played_as_black']??null,$p['rating']??$p['start_rating']??null,$p['status']??null,$p['result']??null],JSON_UNESCAPED_SLASHES));$this->core->prepare('INSERT INTO p2k_g_match_players(match_id,username_key,username,is_p2k,board_no,board_url,played_as_white,played_as_black,start_rating,hint_hash,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE username=VALUES(username),is_p2k=VALUES(is_p2k),board_no=VALUES(board_no),board_url=VALUES(board_url),played_as_white=VALUES(played_as_white),played_as_black=VALUES(played_as_black),start_rating=VALUES(start_rating),hint_hash=VALUES(hint_hash),updated_at=UTC_TIMESTAMP()')->execute([$id,$k,$u,$isP2k,$b,$url?:null,$p['played_as_white']??null,$p['played_as_black']??null,is_numeric($p['rating']??$p['start_rating']??null)?(int)($p['rating']??$p['start_rating']):null,$hint]);if($isP2k){$this->core->prepare('INSERT INTO p2k_g_players(username,username_key,current_member,created_at,updated_at) VALUES(?,?,0,UTC_TIMESTAMP(),UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE username=VALUES(username),updated_at=UTC_TIMESTAMP()')->execute([$u,$k]);}}}
         foreach([['p2k',$clubPlayers],['opp',$oppPlayers]] as $pair){$side=$pair[0];$players=$pair[1];foreach($players as $idx=>$p){if(!is_array($p))continue;$url=trim((string)($p['board']??''));$b=$idx+1;if($url!==''&&preg_match('/\/(\d+)\/?$/',$url,$mm))$b=(int)$mm[1];if($b<1||$b>$boards)continue;$byBoard[$b][$side]=$p;$byBoard[$b]['url']=$url?:('https://api.chess.com/pub/match/'.$id.'/'.$b);}}
         for($b=1;$b<=$boards;$b++){$a=$byBoard[$b]['p2k']??[];$o=$byBoard[$b]['opp']??[];$url=(string)($byBoard[$b]['url']??('https://api.chess.com/pub/match/'.$id.'/'.$b));$hint=hash('sha256',json_encode([$a['played_as_white']??null,$a['played_as_black']??null,$a['status']??null,$a['result']??null,$o['played_as_white']??null,$o['played_as_black']??null,$o['status']??null,$o['result']??null],JSON_UNESCAPED_SLASHES));$existing=$this->core->prepare('SELECT hint_hash,state,finished_game_count FROM p2k_g_boards WHERE match_id=? AND board_no=?');$existing->execute([$id,$b]);$oldBoard=$existing->fetch();$oldHint=is_array($oldBoard)?($oldBoard['hint_hash']??null):false;$terminal=is_array($oldBoard)&&strtolower((string)($oldBoard['state']??''))==='finished'&&(int)($oldBoard['finished_game_count']??0)>=2;$needs=$terminal?0:(($oldHint===false||$oldHint!==$hint)?1:0);$this->core->prepare("INSERT INTO p2k_g_boards(match_id,board_no,board_url,state,hint_hash,needs_refresh,updated_at) VALUES(?,?,?,'unknown',?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE updated_at=IF(NOT (board_url <=> VALUES(board_url)) OR NOT (hint_hash <=> VALUES(hint_hash)),UTC_TIMESTAMP(),updated_at),board_url=VALUES(board_url),hint_hash=VALUES(hint_hash),needs_refresh=GREATEST(needs_refresh,VALUES(needs_refresh))")->execute([$id,$b,$url,$hint,$needs]);}
         // GICL: when the parent match crosses into finished, incomplete boards get one

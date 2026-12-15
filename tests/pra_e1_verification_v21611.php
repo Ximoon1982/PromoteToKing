@@ -10,13 +10,13 @@ function removeE(string $p):void{if(is_dir($p)){foreach(array_diff(scandir($p),[
 $before=M::odds([1500],[1500],1);checkE(abs($before-0.3125)<1e-12,'four trial win probability');
 checkE(M::odds(array_fill(0,65,1500),array_fill(0,65,1500),65)===null,'bounded probability');
 $lim=['minRating'=>0,'maxRating'=>0,'minimumPlayers'=>1,'maximumPlayers'=>1];$need=['priority'=>true,'below'=>false,'fitMode'=>'none','projectedOpponent'=>0];
-$projection=M::project(['oursRatings'=>[1500],'opponentRatings'=>[1500]],$lim,1800,$need);checkE(abs($projection['before']-.3125)<1e-12&&$projection['after']>$projection['before']+.05,'actual candidate projection');
-checkE(M::project(['oursRatings'=>[1500],'opponentRatings'=>[1500]],$lim,1800,array_replace($need,['fitMode'=>'portfolio']))===null,'no hypothetical portfolio odds');
-checkE(str_contains(M::describe(['reason'=>'Lineup improvement','winOdds'=>['before'=>.42,'after'=>.51]]),'42% to 51%'),'true odds delta');
+$projection=M::project(['rosterComplete'=>true,'oursRatings'=>[1500],'opponentRatings'=>[1500]],$lim,1800,$need);checkE(abs($projection['before']-.3125)<1e-12&&$projection['after']>$projection['before']+.05,'actual candidate projection');
+checkE(M::project(['rosterComplete'=>true,'oursRatings'=>[1500],'opponentRatings'=>[1500]],$lim,1800,array_replace($need,['fitMode'=>'portfolio']))===null,'no hypothetical portfolio odds');
+checkE(str_contains(M::describe(['reason'=>'Lineup improvement','winOdds'=>['before'=>.42,'after'=>.51,'evidence'=>'complete-registration-v1']]),'42% to 51%'),'true odds delta');
 checkE(!str_contains(M::describe(['reason'=>'Lineup improvement · projected score share +9.6 pp']),'%'),'historic score share not probability');
-checkE(!str_contains(M::describe(['winOdds'=>['before'=>.40,'after'=>.45]]),'%'),'strict threshold');
+checkE(!str_contains(M::describe(['winOdds'=>['before'=>.40,'after'=>.45,'evidence'=>'complete-registration-v1']]),'%'),'strict threshold');
 checkE(str_contains(M::describe(['reason'=>'Minimum lineup shortage','winOdds'=>['before'=>.1,'after'=>.9]]),'minimum'),'minimum precedence');
-$m=['matchId'=>'900','name'=>'Match','reason'=>'Lineup improvement','winOdds'=>['before'=>.42,'after'=>.51]];
+$m=['matchId'=>'900','name'=>'Match','reason'=>'Lineup improvement','winOdds'=>['before'=>.42,'after'=>.51,'evidence'=>'complete-registration-v1']];
 $r=\P2K\EmailAlerts\MessageRenderer::render('daily','alpha',[$m]);
 foreach(['html','text'] as $k)checkE(str_contains($r[$k],'42% to 51%')&&str_contains($r[$k],'https://www.promotetoking.org/'),'member-facing output and footer');
 $cfg=['host'=>'smtp.example.invalid','port'=>465,'security'=>'tls','username'=>'sender@example.invalid','password'=>'fake-fixture-only','from'=>'sender@example.invalid','verification_enabled'=>true];

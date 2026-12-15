@@ -72,6 +72,7 @@ try{
  mustC($ledger->plan($critical,(int)$first['id'])['record_key']===$first['record_key']&&$ledger->plan($due,(int)$first['id'])===null,'PRA-D run-bound preview lookup');
  mustC(!str_contains(json_encode($diagnostics),'secret@example.invalid'),'PRA-D diagnostic privacy');
  $db->exec("UPDATE p2k_g_matches SET registration_locked=1 WHERE match_id=205; INSERT INTO p2k_g_match_players VALUES(201,'gamma',1,1748)");
+ $attest(201); // Simulate a successful acquisition of the changed registration roster.
  $ledger->approve($critical,'admin',$now);
  $finish($planner,$critical,$now);
  $counts=$ledger->counts($critical);

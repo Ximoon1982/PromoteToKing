@@ -1,0 +1,38 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert'),{execFileSync}=require('child_process');
+vm.runInThisContext(fs.readFileSync('assets/js/shared/match-lineup-model.js','utf8'));
+const model=globalThis.P2K_MATCH_LINEUP_MODEL;
+const ours=[1754,1670,1548,1485,1400,1277,1213,1100,1023,787];
+// Deliberately unsorted registration payload: extra registrants include four stronger opponents.
+const other=[816,1000,1050,1218,1240,1310,1391,1430,1489,1500,1540,1580,1650,1700];
+const team=(ratings,prefix)=>({players:ratings.map((rating,i)=>({username:prefix+i,rating}))});
+const payload={ours:team(ours,'p'),other:team(other,'q'),boards:10,limits:{minRating:0,maxRating:1800,minimumPlayers:1,maximumPlayers:0},candidate:1748};
+const code=String.raw`require 'server/team-points-green/src/RegistrationRoster.php';require 'server/emailalerts/src/MemberReason.php';
+use P2K\Green\RegistrationRoster as R;use P2K\EmailAlerts\MemberReason as M;
+$f=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
+function chk($v,$msg){if(!$v)throw new RuntimeException($msg);}
+$r=R::observe($f['ours'],$f['other'],$f['boards']);chk(count($r)===24,'all registrants');
+chk(count(array_filter($r,fn($p)=>$p['board_no']===null))===4,'unpaired players retained without physical board');
+$z=R::observe($f['ours'],$f['other'],0);chk(count($z)===24&&count(array_filter($z,fn($p)=>$p['board_no']===null))===24,'zero boards retain full roster');
+chk(R::observe($f['ours'],[],10)===null,'missing side cannot be attested');
+chk(R::observe(['players'=>[]],['players'=>[]],0)===[],'explicit empty sides');
+chk(R::observe(['players'=>[$f['ours']['players'][0]]],['players'=>[$f['ours']['players'][0]]],1)===null,'duplicate across sides');
+chk(R::signature($r)===R::signature(array_reverse($r)),'order-independent evidence');
+$truncated=array_values(array_filter($r,fn($p)=>$p['board_no']!==null));chk(R::signature($r)!==R::signature($truncated),'truncation detected');
+$t=$r;$t[0]['start_rating']++;chk(R::signature($t)!==R::signature($r),'rating change detected');
+$extract=fn($r,$side)=>array_values(array_map(fn($p)=>$p['start_rating'],array_filter($r,fn($p)=>$p['is_p2k']===$side)));
+$need=['priority'=>true,'below'=>false,'fitMode'=>'direct','projectedOpponent'=>0];
+$d=['rosterComplete'=>true,'oursRatings'=>$extract($r,1),'opponentRatings'=>$extract($r,0)];
+$project=M::project($d,$f['limits'],$f['candidate'],$need);
+chk(M::project(array_replace($d,['rosterComplete'=>false]),$f['limits'],$f['candidate'],$need)===null,'unverified roster cannot produce numerical odds');
+chk(!str_contains(M::describe(['reason'=>'Lineup improvement','winOdds'=>['before'=>.36,'after'=>.88]]),'%'),'historic odds suppressed');
+$old=M::project(array_replace($d,['opponentRatings'=>$extract($truncated,0)]),$f['limits'],$f['candidate'],$need);
+echo json_encode(['full'=>$project,'truncated'=>$old,'counts'=>[count($d['oursRatings']),count($d['opponentRatings'])]],JSON_THROW_ON_ERROR);`;
+const result=JSON.parse(execFileSync('php',['-r',code],{input:JSON.stringify(payload),encoding:'utf8'}));
+const bounds={minimum:0,maximum:1800},before=model.pairedLineup(payload.ours,payload.other,bounds,Infinity);
+const after=model.pairedLineup(team([...ours,payload.candidate],'p'),payload.other,bounds,Infinity);
+assert.equal(before.boardCount,10);assert.equal(after.boardCount,11);assert.deepEqual(result.counts,[10,14]);
+assert(Math.abs(result.full.before-before.probabilities.p2kWin)<1e-12);
+assert(Math.abs(result.full.after-after.probabilities.p2kWin)<1e-12);
+assert(result.truncated.before>result.full.before,'truncation inflates this synthetic baseline');
+console.log('PASS actual PHP roster + Open Analyzer JS parity, 10 vs 14, zero boards, missing/duplicate side, fingerprint, historic odds suppression');
+console.log(JSON.stringify({synthetic:true,fullBefore:result.full.before,fullAfter:result.full.after,truncatedBefore:result.truncated.before},null,2));

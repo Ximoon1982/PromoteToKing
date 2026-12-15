@@ -23,7 +23,7 @@ final class MemberReason
     }
     public static function project(array $d,array $limits,float $rating,array $need):?array
     {
-        if(!$need['priority']||$need['below']||$need['fitMode']==='portfolio'||$need['projectedOpponent']>0||$rating<=0)return null;
+        if(empty($d['rosterComplete'])||!$need['priority']||$need['below']||$need['fitMode']==='portfolio'||$need['projectedOpponent']>0||$rating<=0)return null;
         $filter=static function(array $ratings)use($limits):array{
             $out=array_values(array_filter($ratings,static fn($r)=>is_numeric($r)&&is_finite((float)$r)&&$r>0&&$r>=$limits['minRating']&&(!$limits['maxRating']||$r<=$limits['maxRating'])));
             rsort($out,SORT_NUMERIC);return $out;
@@ -31,13 +31,13 @@ final class MemberReason
         $ours=$filter($d['oursRatings']??[]);$other=$filter($d['opponentRatings']??[]);$max=$limits['maximumPlayers']?:PHP_INT_MAX;
         if(min(count($ours),count($other),$max)<$limits['minimumPlayers'])return null;
         $before=self::odds($ours,$other,$max);$ours[]=$rating;rsort($ours,SORT_NUMERIC);$after=self::odds($ours,$other,$max);
-        return $before===null||$after===null?null:['before'=>$before,'after'=>$after];
+        return $before===null||$after===null?null:['before'=>$before,'after'=>$after,'evidence'=>'complete-registration-v1'];
     }
     public static function describe(array $m):string
     {
         $reason=(string)($m['reason']??'');$odds=$m['winOdds']??null;
         if(str_starts_with($reason,'Minimum lineup shortage'))return 'Help us reach the minimum number of players.';
-        if(is_array($odds)&&is_numeric($odds['before']??null)&&is_numeric($odds['after']??null)){
+        if(is_array($odds)&&($odds['evidence']??null)==='complete-registration-v1'&&is_numeric($odds['before']??null)&&is_numeric($odds['after']??null)){
             $a=(float)$odds['before'];$b=(float)$odds['after'];
             if($a>=0&&$b<=1&&$b-$a>0.050000000001){
                 $x=(int)round($a*100);$y=(int)round($b*100);

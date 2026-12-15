@@ -4,6 +4,8 @@ namespace P2K\Widgets;
 
 use PDO;
 require_once __DIR__.'/RecruitmentNeed.php';
+require_once dirname(__DIR__,2).'/team-points-green/src/RegistrationRoster.php';
+use P2K\Green\RegistrationRoster;
 
 /**
  * DB-only Recruitment Radar. Green's existing CRON owns ALL Chess.com traffic.
@@ -62,15 +64,20 @@ final class RecruitmentRadarGreenReadService
         $extras=',m.min_rating,m.min_team_players,m.max_team_players,m.registration_locked';
         $suffix=' FROM p2k_g_matches m WHERE '.$whereSql.' ORDER BY m.start_epoch ASC,m.match_id ASC';
         try{
-            $q=$core->prepare($base.$extras.$suffix);$q->execute($args);
+            $q=$core->prepare($base.$extras.',m.registration_roster_hash'.$suffix);$q->execute($args);
         }catch(\PDOException $exception){
             // During same-version Release Control preview, the periodic Green worker
             // may not yet have applied the additive columns. Keep the public widget
             // read-only and visibly partial until the next schema convergence.
             if(!preg_match('/unknown column|no such column/i',$exception->getMessage()))throw $exception;
-            $q=$core->prepare($base.',NULL AS min_rating,NULL AS min_team_players,
-               NULL AS max_team_players,NULL AS registration_locked'.$suffix);
-            $q->execute($args);
+            try{
+                $q=$core->prepare($base.$extras.',NULL AS registration_roster_hash'.$suffix);$q->execute($args);
+            }catch(\PDOException $legacy){
+                if(!preg_match('/unknown column|no such column/i',$legacy->getMessage()))throw $legacy;
+                $q=$core->prepare($base.',NULL AS min_rating,NULL AS min_team_players,
+                   NULL AS max_team_players,NULL AS registration_locked,NULL AS registration_roster_hash'.$suffix);
+                $q->execute($args);
+            }
         }
         return $q->fetchAll(PDO::FETCH_ASSOC)?:[];
     }
@@ -150,7 +157,8 @@ final class RecruitmentRadarGreenReadService
                 'oursRatings'=>[],'opponentRatings'=>[],
                 'alreadyRegistered'=>false,
                 'rosterComplete'=>false,
-                '_boardCount'=>(int)($m['board_count']??0),
+                '_rosterHash'=>$m['registration_roster_hash']??null,
+                '_rosterRows'=>[],
             ];
         }
         foreach(array_chunk($rawIds,200) as $ids){
@@ -160,6 +168,7 @@ final class RecruitmentRadarGreenReadService
             $q->execute($ids);
             foreach($q->fetchAll(PDO::FETCH_ASSOC)?:[] as $row){
                 $id=(int)$row['match_id'];if(!isset($details[$id]))continue;
+                $details[$id]['_rosterRows'][]=$row;
                 $ours=(int)$row['is_p2k']===1;
                 if($ours){
                     $details[$id]['oursCount']++;
@@ -175,12 +184,14 @@ final class RecruitmentRadarGreenReadService
             }
         }
         foreach($details as &$d){
-            // Registered-match with no stored roster despite allocated boards is
-            // incomplete, not a verified zero-player deficit.
-            $d['rosterComplete']=$d['oursCount']+$d['opponentCount']>0||$d['_boardCount']===0;
+            // Older snapshots and partial acquisitions are not evidence of a complete
+            // registration roster. Explicitly observed empty sides are valid evidence.
+            $hash=$d['_rosterHash'];
+            $d['rosterComplete']=is_string($hash)&&preg_match('/^[a-f0-9]{64}$/D',$hash)===1
+                &&hash_equals($hash,RegistrationRoster::signature($d['_rosterRows']));
             if(!$d['rosterComplete'])$d['verified']=false;
             if(!$d['verified'])$d['reason']='green_match_snapshot_unavailable';
-            unset($d['_boardCount']);
+            unset($d['_rosterHash'],$d['_rosterRows']);
         }
         unset($d);
         return ['ok'=>true,'source'=>'Green synchronized DB','matches'=>$matches,

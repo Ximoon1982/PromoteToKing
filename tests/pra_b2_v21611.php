@@ -56,12 +56,18 @@ CREATE TABLE p2k_g_player_aliases(chess_player_id TEXT,username_key TEXT,first_s
 CREATE TABLE p2k_g_identity_map(username_key TEXT,chess_player_id TEXT,trusted INT);
 CREATE TABLE p2k_g_state(club_slug TEXT,last_roster_fetch TEXT,gffl_enabled INT,gffl_target_freshness_seconds INT);
 CREATE TABLE p2k_g_matches(match_id INT,web_url TEXT,name TEXT,opponent_name TEXT,opponent_url TEXT,start_epoch INT,rules TEXT,time_control TEXT,max_rating INT,max_rating_state TEXT,last_verified_at TEXT,board_count INT,min_rating INT,min_team_players INT,max_team_players INT,registration_locked INT,club_verified INT,verified_club_slug TEXT,is_void INT,time_class TEXT,index_time_class TEXT,status TEXT,index_bucket TEXT);
-CREATE TABLE p2k_g_match_players(match_id INT,username_key TEXT,is_p2k INT,start_rating INT);");
+CREATE TABLE p2k_g_match_players(match_id INT,username_key TEXT,is_p2k INT,start_rating INT);
+ALTER TABLE p2k_g_matches ADD COLUMN registration_roster_hash TEXT;");
 $stamp=gmdate('Y-m-d H:i:s',$now);
 $db->prepare("INSERT INTO p2k_g_players VALUES('123','alpha','Alpha',1,'basic',1750,1800,?)")->execute([$stamp]);
 $db->exec("INSERT INTO p2k_g_player_aliases VALUES('123','alpha','2020-01-01 00:00:00'),('123','oldalpha','2020-01-01 00:00:00')");
 $db->prepare("INSERT INTO p2k_g_state VALUES('promote-to-king',?,1,1200)")->execute([$stamp]);
-$put=static function(int $id,array $over=[],array $ours=[['p1',1400]],array $other=[['q1',1600],['q2',1500]])use($db,$now,$stamp){
+// Attest the complete synthetic upstream roster just as a successful Green acquisition does.
+$attest=static function(int $id)use($db):void{
+ $q=$db->prepare('SELECT username_key,is_p2k,start_rating FROM p2k_g_match_players WHERE match_id=?');$q->execute([$id]);
+ $db->prepare('UPDATE p2k_g_matches SET registration_roster_hash=? WHERE match_id=?')->execute([\P2K\Green\RegistrationRoster::signature($q->fetchAll(PDO::FETCH_ASSOC)),$id]);
+};
+$put=static function(int $id,array $over=[],array $ours=[['p1',1400]],array $other=[['q1',1600],['q2',1500]])use($db,$now,$stamp,$attest){
  $v=array_replace(['match_id'=>$id,'web_url'=>'https://www.chess.com/club/matches/'.$id,'name'=>'TCMAC fixture '.$id,'opponent_name'=>'Opponent '.$id,'opponent_url'=>'','start_epoch'=>$now+3600+$id,
  'rules'=>'chess','time_control'=>'1/259200','max_rating'=>null,'max_rating_state'=>'open','last_verified_at'=>$stamp,'board_count'=>2,'min_rating'=>0,'min_team_players'=>0,'max_team_players'=>0,
  'registration_locked'=>0,'club_verified'=>1,'verified_club_slug'=>'promote-to-king','is_void'=>0,'time_class'=>'daily','index_time_class'=>'daily','status'=>'registered','index_bucket'=>'registered'],$over);
@@ -69,6 +75,7 @@ $put=static function(int $id,array $over=[],array $ours=[['p1',1400]],array $oth
  $q=$db->prepare('INSERT INTO p2k_g_match_players VALUES(?,?,?,?)');
  foreach($ours as [$name,$rating])$q->execute([$id,$name,1,$rating]);
  foreach($other as [$name,$rating])$q->execute([$id,$name,0,$rating]);
+ $attest($id);
 };
 $put(101); // confirmed omitted optional settings
 $put(102,['min_team_players'=>null,'max_team_players'=>null]);
@@ -109,6 +116,15 @@ $priority=[];foreach($public['details'] as $detail){
 $fromDiag=[];foreach($diag as $id=>$item)if($item['radarPriority'])$fromDiag[]=$id;
 sort($priority);sort($fromDiag);
 mustB2($priority===$fromDiag&&count($priority)===$run['counts']['radar_priority'],'exact public Radar priority parity on same snapshot');
+// A legacy/unattested or subsequently damaged roster cannot support recruitment.
+$db->exec("UPDATE p2k_g_matches SET registration_roster_hash=NULL WHERE match_id=101");
+$read=static function()use($db,$now){$details=Radar::privateCatalog($db,Registry::CLUB,$now)['details'];return array_column($details,null,'matchId')[101];};
+mustB2(!$read()['rosterComplete']&&!$read()['verified'],'legacy snapshot is not attested');
+$attest(101);mustB2($read()['rosterComplete']&&$read()['verified'],'fresh complete snapshot attested');
+$db->exec("UPDATE p2k_g_match_players SET start_rating=1601 WHERE match_id=101 AND username_key='q1'");
+mustB2(!$read()['rosterComplete']&&!$read()['verified'],'mismatching stored rating fails closed');
+$db->exec("UPDATE p2k_g_match_players SET start_rating=1600 WHERE match_id=101 AND username_key='q1'");
+mustB2($read()['rosterComplete'],'restored exact source data verifies');
 $c=$run['counts'];
 mustB2($c['total']===$c['qualifying']+$c['provisional']+$c['withheld']+$c['excluded'],'exclusive totals');
 mustB2($c['qualifying']===4&&$c['provisional']===3&&$c['withheld']===2&&$c['excluded']===8,'expected mixed-case accounting');
