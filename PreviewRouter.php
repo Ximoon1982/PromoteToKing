@@ -58,6 +58,7 @@ function p2k_preview_relative_path(string $pathPart): string
 {
     $decoded = rawurldecode($pathPart);
     $relative = ltrim($decoded, '/');
+    if ($relative === 'emailalerts' || $relative === 'emailalerts/') return 'api/emailalerts/index.php';
     if ($relative === '') $relative = 'index.html';
     if (str_ends_with($relative, '/')) {
         $relative .= $relative === 'TGP/MatchAnalyzer/' || preg_match('~^api/[^/]+/$~D', $relative) ? 'index.php' : 'index.html';

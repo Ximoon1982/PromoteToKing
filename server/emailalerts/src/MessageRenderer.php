@@ -6,7 +6,7 @@ require_once __DIR__.'/MemberReason.php';
 /** Pure message content; no address, network, token issuance, queue or transport access. */
 final class MessageRenderer
 {
-    public const MANAGE='https://www.promotetoking.org/api/emailalerts/';
+    public const MANAGE='https://www.promotetoking.org/emailalerts/';
     public const LOGO='https://www.promotetoking.org/assets/images/p2k-logo.jpg';
     private static function h(string $s):string{return htmlspecialchars($s,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
     public static function logo(string $url):string
@@ -32,7 +32,7 @@ final class MessageRenderer
     {
         $title=match($kind){'daily'=>'Your daily recruitment digest','weekly'=>'Your weekly recruitment digest','critical'=>'Critical match call',default=>throw new \InvalidArgumentException('Unknown message type.')};
         if(!$matches)throw new \InvalidArgumentException('No qualifying matches to render.');
-        if($unsubscribe!==null&&!preg_match('~^https://www\.promotetoking\.org/api/emailalerts/\?unsubscribe=1#unsubscribe=[a-f0-9]{64}$~D',$unsubscribe))throw new \InvalidArgumentException('Invalid unsubscribe link.');
+        if($unsubscribe!==null&&!preg_match('~^https://www\.promotetoking\.org/(?:api/)?emailalerts/\?unsubscribe=1#unsubscribe=[a-f0-9]{64}$~D',$unsubscribe))throw new \InvalidArgumentException('Invalid unsubscribe link.');
         $subject='Promote to King — '.$title;
         $intro=$kind==='critical'?'Your club needs your help in the following selected matches.':'Here are the upcoming matches where your participation could make a difference.';
         $e=[self::class,'h'];

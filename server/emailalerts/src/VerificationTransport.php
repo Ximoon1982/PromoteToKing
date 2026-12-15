@@ -39,7 +39,7 @@ final class VerificationTransport
     public static function message(string $username,string $token):array
     {
         if(!preg_match('/^[a-f0-9]{64}$/D',$token))throw new RuntimeException('Invalid verification code.');
-        $url='https://www.promotetoking.org/api/emailalerts/?verify=1#verify='.$token;
+        $url='https://www.promotetoking.org/emailalerts/?verify=1#verify='.$token;
         $text="Hello {$username}!\n\nYou requested email verification for Promote to King recruitment alerts.\nOpen this link to verify your address. If needed, sign in with Chess.com to complete verification:\n{$url}\n\nIf needed, paste this code on the subscription page:\n{$token}\n\nThe code expires in 24 hours and can be used once. If you did not request this, ignore this message. No recruitment emails are enabled yet.\n";
         $html='<html><body style="font:16px Arial,sans-serif;color:#142437"><h1>Promote to King</h1><p>Hello '.htmlspecialchars($username,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'!</p><p>You requested email verification for recruitment alerts. Open the link to verify your address. If needed, sign in with Chess.com to complete verification.</p><p><a href="'.$url.'">Verify email address</a></p><p>If needed, paste this code on the subscription page:</p><p style="word-break:break-all">'.$token.'</p><p>The code expires in 24 hours and can be used once. If you did not request this, ignore this message. No recruitment emails are enabled yet.</p></body></html>';
         return ['subject'=>'Promote to King — verify your email address','text'=>$text,'html'=>$html];

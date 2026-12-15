@@ -45,3 +45,17 @@ details summary{cursor:pointer;font-weight:650;color:var(--accent)}
 .pra-match-table [data-pra-win][data-unavailable]{font-weight:400;color:var(--muted);white-space:normal}
 .pra-match-table tr[data-locked="1"]{opacity:.72}
 .pra-match-table tr[hidden]{display:none}
+
+/* PRA-G2 member-only density: no change to administration or access controls. */
+main.pra-member{max-width:1060px;padding:12px 20px;font-size:15px;line-height:1.4}
+.pra-member header{gap:10px;padding-bottom:8px}.pra-member header img{width:44px;height:44px}.pra-member h1{font-size:1.45rem;margin:12px 0 8px}
+.pra-member>p{margin:6px 0}.pra-member .pra-identity,.pra-member .pra-status{font-size:.9rem}.pra-member .pra-intro{color:var(--muted)}
+.pra-member section,.pra-member fieldset{margin:10px 0;padding:12px}.pra-member h2{font-size:1rem;margin:10px 0 5px}.pra-member .pra-pref-column>h2:first-child,.pra-member .pra-unsubscribe h2{margin-top:0}
+.pra-member .choice{margin:5px 0;gap:7px}.pra-member .choice input{margin-top:3px}.pra-member .muted{margin:5px 0;font-size:.85rem}
+.pra-member .pra-pref-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px;align-items:start}.pra-member .pra-pref-column{min-width:0}.pra-member .pra-pref-column+ .pra-pref-column{border-left:1px solid var(--border);padding-left:20px}
+.pra-member .pra-inline-choices{display:flex;flex-wrap:wrap;gap:0 12px}.pra-member .choices{grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:0 8px}
+.pra-member .pra-timezone{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:8px}.pra-member .pra-timezone label{font-size:.85rem;min-width:0}
+.pra-member input:not([type=checkbox]):not([type=radio]),.pra-member select{padding:7px;margin:3px 0}.pra-member button{padding:8px 12px;margin:0}
+.pra-member .pra-preference-actions{display:flex;justify-content:space-between;align-items:center;gap:8px 16px;flex-wrap:wrap;margin-top:8px;padding-top:8px;border-top:1px solid var(--border)}
+.pra-member .pra-email-change{margin:8px 0;padding:6px 2px}.pra-member .pra-unsubscribe{display:flex;gap:10px 16px;align-items:center;justify-content:space-between;flex-wrap:wrap}.pra-member .pra-unsubscribe p{margin:3px 0;font-size:.85rem;color:var(--muted)}
+@media(max-width:720px){main.pra-member{padding:12px;font-size:16px}.pra-member .pra-pref-grid{grid-template-columns:minmax(0,1fr);gap:12px}.pra-member .pra-pref-column+ .pra-pref-column{border-left:0;padding:10px 0 0;border-top:1px solid var(--border)}.pra-member .choice{min-height:28px;align-items:center}.pra-member .choice input{margin-top:0}.pra-member .pra-timezone{grid-template-columns:minmax(0,1fr)}.pra-member button{min-height:40px}.pra-member .pra-preference-actions{align-items:flex-start}.pra-member .pra-inline-choices{gap:0 14px}}

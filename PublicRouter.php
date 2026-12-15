@@ -27,6 +27,7 @@ function p2k_public_relative_path(string $pathPart): string
 {
     $decoded = rawurldecode($pathPart);
     $relative = ltrim($decoded, '/');
+    if ($relative === 'emailalerts' || $relative === 'emailalerts/') return 'api/emailalerts/index.php';
     if ($relative === '') $relative = 'index.html';
     if (preg_match('~^api/[^/]+/?$~D', $relative)) {
         $relative = rtrim($relative, '/') . '/index.php';

@@ -18,7 +18,7 @@
       });
       const result = await response.json();
       if (!response.ok || result.ok !== true) throw new Error(result.error?.code === "ADMIN_AUTH_FAILED" ? "This Chess.com account is not authorized as a club administrator." : "Unable to establish the administrator session. Return to the dashboard and retry.");
-      location.replace("/api/emailalerts/?pra_admin=1");
+      location.replace("/emailalerts/?pra_admin=1");
     } catch (error) {
       status.textContent = error.message || "Unable to reconnect.";
       button.disabled = false;

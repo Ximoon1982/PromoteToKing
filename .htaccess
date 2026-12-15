@@ -35,6 +35,12 @@ DirectoryIndex index.html index.php
   RewriteCond %{QUERY_STRING} (^|&)action=login(&|$) [NC]
   RewriteRule ^server/team-points/public/oauth\.php$ /PublicRouter.php [L,QSA]
 
+  # PRA-G2: exact public subscription alias; route both methods through the
+  # normal release isolation/authentication plane without an external redirect.
+  RewriteCond %{HTTP:Cookie} "(^|;[[:space:]]*)P2KRC_PREVIEW=" [NC]
+  RewriteRule ^emailalerts/?$ /PreviewRouter.php [L,QSA]
+  RewriteRule ^emailalerts/?$ /PublicRouter.php [L,QSA]
+
   # Only the TGP MatchAnalyzer subfolder is P2K-owned; other TGP tools remain separate.
   RewriteCond %{HTTP:Cookie} "(^|;[[:space:]]*)P2KRC_PREVIEW=" [NC]
   RewriteRule ^TGP/MatchAnalyzer(?:/|$) /PreviewRouter.php [L]
