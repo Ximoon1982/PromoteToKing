@@ -206,4 +206,62 @@ if($action==='assert_production_second'){
     $migrated->setMode('all','paused',[],'admin',$now);
     echo "PASS F two real production SMTP messages to distinct recipients, no pending recipient, rollback-safe singleton migration and emergency stop\n";exit;
 }
+if($action==='seed_g3_batch'){
+    $d->setMode('critical','production',[],'admin',$now-2);
+    $prod=campaign($s,$g,['903'],$now,true);
+    $cfg=\P2K\EmailAlerts\VerificationTransport::config($root);
+    $s->capacity($root)->configure($cfg,'2020-01-01',400,$now,'admin');
+    sodium_memzero($cfg['password']);
+    privateDb($root)->exec('UPDATE pra_smtp_attempts SET attempted='.($now-120));
+    $data['g3']=$prod;file_put_contents($root.'/fixture.json',json_encode($data));exit;
+}
+if($action==='process_g3_batch'){
+    require_once $app.'/server/emailalerts/src/DeliveryLane.php';
+    $r=\P2K\EmailAlerts\DeliveryLane::tick($root,static fn()=>$g,microtime(true)+20);
+    mustS($r['accepted']===2&&$r['status']==='smtp_accepted','two sequential SMTP acceptances in one G3 tick: '.json_encode($r));
+    echo json_encode($r);exit;
+}
+if($action==='assert_g3_batch'){
+    mustS($d->counts($now,$data['g3'])['accepted']===2,'G3 independent recipient receipts');
+    $p=$s->capacity($root)->performance($now,400);
+    mustS($p['total']===7,'all seven SMTP reservations counted');
+    $d->setMode('all','paused',[],'admin',$now);
+    echo "PASS G3 two real sequential TLS deliveries in one bounded tick\n";exit;
+}
+if($action==='g3_scale'){
+    $now=strtotime('next Monday 08:05:00 UTC');$stamp=gmdate('Y-m-d H:i:s',$now);
+    $g->exec("UPDATE p2k_g_state SET last_roster_fetch='$stamp';UPDATE p2k_g_players SET stats_checked_at='$stamp';UPDATE p2k_g_matches SET start_epoch=".($now+8*3600).",last_verified_at='$stamp'");
+    $player=$g->prepare("INSERT INTO p2k_g_players VALUES(?,?,1,'basic',?,?,?)");
+    $alias=$g->prepare("INSERT INTO p2k_g_player_aliases VALUES(?,?,'2020-01-01 00:00:00')");
+    for($i=0;$i<1197;$i++){
+        $id=(string)(2000+$i);$key='@pid:'.$id;$name='scale'.$id;$rating=$i%5===0?2000:1750;
+        $player->execute([$id,$name,$rating,$rating,$stamp]);$alias->execute([$id,$name]);
+        $s->save($key,['frequency'=>$i%2?'weekly':'daily','critical'=>'1','category'=>'all','variants'=>['standard'],'all_times'=>true,'timezone'=>'UTC','consent'=>'1','email'=>$name.'@example.invalid','revision'=>'0'],$name);
+        if($i%10!==0){$s->requestVerification($key,$now-60);$j=$s->claimVerification($key,$now-59);$s->finishVerification($key,$j['attempt'],true,$now-58);$s->confirmVerification($key,$j['token'],$now-57);}
+    }
+    privateDb($root)->exec("UPDATE subscriptions SET consented_at='2020-01-01T00:00:00Z'");
+    $d->setMode('critical','production',[],'admin',$now-1000);
+    $d->setMode('digest','production',[],'admin',$now-1000);
+    $p=new Planner($s,$g);$l=$p->ledger();
+    $scan=$p->dueScan($now,microtime(true)+10);
+    mustS($scan['complete']&&$scan['scanned']===1200,'complete bounded 1200-member scan: '.json_encode($scan));
+    $run=$p->start('critical',['903'],'Scale fixture','admin',$now);
+    for($i=0;$i<60;$i++){ $r=$p->step($run,$now,microtime(true)+5);if($r['status']==='previewed')break; }
+    $counts=$l->counts($run);
+    mustS($r['status']==='previewed'&&($counts['candidate']??0)>900&&($counts['candidate']??0)<1081,'1200-member eligibility is filtered: '.json_encode($counts));
+    $l->approve($run,'admin',$now);$d->authorize($run,(int)$d->controls()['critical']['epoch'],'admin',$now);
+    mustS($d->authorizationExpiry($run)===$now+21600,'six-hour immutable intent');
+    for($i=0;$i<60;$i++){ $r=$p->step($run,$now,microtime(true)+5);if($r['status']==='authorized')break; }
+    mustS($r['status']==='authorized','bounded critical planning completes');
+    $l->setAutomatic(true,'admin',$now);
+    for($i=0;$i<60;$i++){ $r=$p->scheduled($now,microtime(true)+5);if($r['status']==='completed')break; }
+    mustS($r['status']==='completed','bounded simultaneous daily/weekly digest planning completes: '.json_encode($r));
+    for($i=0;$i<60;$i++)$d->refresh($now);
+    $cc=$d->counts($now,null,'critical');$dc=$d->counts($now,null,'digest');
+    mustS($cc['queued']>900&&$dc['queued']>800,'large distinct campaign and digest queues: '.json_encode([$cc,$dc]));
+    $j=$d->next($now+3601,0);mustS($j&&$j['kind']==='critical','critical priority after former one-hour cutoff');
+    $d->setMode('all','paused',[],'admin',$now+3602);
+    mustS($d->next($now+3602,0)===null,'public emergency stop prevents further admissions');
+    echo "PASS G3 1200 real synthetic registry members, mixed eligibility and daily/weekly planning, bounded queues, six-hour intent and production stop\n";exit;
+}
 throw new RuntimeException('Unknown sender fixture action');

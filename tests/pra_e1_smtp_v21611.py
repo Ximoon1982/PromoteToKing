@@ -21,7 +21,8 @@ with tempfile.TemporaryDirectory() as d:
         port=465 if mode=='tls' else 587
         listener=socket.socket();listener.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);listener.bind(('127.0.0.1',port));listener.listen(1);listener.settimeout(8)
         transcript=[];fail=[]
-        def server():
+        recipients=expected_recipient if isinstance(expected_recipient,list) else [expected_recipient]
+        def session(expected_recipient):
             sock=None;f=None
             try:
                 sock,_=listener.accept();sock.settimeout(8)
@@ -71,17 +72,21 @@ with tempfile.TemporaryDirectory() as d:
             finally:
                 if f:f.close()
                 if sock:sock.close()
-                listener.close()
+        def server():
+            try:
+                for recipient in recipients:session(recipient)
+            finally:listener.close()
         worker=threading.Thread(target=server,daemon=True);worker.start()
         args=['php']+(['-d','openssl.cafile='+ca] if trust else [])+['-r',PHP,str(ROOT),str(port),mode,'yes' if current else 'no']
         if worker_root:
             args=['php']+(['-d','openssl.cafile='+ca] if trust else [])+[str(ROOT/'tests/pra_e2_verification_worker_v21611.php'),str(worker_root),'process_dedicated' if dedicated else 'process']
         if sender_root:
-            args=['php','-d','openssl.cafile='+ca,str(ROOT/'tests/pra_e2_sender_worker_v21611.php'),str(sender_root),'process_dedicated' if dedicated else 'process']
+            args=['php','-d','openssl.cafile='+ca,str(ROOT/'tests/pra_e2_sender_worker_v21611.php'),str(sender_root),'process_g3_batch' if len(recipients)>1 else ('process_dedicated' if dedicated else 'process')]
         result=subprocess.run(args,capture_output=True,timeout=25);worker.join(10)
         assert not worker.is_alive() and not fail,(mode,trust,current,fail)
         if sender_root:
             assert result.returncode==0 and json.loads(result.stdout)['status']==('transport_not_confirmed' if lose_ack else 'smtp_accepted'),(result.stdout,result.stderr)
+            if len(recipients)>1:assert json.loads(result.stdout)['accepted']==len(recipients),result.stdout
         elif worker_root:
             assert result.returncode==0 and json.loads(result.stdout)['status']==('smtp_accepted' if trust else 'transport_not_confirmed'),(result.stdout,result.stderr)
         else:assert (result.returncode==0)==(trust and current),(mode,trust,current,result.stdout)
@@ -121,7 +126,7 @@ with tempfile.TemporaryDirectory() as d:
     conf2=physical2/'server/team-points/config/config.local.php';conf2.parent.mkdir(parents=True)
     conf2.write_text("<?php return ['storage'=>['runtime_dir'=>"+repr(str(physical2/'runtime'))+"]];")
     def sender_fixture(action):
-        subprocess.run(['php',str(ROOT/'tests/pra_e2_sender_worker_v21611.php'),str(physical2),action],check=True,timeout=25)
+        subprocess.run(['php',str(ROOT/'tests/pra_e2_sender_worker_v21611.php'),str(physical2),action],check=True,timeout=120)
     sender_fixture('seed')
     run('tls',sender_root=physical2,expected_match=900)
     sender_fixture('assert_accept')
@@ -134,3 +139,7 @@ with tempfile.TemporaryDirectory() as d:
     sender_fixture('assert_production_first')
     run('tls',sender_root=physical2,expected_match=901)
     sender_fixture('assert_production_second')
+    sender_fixture('seed_g3_batch')
+    run('tls',sender_root=physical2,expected_match=903,expected_recipient=['other@example.invalid','member@example.invalid'],dedicated=True)
+    sender_fixture('assert_g3_batch')
+    sender_fixture('g3_scale')

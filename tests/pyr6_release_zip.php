@@ -25,7 +25,8 @@ try{
  must(!empty($result['ok'])&&$result['release_id']===$id&&!$result['public_changed'],'Actual installer failed');
  $after=json_decode(file_get_contents($state),true);must($after['public_release']===$slot['release_id']&&$after['candidate_release']===$id,'Unexpected release pointers');
  must(hash_file('sha256',$root.'/ui-v2.html')===$before&&is_dir($runtime.'/release-control/previews/'.$id.'/app'),'Public changed or preview missing');
- $g2=str_starts_with((string)($meta['build_id']??''),'p2k-pra-g2-');
+ $g3=str_starts_with((string)($meta['build_id']??''),'p2k-pra-g3-');
+ $g2=$g3||str_starts_with((string)($meta['build_id']??''),'p2k-pra-g2-');
  must($result['recovery_files']===($g2?7:4)&&is_dir($result['recovery_backup']),'Recovery plane verification failed');
  if($g2){
      foreach(['.htaccess','PublicRouter.php','PreviewRouter.php'] as $route){
@@ -33,6 +34,7 @@ try{
      }
      must(is_file($runtime.'/release-control/previews/'.$id.'/app/server/emailalerts/bin/delivery.php'),'Dedicated worker missing in actual preview');
  }
+ if($g3)must(is_file($runtime.'/release-control/previews/'.$id.'/app/assets/js/pages/emailalerts-capacity.js'),'Capacity tab script missing');
  // A GitHub-style outer ZIP containing the actual installer must be rejected.
  $outer=$tmp.'/outer.zip';$z=new ZipArchive();must($z->open($outer,ZipArchive::CREATE|ZipArchive::OVERWRITE)===true,'Outer test creation failed');$z->addFile($archive,basename($archive));$z->close();$rejected=false;
  try{$installer->installZipPath($outer,'qualification');}catch(RuntimeException $e){$rejected=str_contains($e->getMessage(),'exactly one package root');}
