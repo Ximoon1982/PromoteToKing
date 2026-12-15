@@ -61,7 +61,7 @@ final class PlanningAdmin
     public static function render(Registry $registry,string $csrf,string $adminCsrf,?int $selected):void
     {
         $ledger=$registry->planning();
-        echo '<section><h2>Notification planning</h2><p class="notice">PRA-D planning and message previews only. No verification links or delivery jobs are created; no emails are sent. Pending subscribers are preview-only.</p><dl><dt>Automatic digest planning</dt><dd>'.($ledger->automatic()?'Enabled':'Paused').'</dd><dt>Schedule</dt><dd>Daily 08:00 / weekly Monday 08:00, subscriber local time (UTC fallback)</dd><dt>Recruitment window</dt><dd>Next seven days</dd><dt>Critical campaigns</dt><dd>Manual selection, preview, approval and revalidation only</dd></dl>';
+        echo '<section><h2>Notification planning</h2><p class="notice">PRA-E1 recruitment planning and message previews only. Recruitment delivery remains disabled. Pending subscribers are preview-only.</p><dl><dt>Automatic digest planning</dt><dd>'.($ledger->automatic()?'Enabled':'Paused').'</dd><dt>Schedule</dt><dd>Daily 08:00 / weekly Monday 08:00, subscriber local time (UTC fallback)</dd><dt>Recruitment window</dt><dd>Next seven days</dd><dt>Critical campaigns</dt><dd>Manual selection, preview, approval and revalidation only</dd></dl>';
         self::action('plan_automatic',$ledger->automatic()?'Pause automatic planning':'Enable automatic planning',$csrf,$adminCsrf,['enabled'=>$ledger->automatic()?'0':'1']);
         echo '<div class="pra-plan-actions">';
         self::action('plan_start','Preview digests now',$csrf,$adminCsrf,['kind'=>'digest_preview']);
@@ -116,7 +116,7 @@ final class PlanningAdmin
             $after=max(0,(int)($_GET['plan_after']??0));$rows=$ledger->plans($selected,$after,50);
             echo '<h4>Recipient plans and previews</h4><div class="scroll"><table><thead><tr><th>Username</th><th>State</th><th>Due / preview time</th><th>Matches and reasons</th></tr></thead><tbody>';
             foreach($rows as $row){
-                echo '<tr><td>'.\h($row['username']).'</td><td>'.\h(self::status($row['status'])).'<br><small>'.\h($row['reason']).'</small></td><td>'.\h(self::time((int)$row['due'])).'<br>'.\h($row['slot']??'').'</td><td>';
+                echo '<tr><td>'.\h($row['username']).'</td><td>'.\h(self::status($row['status'])).($row['reason']===self::status($row['status'])?'':'<br><small>'.\h($row['reason']).'</small>').'</td><td>'.\h(self::time((int)$row['due'])).'<br>'.\h($row['slot']??'').'</td><td>';
                 foreach($row['matches'] as $m)echo '<p><a href="'.\h($m['url']).'">'.\h($m['name']).'</a><br>'.\h($m['localTime']).'<br><small>'.\h($m['reason']).'</small></p>';
                 if(self::previewable($row)&&$run['status']!=='cancelled'){
                     $args=['pra_admin'=>'1','plan_run'=>$selected,'plan_preview'=>$row['id']];

@@ -62,7 +62,7 @@ class GreenConfig{
 '''
 with tempfile.TemporaryDirectory() as tmp:
     web=Path(tmp)/"web";web.mkdir()
-    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","assets/css/emailalerts.css"]:
+    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","assets/css/emailalerts.css"]:
         dst=web/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     boot=web/"server/team-points/src/bootstrap.php";boot.parent.mkdir(parents=True);boot.write_text(bootstrap)
     green=web/"server/team-points-green/src/GreenConfig.php";green.parent.mkdir(parents=True);green.write_text(green_config)
@@ -115,6 +115,13 @@ with tempfile.TemporaryDirectory() as tmp:
         status,body=req("alpha",data=data)
         assert status==200 and "Preferences saved" in body and data["email"] not in body,(status,body[:300])
         assert "Pending verification" in req("alpha")[1]
+        # E1 must remain fail-closed when no private SMTP configuration exists.
+        assert "Verification requests are currently paused" in req("alpha")[1]
+        vr={"csrf":"fixture-csrf","action":"request_verification"}
+        assert req("alpha",data=vr)[0]==400
+        assert req("alpha",data=vr,preview=True)[0]==403
+        assert req("alpha",data=vr,origin="http://evil")[0]==403
+        assert req("alpha",data={"csrf":"fixture-csrf","action":"confirm_verification","verification_code":"a"*64})[0]==400
         assert "Pending verification" not in req("beta",query="?user=%40pid%3A101")[1]
         status,body=req("admin","admin","?admin=1&user=%40pid%3A101")
         assert status==200 and "alpha — subscription history" in body and "Europe/Paris" in body and data["email"] not in body
@@ -135,6 +142,7 @@ with tempfile.TemporaryDirectory() as tmp:
         status,body=req("admin","admin","?pra_admin=1",{**admin,"action":"plan_start","kind":"digest_preview"})
         assert status==200 and "Pending verification — preview only" in body and "TCMAC full league" in body and "Planning complete" not in body,(status,body[:400])
         # PRA-D real preview route: both formats, actual authorization and no private addresses.
+        assert body.count("Pending verification — preview only")==1
         digest_run=re.search(r'Planning run #(\d+) · previewed',body).group(1)
         digest_plan=re.search(r'plan_preview=(\d+)',body).group(1)
         q=f"?pra_admin=1&plan_run={digest_run}&plan_preview={digest_plan}"

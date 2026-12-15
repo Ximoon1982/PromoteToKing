@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 namespace P2K\EmailAlerts;
+require_once __DIR__.'/MemberReason.php';
 
 /** Pure message content; no address, network, token, queue or transport access. */
 final class MessageRenderer
@@ -30,15 +31,15 @@ final class MessageRenderer
             $id=(string)($m['matchId']??'');
             if(!preg_match('/^[1-9][0-9]{0,18}$/D',$id))throw new \InvalidArgumentException('Invalid planned match.');
             $name=(string)($m['name']??'Match #'.$id);$opponent=(string)($m['opponentName']??'');
-            $date=(string)($m['localTime']??'Start time unavailable');$reason=(string)($m['reason']??'');
+            $date=(string)($m['localTime']??'Start time unavailable');$reason=MemberReason::describe($m);
             $facts=array_filter([isset($m['category'])?ucfirst((string)$m['category']):'',(string)($m['variantLabel']??''),(string)($m['timeControlLabel']??''),(string)($m['ratingRangeLabel']??'')],static fn($v)=>$v!=='');
             $url='https://www.chess.com/club/matches/'.$id;$logo=self::logo((string)($logos[$id]??''));
             $text.="\n".$name."\n".($opponent!==''?'Opponent: '.$opponent."\n":'').$date."\n".($facts?implode(' · ',$facts)."\n":'').'Why you are needed: '.$reason."\nJoin match: ".$url."\n";
             $html.='<div style="margin:16px 0;padding:14px;border:1px solid #d8d0c4;border-radius:8px">'.($logo!==''?'<img src="'.$e($logo).'" width="42" height="42" alt="" style="float:right;object-fit:contain;margin:0 0 8px 8px">':'').'<h2 style="font-size:17px;color:#142437;margin:0 0 8px">'.$e($name).'</h2>'.($opponent!==''?'<p style="margin:0 0 6px">'.$e($opponent).'</p>':'').'<p style="margin:0 0 6px;color:#665d50;font-size:14px">'.$e($date).'</p>'.($facts?'<p style="margin:0 0 8px;color:#665d50;font-size:14px">'.$e(implode(' · ',$facts)).'</p>':'').'<p><strong>Why you are needed:</strong> '.$e($reason).'</p><p style="margin:14px 0 0"><a href="'.$url.'" style="display:inline-block;background:#142437;color:#fff;text-decoration:none;padding:10px 16px;border-radius:5px;font-weight:bold">Join match</a></p></div>';
         }
         $footer='Sign in to manage your recruitment alerts or unsubscribe.';
-        $text.="\nMore than a game, more than a club.\n".$footer."\n".self::MANAGE."\n";
-        $html.='</td></tr><tr><td style="background:#eee9df;padding:18px;color:#665d50;font-size:13px">'.$e($footer).' <a href="'.self::MANAGE.'" style="color:#61450d">Manage preferences / unsubscribe</a></td></tr></table></td></tr></table></body></html>';
+        $text.="\nFind more matches at https://www.promotetoking.org/\n\nMore than a game, more than a club.\n".$footer."\n".self::MANAGE."\n";
+        $html.='<p><strong>Looking for more matches?</strong> <a href="https://www.promotetoking.org/" style="color:#61450d">Find more matches at promotetoking.org</a></p></td></tr><tr><td style="background:#eee9df;padding:18px;color:#665d50;font-size:13px">'.$e($footer).' <a href="'.self::MANAGE.'" style="color:#61450d">Manage preferences / unsubscribe</a></td></tr></table></td></tr></table></body></html>';
         return ['subject'=>$subject,'html'=>$html,'text'=>$text];
     }
 }

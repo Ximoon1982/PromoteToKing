@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Loopback TLS-only SMTP qualification. No external connection or real address."""
+import base64,email,os,socket,ssl,subprocess,tempfile,threading
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+HOST='smtp.pra.test'
+assert socket.gethostbyname(HOST)=='127.0.0.1','fixture hostname must resolve to loopback'
+PHP=r'''require $argv[1].'/server/emailalerts/src/VerificationTransport.php';
+use P2K\EmailAlerts\VerificationTransport as T;
+$c=['host'=>'smtp.pra.test','port'=>(int)$argv[2],'security'=>$argv[3],'username'=>'fixture-user','password'=>'fixture-password','from'=>'sender@example.invalid','verification_enabled'=>true];
+try{T::send($c,'member@example.invalid',T::message('fixture',str_repeat('a',64)),static fn()=>$argv[4]==='yes');echo 'accepted';}catch(Throwable){echo 'rejected';exit(1);}'''
+with tempfile.TemporaryDirectory() as d:
+    ca,key,csr,cert,skey,ext=[str(Path(d)/f) for f in ('ca.crt','ca.key','server.csr','server.crt','server.key','ext.cnf')]
+    def openssl(*args):subprocess.run(['openssl',*args],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    openssl('req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=PRA fixture CA','-keyout',key,'-out',ca)
+    openssl('req','-newkey','rsa:2048','-nodes','-subj','/CN='+HOST,'-keyout',skey,'-out',csr)
+    Path(ext).write_text('subjectAltName=DNS:'+HOST+'\nextendedKeyUsage=serverAuth\n')
+    openssl('x509','-req','-in',csr,'-CA',ca,'-CAkey',key,'-CAcreateserial','-days','1','-extfile',ext,'-out',cert)
+    tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.minimum_version=ssl.TLSVersion.TLSv1_2;tls.load_cert_chain(cert,skey)
+    def run(mode,trust=True,current=True):
+        port=465 if mode=='tls' else 587
+        listener=socket.socket();listener.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);listener.bind(('127.0.0.1',port));listener.listen(1);listener.settimeout(8)
+        transcript=[];fail=[]
+        def server():
+            sock=None;f=None
+            try:
+                sock,_=listener.accept();sock.settimeout(8)
+                if mode=='tls':sock=tls.wrap_socket(sock,server_side=True)
+                f=sock.makefile('rb');sock.sendall(b'220 fixture ready\r\n')
+                def line():
+                    v=f.readline();transcript.append(v);return v
+                assert line().startswith(b'EHLO ')
+                if mode=='starttls':
+                    sock.sendall(b'250-fixture\r\n250 STARTTLS\r\n');assert line()==b'STARTTLS\r\n';sock.sendall(b'220 ready\r\n');f.close();sock=tls.wrap_socket(sock,server_side=True);f=sock.makefile('rb');assert line().startswith(b'EHLO ')
+                sock.sendall(b'250-fixture\r\n250 AUTH PLAIN\r\n')
+                assert line()==b'AUTH PLAIN '+base64.b64encode(b'\x00fixture-user\x00fixture-password')+b'\r\n';sock.sendall(b'235 authenticated\r\n')
+                v=line()
+                if not current:assert v==b'';return
+                assert v==b'MAIL FROM:<sender@example.invalid>\r\n';sock.sendall(b'250 ok\r\n')
+                assert line()==b'RCPT TO:<member@example.invalid>\r\n';sock.sendall(b'250 ok\r\n')
+                assert line()==b'DATA\r\n';sock.sendall(b'354 go\r\n');raw=[]
+                while True:
+                    v=f.readline();assert v
+                    if v==b'.\r\n':break
+                    raw.append(v)
+                msg=email.message_from_bytes(b''.join(raw));assert msg.is_multipart() and len(msg.get_payload())==2
+                assert b'#verify='+b'a'*64 in msg.get_payload(0).get_payload(decode=True)
+                sock.sendall(b'250 queued\r\n')
+            except (ssl.SSLError,AssertionError,OSError) as exc:
+                if trust:fail.append(type(exc).__name__)
+            finally:
+                if f:f.close()
+                if sock:sock.close()
+                listener.close()
+        worker=threading.Thread(target=server,daemon=True);worker.start()
+        args=['php']+(['-d','openssl.cafile='+ca] if trust else [])+['-r',PHP,str(ROOT),str(port),mode,'yes' if current else 'no']
+        result=subprocess.run(args,capture_output=True,timeout=25);worker.join(10)
+        assert not worker.is_alive() and not fail,(mode,trust,current,fail)
+        assert (result.returncode==0)==(trust and current),(mode,trust,current,result.stdout)
+        if not trust:assert not any(v.startswith(b'AUTH ') for v in transcript)
+        if not current:assert not any(v.startswith(b'MAIL FROM:') for v in transcript)
+    run('tls');run('starttls');run('tls',trust=False);run('starttls',current=False)
+print('PASS E1 loopback implicit TLS, STARTTLS, untrusted certificate rejection, pre-envelope revalidation and multipart SMTP acceptance')

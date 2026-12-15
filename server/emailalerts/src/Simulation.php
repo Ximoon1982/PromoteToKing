@@ -157,7 +157,14 @@ final class Simulation
                 'variantLabel'=>$variant==='chess960'?'Chess960':($variant==='standard'?'Standard':''),
                 'timeControlLabel'=>$seconds===null?'':($seconds/86400).' d/m',
                 'ratingRangeLabel'=>$limits['maxRating']>0?$limits['minRating'].'–'.$limits['maxRating']:($limits['minRating']>0?$limits['minRating'].'+':'Open rating')];
-            if($state==='qualifying')$matches[]=$entry;
+            if($state==='qualifying'){
+                require_once __DIR__.'/MemberReason.php';
+                $oddsKey='win:'.$cacheKey;
+                $odds=$memo!==null&&array_key_exists($oddsKey,$memo)?$memo[$oddsKey]:MemberReason::project($d,$limits,(float)($identity[$variant==='chess960'?'chess960':'classical']??0),$need);
+                if($memo!==null&&count($memo)<4096)$memo[$oddsKey]=$odds;
+                if($odds!==null)$entry['winOdds']=$odds;
+                $matches[]=$entry;
+            }
             elseif($state==='provisional')$provisional[]=$entry+['blockers'=>$reasons];
             $diagnostics[]=[
                 'matchId'=>$m['matchId'],'name'=>$m['name'],'url'=>$m['url'],'localTime'=>$entry['localTime'],

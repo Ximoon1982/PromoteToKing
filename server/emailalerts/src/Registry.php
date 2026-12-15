@@ -294,7 +294,7 @@ final class Registry
             if(!$newAddress&&(!($old['email_set']??false)||($old['status']??'')==='unsubscribed'))throw new InvalidArgumentException('An email address is required.');
             $now=gmdate(DATE_ATOM);$encoded=json_encode($pref,JSON_THROW_ON_ERROR);
             $cipher=$newAddress?$this->seal($username,$email):null;
-            $status='pending_verification'; // No activation until future verified opt-in transport.
+            $status=!$newAddress&&($old['status']??'')==='active'?'active':'pending_verification'; // An unchanged verified address remains verified.
             if($old===null){
                 $q=$this->db->prepare('INSERT INTO subscriptions(club,username,status,email_cipher,preferences,consent_version,consented_at,created_at,updated_at,revision,player_id,display_username) VALUES(?,?,?,?,?,?,?,?,?,1,?,?)');
                 $q->execute([self::CLUB,$username,$status,$cipher,$encoded,self::CONSENT_VERSION,$now,$now,$now,$id,$display]);
@@ -340,6 +340,93 @@ final class Registry
     {
         require_once __DIR__.'/PlanningStore.php';
         return new PlanningStore($this->db);
+    }
+    /** Separate opt-in verification queue, never a recruitment delivery authorization. */
+    private function verificationSchema():void
+    {
+        if($this->db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pra_verification'")->fetchColumn()!==false)return;
+        $this->write(function(){
+            $this->db->exec("CREATE TABLE IF NOT EXISTS pra_verification (record_key TEXT PRIMARY KEY,revision INTEGER NOT NULL,state TEXT NOT NULL,requested INTEGER NOT NULL,updated INTEGER NOT NULL,expires INTEGER,token_hash TEXT,attempt TEXT,reason TEXT NOT NULL DEFAULT '');
+                CREATE INDEX IF NOT EXISTS pra_verification_state ON pra_verification(state,updated);
+                CREATE TRIGGER IF NOT EXISTS pra_verification_revision AFTER UPDATE OF revision ON subscriptions WHEN NEW.revision<>OLD.revision BEGIN
+                    UPDATE pra_verification SET state='cancelled',token_hash=NULL,attempt=NULL,reason='subscription_changed',updated=CAST(strftime('%s','now') AS INTEGER) WHERE record_key=OLD.username AND state IN ('queued','sending','sent');
+                END;");
+        });
+    }
+    public function verificationStatus(string $key):?array
+    {
+        $key=self::recordKey($key);$this->verificationSchema();
+        $q=$this->db->prepare('SELECT state,requested,updated,expires,reason,revision FROM pra_verification WHERE record_key=?');$q->execute([$key]);$r=$q->fetch();return $r?:null;
+    }
+    public function verificationCounts():array
+    {
+        $this->verificationSchema();$out=[];
+        foreach($this->db->query('SELECT state,COUNT(*) AS n FROM pra_verification GROUP BY state')->fetchAll() as $r)$out[$r['state']]=(int)$r['n'];
+        return $out;
+    }
+    public function requestVerification(string $key,int $now):void
+    {
+        $key=self::recordKey($key);$this->verificationSchema();
+        $this->write(function()use($key,$now){
+            $s=$this->own($key);
+            if(!$this->enrollmentEnabled()||!$s||!$s['player_id']||$s['status']!=='pending_verification'||!$s['email_set']||!$s['consent_version'])throw new InvalidArgumentException('A current pending subscription is required.');
+            $old=$this->verificationStatus($key);
+            if($old&&($now-(int)$old['requested']<600||($old['state']==='sending'&&$now-(int)$old['updated']<900)))throw new InvalidArgumentException('A verification request was made recently. Please retry later.');
+            if($old&&$old['state']==='queued'&&(int)$old['revision']===$s['revision']&&$now-(int)$old['requested']<86400)throw new InvalidArgumentException('Your verification request is already queued.');
+            $q=$this->db->prepare("INSERT INTO pra_verification(record_key,revision,state,requested,updated) VALUES(?,?,'queued',?,?) ON CONFLICT(record_key) DO UPDATE SET revision=excluded.revision,state='queued',requested=excluded.requested,updated=excluded.updated,expires=NULL,token_hash=NULL,attempt=NULL,reason=''");
+            $q->execute([$key,$s['revision'],$now,$now]);$this->event($key,'verification_requested',$s['username'],null,null);
+            $this->db->prepare("DELETE FROM pra_verification WHERE record_key IN (SELECT record_key FROM pra_verification WHERE updated<? AND state IN ('verified','failed','cancelled') LIMIT 50)")->execute([$now-90*86400]);
+        });
+    }
+    /** Only the explicitly invoked operator CLI can claim a single queued request. */
+    public function claimVerification(string $key,int $now):?array
+    {
+        if(PHP_SAPI!=='cli')throw new RuntimeException('Verification transport requires CLI.');
+        $key=self::recordKey($key);$this->verificationSchema();
+        return $this->write(function()use($key,$now){
+            $s=$this->own($key);$v=$this->verificationStatus($key);
+            if(!$this->enrollmentEnabled()||!$s||!$s['player_id']||$s['status']!=='pending_verification'||!$s['email_set']||!$s['consent_version']||!$v||$v['state']!=='queued'||(int)$v['revision']!==$s['revision']||(int)$v['requested']<$now-86400)return null;
+            $q=$this->db->prepare('SELECT email_cipher FROM subscriptions WHERE club=? AND username=? AND revision=?');$q->execute([self::CLUB,$key,$s['revision']]);$cipher=$q->fetchColumn();
+            if(!is_string($cipher)||!str_starts_with($cipher,'v2:'))throw new RuntimeException('Address unavailable.');
+            $bytes=base64_decode(substr($cipher,3),true);
+            if($bytes===false||strlen($bytes)<40)throw new RuntimeException('Address unavailable.');
+            $email=sodium_crypto_aead_xchacha20poly1305_ietf_decrypt(substr($bytes,24),self::CLUB."\0".$key."\0v2",substr($bytes,0,24),$this->key);
+            if($email===false)throw new RuntimeException('Address unavailable.');
+            $token=bin2hex(random_bytes(32));$attempt=bin2hex(random_bytes(16));
+            $q=$this->db->prepare("UPDATE pra_verification SET state='sending',token_hash=?,attempt=?,expires=?,updated=?,reason='' WHERE record_key=? AND state='queued'");
+            $q->execute([hash('sha256',$token),$attempt,$now+86400,$now,$key]);
+            return ['record_key'=>$key,'revision'=>$s['revision'],'username'=>$s['username'],'recipient'=>self::email($email),'token'=>$token,'attempt'=>$attempt];
+        });
+    }
+    public function verificationStillCurrent(string $key,int $revision,string $attempt,int $now):bool
+    {
+        if(PHP_SAPI!=='cli')return false;
+        $q=$this->db->prepare("SELECT 1 FROM pra_verification v JOIN subscriptions s ON s.club=? AND s.username=v.record_key AND s.revision=v.revision WHERE v.record_key=? AND v.revision=? AND v.attempt=? AND v.state='sending' AND v.expires>? AND s.status='pending_verification' AND s.consent_version IS NOT NULL AND s.email_cipher IS NOT NULL");
+        $q->execute([self::CLUB,self::recordKey($key),$revision,$attempt,$now]);return $this->enrollmentEnabled()&&$q->fetchColumn()!==false;
+    }
+    public function finishVerification(string $key,string $attempt,bool $accepted,int $now):void
+    {
+        if(PHP_SAPI!=='cli')throw new RuntimeException('Verification transport requires CLI.');
+        $key=self::recordKey($key);
+        $this->write(function()use($key,$attempt,$accepted,$now){
+            // No automatic retries. A lost final SMTP acknowledgement is ambiguous.
+            $q=$this->db->prepare("UPDATE pra_verification SET state=?,updated=?,reason=?,attempt=NULL,token_hash=CASE WHEN ?=1 THEN token_hash ELSE NULL END WHERE record_key=? AND attempt=? AND state='sending'");
+            $q->execute([$accepted?'sent':'failed',$now,$accepted?'smtp_accepted':'transport_not_confirmed',(int)$accepted,$key,$attempt]);
+            if($q->rowCount())$this->event($key,$accepted?'verification_mail_accepted':'verification_mail_not_confirmed','operator',null,null);
+        });
+    }
+    public function confirmVerification(string $key,string $token,int $now):void
+    {
+        $key=self::recordKey($key);$this->verificationSchema();
+        if(!preg_match('/^[a-f0-9]{64}$/D',$token))throw new InvalidArgumentException('Invalid or expired verification code.');
+        $this->write(function()use($key,$token,$now){
+            $s=$this->own($key);
+            $q=$this->db->prepare("SELECT token_hash,revision,expires FROM pra_verification WHERE record_key=? AND state='sent'");$q->execute([$key]);$v=$q->fetch();
+            if(!$s||!$s['player_id']||$s['status']!=='pending_verification'||!$s['email_set']||!$s['consent_version']||!$v||(int)$v['revision']!==$s['revision']||(int)$v['expires']<=$now||!is_string($v['token_hash'])||!hash_equals($v['token_hash'],hash('sha256',$token)))throw new InvalidArgumentException('Invalid or expired verification code.');
+            $this->db->prepare("UPDATE pra_verification SET state='verified',token_hash=NULL,attempt=NULL,updated=?,reason='' WHERE record_key=?")->execute([$now,$key]);
+            $this->db->prepare("UPDATE subscriptions SET status='active',revision=revision+1,updated_at=? WHERE club=? AND username=? AND revision=?")->execute([gmdate(DATE_ATOM,$now),self::CLUB,$key,$s['revision']]);
+            $this->event($key,'email_verified',$s['username'],$s,$this->own($key));
+        });
     }
     public function counts():array
     {
