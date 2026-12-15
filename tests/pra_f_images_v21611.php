@@ -24,6 +24,12 @@ try{
     $embedded=MessageImages::embed($message,$images);$preview=MessageImages::preview($message,$images);
     mustI(count($embedded['inline_images'])===1&&substr_count($embedded['html'],'src="cid:')===2&&!str_contains($embedded['html'],'https://images.chess'),'identical bytes deduplicated and no external image sources');
     mustI(substr_count($preview['html'],'src="data:image/png;base64,')===2&&!str_contains($preview['html'],'cid:'),'browser preview resolves same cached bytes');
+    $browser=MessageImages::renderPreview($root,'critical','fixture',$m,'',$logos);
+    mustI(str_contains($browser['html'],'src="'.MessageRenderer::LOGO.'"')&&substr_count($browser['html'],'src="data:image/png;base64,')===2&&str_contains($browser['html'],'src="https://images.chesscomfiles.com/missing.png"'),'browser uses brand fallback, cached bytes and approved cold-cache fallback');
+    $coldRoot=$tmp.'/cold';mkdir($coldRoot,0700);
+    $cold=MessageImages::renderPreview($coldRoot,'critical','fixture',array_merge($m,[['matchId'=>'903','name'=>'Unsafe fixture']]),'',$logos);
+    mustI(str_contains($cold['html'],'src="'.MessageRenderer::LOGO.'"')&&str_contains($cold['html'],'src="'.$url.'"')&&!str_contains($cold['html'],'evil.test')&&!str_contains($cold['html'],'cid:')&&!isset($cold['inline_images']),'cold browser preview stays read-only and excludes unsafe sources');
+    mustI(!is_dir(Registry::privateRoot($coldRoot).'/message-images-v1'),'preview never creates image cache');
     $mime=VerificationTransport::mime('sender@example.invalid','recipient@example.invalid',$embedded);
     mustI(str_contains($mime,'multipart/related; type="text/html"')&&str_contains($mime,'Content-Disposition: inline; filename="club-logo.png"')&&substr_count($mime,'Content-ID: <')===1,'related MIME attaches one compatible image');
     $plain=MessageRenderer::render('critical','fixture',$m,'',[],null,false);

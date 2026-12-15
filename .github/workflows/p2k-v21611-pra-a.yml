@@ -1,4 +1,4 @@
-name: P2K 2.16.11 PRA-F refinement qualification and installer
+name: P2K 2.16.11 PRA-F preview qualification and installer
 on:
   push:
     branches: ['release/v2.16.11']
@@ -96,18 +96,18 @@ jobs:
           python3 tests/pra_a_scroll_v21611.py
       - uses: actions/download-artifact@v4
         with:
-          name: P2K-2.16.11-PRA-F-installer
-          run-id: 49565860512
+          name: P2K-2.16.11-PRA-F-REFINEMENT-installer
+          run-id: 49574606376
           github-token: ${{ github.token }}
           path: base
       - name: Build cumulative package and check actual Release Control upload
         run: |
-          python3 tools/build-p2k-v21611-pra-a.py base/P2K_2.16.11_PRA_F_RC_6567a398c067.zip
-          php tests/pyr6_release_zip.php dist/P2K_2.16.11_PRA_F_REFINEMENT_RC_*.zip
+          python3 tools/build-p2k-v21611-pra-a.py base/P2K_2.16.11_PRA_F_REFINEMENT_RC_73d829237f7f.zip
+          php tests/pyr6_release_zip.php dist/P2K_2.16.11_PRA_F_PREVIEW_RC_*.zip
           (cd dist && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: P2K-2.16.11-PRA-F-REFINEMENT-installer
+          name: P2K-2.16.11-PRA-F-PREVIEW-installer
           path: dist/*
           if-no-files-found: error
           retention-days: 30

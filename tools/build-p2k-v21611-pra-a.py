@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Cumulative PRA-F refinement from the exact installed 2.16.11 PRA-F installer."""
+"""Cumulative PRA-F preview correction from the exact installed 2.16.11 PRA-F refinement installer."""
 import hashlib,json,subprocess,sys,zipfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-BASE="6567a398c067c9a3aeafbf0793eb9909fb2877fe"
-BASE_SHA="26371a9c7f496832e87d572e8de24eea23f0dfe5ebef2458f87b2ef8ce176745"
-OVERLAY=("api/emailalerts/index.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/SenderStore.php","server/emailalerts/src/SenderWorker.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MessageImages.php","server/emailalerts/src/VerificationTransport.php",)
+BASE="73d829237f7f632e89aa8fc3e1d48ef603540d6b"
+BASE_SHA="505b90ae57ca68653911349b69190b15a15444472a6f2b6a88870c0542ff74f5"
+OVERLAY=("server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageImages.php",)
 def sha(b):return hashlib.sha256(b).hexdigest()
 def main():
     source=Path(sys.argv[1])
@@ -30,7 +30,7 @@ def main():
             (paths if manifest=="CANDIDATE_PAYLOAD.sha256" else recovery).add(path)
     assert not set(OVERLAY)&recovery
     for p in OVERLAY:files["payload/"+p]=(ROOT/p).read_bytes();paths.add(p)
-    key=f"p2k-2.16.11-{head[:12]}-{sha((head+'|pra-f-refinement').encode())[:16]}"
+    key=f"p2k-2.16.11-{head[:12]}-{sha((head+'|pra-f-preview').encode())[:16]}"
     ui=files["payload/ui-v2.html"];assert old["cache_key"].encode() in ui
     ui=ui.replace(old["cache_key"].encode(),key.encode())
     import re
@@ -54,11 +54,11 @@ def main():
     files["payload/VERSION"]=b"2.16.11\n"
     manifest="".join(sha(files["payload/"+p])+"  ./"+p+"\n" for p in sorted(paths)).encode()
     files["CANDIDATE_PAYLOAD.sha256"]=manifest
-    meta={**old,"version":"2.16.11","source_head":head,"cache_key":key,"build_id":"p2k-pra-f-refinement-"+head[:12],"qualification_workflow":"p2k-v21611-pra-a.yml","payload_manifest_sha256":sha(manifest),"accepted_public_builds":[{"version":"2.16.11","source_head":BASE}]+old["accepted_public_builds"]}
+    meta={**old,"version":"2.16.11","source_head":head,"cache_key":key,"build_id":"p2k-pra-f-preview-"+head[:12],"qualification_workflow":"p2k-v21611-pra-a.yml","payload_manifest_sha256":sha(manifest),"accepted_public_builds":[{"version":"2.16.11","source_head":BASE}]+old["accepted_public_builds"]}
     files["CANDIDATE_RELEASE.json"]=(json.dumps(meta,indent=2)+"\n").encode()
-    files["README.txt"]+=b"\n"+(ROOT/"docs/v21611-pra-f-refinement.md").read_bytes()
+    files["README.txt"]+=b"\n"+(ROOT/"docs/v21611-pra-f-preview.md").read_bytes()
     out=ROOT/"dist";out.mkdir(exist_ok=True)
-    label="P2K_2.16.11_PRA_F_REFINEMENT_RC";archive=out/(label+"_"+head[:12]+".zip")
+    label="P2K_2.16.11_PRA_F_PREVIEW_RC";archive=out/(label+"_"+head[:12]+".zip")
     with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED,compresslevel=9) as z:
         for path,data in sorted(files.items()):z.writestr(label+"/"+path,data)
     with zipfile.ZipFile(archive) as z:assert z.testzip() is None

@@ -129,6 +129,14 @@ final class MessageImages
         if($parts)$message['inline_images']=$parts;
         return $message;
     }
+    /** Browser-only rendering: prefer cached bytes, fall back to approved
+     * public logos without server acquisition. Never use for transport. */
+    public static function renderPreview(string $root,string $kind,string $username,array $matches,string $note,array $logos):array
+    {
+        $logos=array_filter($logos,static fn($url)=>is_string($url)&&self::url($url)&&MessageRenderer::logo($url)!=='');
+        [, $images]=self::prepare($root,$logos,microtime(true),false);
+        return self::preview(MessageRenderer::render($kind,$username,$matches,$note,$logos,null,true),$images);
+    }
     /** Browser preview resolves the same available local bytes, not CIDs. */
     public static function preview(array $message,array $images):array
     {

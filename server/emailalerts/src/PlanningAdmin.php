@@ -49,11 +49,11 @@ final class PlanningAdmin
             if(!$matches)\notice('All selected matches for this recipient were attempted in the last 24 hours. No live email is currently expected.',409);
         }
         require_once __DIR__.'/MessageImages.php';
-        [$logos,$images]=$format==='html'?MessageImages::prepare($webRoot,self::logos($matches),microtime(true),false):[[],[]];
-        $message=MessageRenderer::render($kind,$subscriber['username'],$matches,$run['message'],$logos,null,isset($images[MessageRenderer::LOGO]));
-        if($format==='html')$message=MessageImages::preview($message,$images);
+        $message=$format==='html'
+            ?MessageImages::renderPreview($webRoot,$kind,$subscriber['username'],$matches,$run['message'],self::logos($matches))
+            :MessageRenderer::render($kind,$subscriber['username'],$matches,$run['message'],[],null,false);
         header('Referrer-Policy: no-referrer');
-        header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'");
+        header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data: https://images.chess.com https://images.chesscomfiles.com; frame-ancestors 'self'; base-uri 'none'; form-action 'none'");
         header('Content-Type: '.($format==='text'?'text/plain':'text/html').'; charset=utf-8');
         echo $message[$format];exit;
     }
