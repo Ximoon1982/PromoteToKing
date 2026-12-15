@@ -63,7 +63,7 @@ final class SmtpCapacity
         $base=['configured'=>$configured,'creation_day'=>$configured?$p['created_day']:'','admin_ceiling'=>$configured?(int)$p['ceiling']:400,'provider'=>0,'safe'=>0,'age'=>0,'next_at'=>0,'next_limit'=>0];
         if($configured)$base=array_replace($base,self::tiers($p['created_day'],$now));
         $nominal=$configured?min($base['safe'],$base['admin_ceiling'],self::MAX_CAPACITY):$legacy;
-        $steps=max(0,(int)$p['penalty']-intdiv(max(0,$now-(int)$p['penalty_at']),86400));
+        $steps=max(0,(int)$p['penalty']);
         $effective=max(1,intdiv($nominal,2**min(6,$steps)));
         return $base+['nominal'=>$nominal,'limit'=>$effective,'fast'=>$configured,'penalty_steps'=>$steps,'operational_ceiling'=>self::MAX_CAPACITY,'policy_key'=>hash('sha256',json_encode([$p['mailbox'],$p['created_day'],(int)$p['ceiling'],(int)$p['penalty'],(int)$p['penalty_at']],JSON_THROW_ON_ERROR))];
     }
@@ -148,7 +148,7 @@ final class SmtpCapacity
         if(PHP_SAPI!=='cli'||!$this->reserved)throw new RuntimeException('SMTP reservation required.');
         $this->write(function()use($now){
             $this->db->prepare('UPDATE pra_smtp_capacity SET paused_until=MAX(paused_until,?) WHERE id=1')->execute([$now+3600]);
-            $p=$this->policy();$steps=max(0,(int)$p['penalty']-intdiv(max(0,$now-(int)$p['penalty_at']),86400));
+            $p=$this->policy();$steps=max(0,(int)$p['penalty']);
             $this->db->prepare('UPDATE pra_smtp_policy SET penalty=?,penalty_at=? WHERE id=1')->execute([min(6,$steps+1),$now]);
             $this->event('provider_backoff',0,$now);
         });
@@ -161,7 +161,17 @@ final class SmtpCapacity
     public function outcome(bool $accepted,int $now):void
     {
         if(!$this->reserved||!$this->attemptId)return;
-        $this->db->prepare("UPDATE pra_smtp_attempts SET outcome=?,finished=?,duration_ms=? WHERE id=? AND outcome='reserved'")->execute([$accepted?'accepted':'not_confirmed',$now,max(0,(int)round((microtime(true)-$this->started)*1000)),$this->attemptId]);
+        $this->write(function()use($accepted,$now){
+            $q=$this->db->prepare("UPDATE pra_smtp_attempts SET outcome=?,finished=?,duration_ms=? WHERE id=? AND outcome='reserved'");
+            $q->execute([$accepted?'accepted':'not_confirmed',$now,max(0,(int)round((microtime(true)-$this->started)*1000)),$this->attemptId]);
+            if($accepted&&$q->rowCount()===1){
+                $p=$this->policy();
+                if((int)$p['penalty']>0&&$now-(int)$p['penalty_at']>=86400){
+                    $this->db->prepare('UPDATE pra_smtp_policy SET penalty=penalty-1,penalty_at=? WHERE id=1')->execute([$now]);
+                    $this->event('provider_recovery_step',0,$now);
+                }
+            }
+        });
     }
     public function performance(int $now,int $limit):array
     {

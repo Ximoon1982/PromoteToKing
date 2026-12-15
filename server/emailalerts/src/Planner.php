@@ -182,7 +182,7 @@ final class Planner
     public function dueScan(int $now,float $deadline):array
     {
         $out=['scanned'=>0,'due'=>0,'complete'=>false,'next_due'=>null];$cursor='';
-        for($batch=0;$batch<5;$batch++){
+        for($batch=0;$batch<13;$batch++){
             if(microtime(true)+.25>=$deadline)return $out;
             $rows=$this->registry->planningBatch($cursor,100);
             foreach($rows as $row){

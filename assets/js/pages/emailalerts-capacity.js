@@ -10,6 +10,7 @@
     const target=new URL(location.href);
     target.searchParams.set("tab","capacity");
     target.searchParams.delete("plan_run");
+    target.searchParams.set("_refresh",String(Date.now()));
     target.hash="";
     location.replace(target.href);
   },60000);

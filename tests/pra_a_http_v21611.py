@@ -335,6 +335,29 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "Critical alerts — Enabled for pilot" in req("admin","admin",q)[1]
         assert "Subscriber schedules" in req("admin","admin","?pra_admin=1&tab=digests")[1]
         assert req("admin","admin",q,{**admin,"action":"sender_control","channel":"all","mode":"paused"})[0]==200
+        # G3 capacity is an independent admin workspace and does not change delivery scopes.
+        qcap="?pra_admin=1&tab=capacity"
+        st,body=req("admin","admin",qcap,short=True)
+        assert st==200 and "Capacity &amp; Performance" in body and "Messages accepted by SMTP" in body and "Conservative G2 fallback" in body
+        assert "Shared SMTP capacity unavailable" not in body and "fixture-only" not in body and "sender@example.invalid" not in body
+        assert "Capacity &amp; Performance" in req("admin","admin","?pra_admin=1&tab=overview")[1]
+        assert "pra-capacity-panel" not in req("admin","admin",q)[1]
+        cap={**admin,"action":"capacity_configure","mailbox_created":"2020-01-01","admin_ceiling":"400","confirm_ionos":"1","confirm_policy":"1"}
+        assert req("admin","admin",qcap,{**cap,"confirm_policy":"0"},short=True)[0]==400
+        assert req("admin","admin",qcap,{**cap,"confirm_ionos":"0"},short=True)[0]==400
+        assert req("admin","admin",qcap,{**cap,"admin_ceiling":"401"},short=True)[0]==400
+        assert req("admin","admin",qcap,{**cap,"mailbox_created":"2099-01-01"},short=True)[0]==400
+        assert req("admin","admin",qcap,cap,preview=True,short=True)[0]==403
+        assert req("admin","admin",qcap,cap,origin="http://evil",short=True)[0]==403
+        assert req("alpha",query=qcap,data=cap,short=True)[0]==401
+        assert req("admin","admin",qcap,{**cap,"csrf":"wrong"},short=True)[0]==403
+        st,body=req("admin","admin",qcap,cap,short=True)
+        assert st==200 and "IONOS capacity policy saved" in body and "400/h" in body and "Maximum reached" in body
+        assert "Critical alerts — Paused" in req("admin","admin",q)[1] and "Automatic digests — Paused" in req("admin","admin",q)[1]
+        assert req("admin","admin",qcap,{**admin,"action":"capacity_disable","confirm_policy":"1"},short=True)[0]==200
+        assert "Conservative G2 fallback" in req("admin","admin",qcap,short=True)[1]
+        assert "Candidate preview: no access" in req("admin","admin",qcap,preview=True,short=True)[1]
+        print("PASS G3 capacity workspace, admin confirmation, invalid inputs, CSRF, preview isolation, explicit policy and scope preservation")
         print("PASS F independent explicit production authorization, capacity acknowledgement, invalid pilot selection, scope change, schedule monitor and emergency stop")
         print("PASS live HTTP pilot opt-in, independent channels, session/origin/confirmation, fresh preview, single authorization, folded secondary detail and emergency stop")
         print("PASS actual HTTP page: guest and simulated access blocked, real identity and admin-session binding, CSRF/origin, membership, preview isolation, pilot initialization, save, private registry/history and withdrawal")

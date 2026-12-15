@@ -21,7 +21,7 @@ parent="""<!doctype html><meta name="viewport" content="width=device-width,initi
 <script>window.P2K_REAL_OAUTH_READY=Promise.resolve(null);P2K_DASHBOARD_MODULES.dashboardBootstrap.create(new Proxy({state:{view:"admin"},byId:id=>document.getElementById(id)||document.createElement("button")},{get:(target,key)=>target[key]||(()=>{})}));</script>"""
 with tempfile.TemporaryDirectory() as tmp:
     web=Path(tmp)/"web";web.mkdir()
-    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/SmtpCapacity.php","server/emailalerts/src/DeliveryLane.php","server/emailalerts/src/VerificationWorker.php","server/emailalerts/src/DeliveryStore.php","server/emailalerts/src/SenderStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MessageAssets.php","server/emailalerts/src/MessageImages.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","assets/js/pages/emailalerts-pagination.js","assets/js/shared/match-lineup-model.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/js/pages/emailalerts-timezone.js","assets/css/emailalerts.css","assets/js/pages/emailalerts-frame.js","assets/css/site.css","assets/css/dashboard-v2.css","assets/js/dashboard/dashboard-bootstrap.js","assets/images/p2k-logo.jpg"]:
+    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/SmtpCapacity.php","server/emailalerts/src/DeliveryLane.php","server/emailalerts/src/VerificationWorker.php","server/emailalerts/src/DeliveryStore.php","server/emailalerts/src/SenderStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MessageAssets.php","server/emailalerts/src/MessageImages.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","assets/js/pages/emailalerts-pagination.js","assets/js/shared/match-lineup-model.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/js/pages/emailalerts-timezone.js","assets/css/emailalerts.css","assets/js/pages/emailalerts-frame.js","assets/js/pages/emailalerts-capacity.js","assets/css/site.css","assets/css/dashboard-v2.css","assets/js/dashboard/dashboard-bootstrap.js","assets/images/p2k-logo.jpg"]:
         dst=web/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     boot=web/"server/team-points/src/bootstrap.php";boot.parent.mkdir(parents=True);boot.write_text(bootstrap)
     green=web/"server/team-points-green/src/GreenConfig.php";green.parent.mkdir(parents=True,exist_ok=True);green.write_text(green_config)
@@ -74,6 +74,27 @@ with tempfile.TemporaryDirectory() as tmp:
             assert "pra_admin=1" in route.locator("#adminShellDetailStandalone").get_attribute("href")
             route.close()
             print("PASS real admin shell route and OAuth sanitizer preserve PRA administrative mode")
+            # Real protected capacity tab with isolated SMTP configuration; no transport.
+            smtp_seed=r'''require $argv[1].'/server/emailalerts/src/Registry.php';
+            $dir=\P2K\EmailAlerts\Registry::privateRoot($argv[1]).'/transport';mkdir($dir,0700);
+            file_put_contents($dir.'/smtp.json',json_encode(['host'=>'smtp.example.invalid','port'=>465,'security'=>'tls','username'=>'sender@example.invalid','password'=>'fixture-only','from'=>'sender@example.invalid','verification_enabled'=>true]));chmod($dir.'/smtp.json',0600);'''
+            subprocess.check_call(["php","-r",smtp_seed,str(web)])
+            for width in (390,1366):
+                cp=b.new_page(viewport={"width":width,"height":768},extra_http_headers={"X-Fixture-User":"admin","X-Fixture-Admin":"admin"})
+                cp.goto(origin+"/emailalerts/?pra_admin=1&tab=capacity")
+                cp.get_by_role("heading",name="Capacity & Performance").wait_for()
+                cp.get_by_text("Messages accepted by SMTP — last 60 min",exact=False).wait_for()
+                assert cp.locator(".pra-capacity-chart").count()==1
+                assert cp.locator("meter").count()==1
+                cp.get_by_text("Configure mailbox policy",exact=True).click()
+                cp.get_by_label("Mailbox creation date (UTC)").fill("2020-01-01")
+                assert cp.get_by_role("button",name="Save and enable policy").is_visible()
+                assert cp.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+                cp.close()
+            # Restore the original no-transport enrollment fixture used below.
+            for cfg in Path(tmp).glob(".p2k-emailalerts-*/transport/smtp.json"):cfg.unlink()
+            for transport_dir in Path(tmp).glob(".p2k-emailalerts-*/transport"):transport_dir.rmdir()
+            print("PASS G3 real Capacity & Performance tab, responsive chart, counters and policy form")
             def fully_sized(page):
                 page.wait_for_function("""()=>{const f=document.querySelector('iframe'),m=f?.contentDocument?.querySelector('main');return m&&f.clientHeight>=Math.ceil(m.getBoundingClientRect().height)&&f.clientHeight<=Math.max(900,Math.ceil(m.getBoundingClientRect().height)+8)}""")
             for width in (390,1180):
