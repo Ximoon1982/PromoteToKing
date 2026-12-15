@@ -210,7 +210,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req("admin","admin","?pra_admin=1",{**admin,"action":"plan_start","kind":"digest_preview"},preview=True)[0]==403
         assert req("admin","admin","?pra_admin=1",{**admin,"action":"plan_start","kind":"digest_preview"},origin="http://evil")[0]==403
         status,body=req("admin","admin","?pra_admin=1",{**admin,"action":"plan_start","kind":"digest_preview"})
-        assert status==200 and "Pending verification — preview only" in body and "TCMAC full league" in body and "Planning complete" not in body,(status,body[:400])
+        selected_preview=body.split('id="pra-run-details"',1)[1]
+        assert status==200 and "Pending verification — preview only" in selected_preview and "TCMAC full league" in selected_preview and "<strong>Audience preview complete</strong>" in selected_preview and "<strong>Planning complete</strong>" not in selected_preview,(status,selected_preview[:400])
         # PRA-D real preview route: both formats, actual authorization and no private addresses.
         assert body.count("Pending verification — preview only")==1
         digest_run=re.search(r'Planning run #(\d+) · previewed',body).group(1)
