@@ -10,8 +10,8 @@ function removeE(string $p):void{if(is_dir($p)){foreach(array_diff(scandir($p),[
 $before=M::odds([1500],[1500],1);checkE(abs($before-0.3125)<1e-12,'four trial win probability');
 checkE(M::odds(array_fill(0,65,1500),array_fill(0,65,1500),65)===null,'bounded probability');
 $lim=['minRating'=>0,'maxRating'=>0,'minimumPlayers'=>1,'maximumPlayers'=>1];$need=['priority'=>true,'below'=>false,'fitMode'=>'none','projectedOpponent'=>0];
-$projection=M::project(['rosterComplete'=>true,'oursRatings'=>[1500],'opponentRatings'=>[1500]],$lim,1800,$need);checkE(abs($projection['before']-.3125)<1e-12&&$projection['after']>$projection['before']+.05,'actual candidate projection');
-checkE(M::project(['rosterComplete'=>true,'oursRatings'=>[1500],'opponentRatings'=>[1500]],$lim,1800,array_replace($need,['fitMode'=>'portfolio']))===null,'no hypothetical portfolio odds');
+$projection=M::project(['rosterComplete'=>true,'oursCount'=>1,'opponentCount'=>1,'oursRatings'=>[1500],'opponentRatings'=>[1500]],$lim,1800,$need);checkE(abs($projection['before']-.3125)<1e-12&&$projection['after']>$projection['before']+.05,'actual candidate projection');
+checkE(M::project(['rosterComplete'=>true,'oursCount'=>1,'opponentCount'=>1,'oursRatings'=>[1500],'opponentRatings'=>[1500]],$lim,1800,array_replace($need,['fitMode'=>'portfolio']))===null,'no hypothetical portfolio odds');
 checkE(str_contains(M::describe(['reason'=>'Lineup improvement','winOdds'=>['before'=>.42,'after'=>.51,'evidence'=>'complete-registration-v1']]),'42% to 51%'),'true odds delta');
 checkE(!str_contains(M::describe(['reason'=>'Lineup improvement · projected score share +9.6 pp']),'%'),'historic score share not probability');
 checkE(!str_contains(M::describe(['winOdds'=>['before'=>.40,'after'=>.45,'evidence'=>'complete-registration-v1']]),'%'),'strict threshold');
