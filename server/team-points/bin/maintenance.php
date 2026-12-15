@@ -126,6 +126,17 @@ try{
         $traceStage('lane-'.$lane.'-end');
     }
 
+    // PRA-C: planning-only bounded slice in the existing active-release
+    // worker. Preserve all earlier maintenance priorities; no extra CRON.
+    if($club==='promote-to-king'&&microtime(true)+2.0<$hardDeadline){
+        try{
+            require_once dirname(__DIR__,2).'/emailalerts/src/Planner.php';
+            try{$core->exec('SET SESSION max_statement_time=1.0');}catch(Throwable){}
+            $out['recruitment_planning']=\P2K\EmailAlerts\Planner::maintenance($core,$club,min($hardDeadline-1.0,microtime(true)+3.0));
+            $traceStage('pra-planning-'.($out['recruitment_planning']['status']??'unknown'));
+        }catch(Throwable){$out['recruitment_planning']=['status'=>'deferred'];$traceStage('pra-planning-deferred');}
+        finally{try{$core->exec('SET SESSION max_statement_time=0');}catch(Throwable){}}
+    }else{$out['recruitment_planning']=['status'=>'deferred'];}
     $traceStage('maintenance-complete');
     $out['elapsed_ms']=(int)round((microtime(true)-$started)*1000);
     $out['remaining_seconds']=max(0.0,round($hardDeadline-microtime(true),3));

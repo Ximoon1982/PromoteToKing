@@ -85,16 +85,17 @@ final class PlanningStore
         return $this->write(function()use($run,$expected,$cursor,$items,$skipped,$deferred,$done,$now){
             $r=$this->run($run);
             if($r['status']!=='building'||$r['cursor']!==$expected)return false;
+            $processed=count($items)+$skipped+$deferred;
             $insert=$this->db->prepare('INSERT OR IGNORE INTO pra_plans(run_id,record_key,revision,kind,slot,due,status,matches,reason,created,updated,dedupe) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');
             $check=$this->db->prepare('SELECT revision,status,(email_cipher IS NOT NULL) AS email_set FROM subscriptions WHERE club=? AND username=?');
             foreach($items as $item){
                 $check->execute([Registry::CLUB,$item['record_key']]);$s=$check->fetch();
                 if(!$s||!$s['email_set']||(int)$s['revision']!==$item['revision']||!in_array($s['status'],['active','pending_verification'],true)){ $deferred++;continue; }
                 if(in_array($item['status'],['planned','candidate','empty'],true)&&$s['status']!=='active'){$deferred++;continue;}
-                $insert->execute([$run,$item['record_key'],$item['revision'],$r['kind'],$item['slot'],$item['due'],$item['status'],json_encode($item['matches'],JSON_THROW_ON_ERROR),$item['reason'],$now,$now,$item['dedupe']]);
+                $insert->execute([$run,$item['record_key'],$item['revision'],$r['kind'],$item['slot'],$item['due'],$item['status'],json_encode($item['matches'],JSON_THROW_ON_ERROR),$item['reason'],$now,$now,$item['dedupe']]);if($insert->rowCount()===0)$skipped++;
             }
             $state=$done?($r['kind']==='digest'?'completed':'previewed'):'building';
-            $this->db->prepare('UPDATE pra_runs SET cursor=?,status=?,updated=?,checked=checked+?,skipped=skipped+?,deferred=deferred+? WHERE id=?')->execute([$cursor,$state,$now,count($items)+$skipped+$deferred,$skipped,$deferred,$run]);
+            $this->db->prepare('UPDATE pra_runs SET cursor=?,status=?,updated=?,checked=checked+?,skipped=skipped+?,deferred=deferred+? WHERE id=?')->execute([$cursor,$state,$now,$processed,$skipped,$deferred,$run]);
             if($done)$this->event($run,$r['actor'],$state,$now);
             return true;
         });
@@ -130,6 +131,14 @@ final class PlanningStore
             if(!in_array($r['status'],['authorizing','reviewing'],true)||(int)$r['plan_cursor']!==$expected)return false;
             $q=$this->db->prepare("UPDATE pra_plans SET status=?,matches=?,reason=?,updated=? WHERE id=? AND run_id=? AND status IN ('planned','candidate') AND EXISTS(SELECT 1 FROM subscriptions s WHERE s.club=? AND s.username=pra_plans.record_key AND s.revision=pra_plans.revision AND s.status='active' AND s.email_cipher IS NOT NULL)");
             foreach($updates as $u){
+                if($r['kind']==='critical'&&$u['status']==='planned'){
+                    $dupes=$this->db->prepare("SELECT matches FROM pra_plans WHERE kind='critical' AND status='planned' AND run_id<>? AND updated>=? AND record_key=(SELECT record_key FROM pra_plans WHERE id=?)");
+                    $dupes->execute([$run,$now-86400,$u['id']]);$seen=[];
+                    foreach($dupes->fetchAll(PDO::FETCH_COLUMN) as $json)foreach(json_decode($json,true,32,JSON_THROW_ON_ERROR) as $m)$seen[(string)$m['matchId']]=true;
+                    $original=$u['matches'];
+                    $u['matches']=array_values(array_filter($original,static fn($m)=>!isset($seen[(string)$m['matchId']])));
+                    if(!$u['matches']){$u['status']='cancelled';$u['matches']=$original;$u['reason']='Duplicate critical plan within 24 hours';}
+                }
                 $q->execute([$u['status'],json_encode($u['matches'],JSON_THROW_ON_ERROR),$u['reason'],$now,$u['id'],$run,Registry::CLUB]);
             }
             $state=$done?($r['kind']==='critical'?'authorized':'completed'):$r['status'];

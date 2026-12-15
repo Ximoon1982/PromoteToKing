@@ -1,0 +1,171 @@
+<?php
+declare(strict_types=1);
+namespace P2K\EmailAlerts;
+use PDO;
+use DateTimeImmutable;
+use DateTimeZone;
+use InvalidArgumentException;
+use P2K\Widgets\RecruitmentRadarGreenReadService as Radar;
+require_once __DIR__.'/Registry.php';
+require_once __DIR__.'/Identity.php';
+require_once __DIR__.'/Simulation.php';
+require_once __DIR__.'/PlanningStore.php';
+
+/** Bounded planning only. No transport, address decryption or message generation. */
+final class Planner
+{
+    private PlanningStore $ledger;
+    public const DAILY_HOUR=8;
+    public const BATCH=50;
+    public function __construct(private Registry $registry,private PDO $green)
+    {$this->ledger=$registry->planning();}
+    public function ledger():PlanningStore{return $this->ledger;}
+    /** Latest current local period; no historical catch-up or pre-consent plans.
+     * UTC due instant is stored separately from the DST-stable local slot key.
+     */
+    public static function slot(array $row,int $now):?array
+    {
+        $p=$row['preferences'];$freq=$p['frequency'];
+        if(!in_array($freq,['daily','weekly'],true))return null;
+        $local=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone($p['timezone']?:'UTC'));
+        $due=($freq==='weekly'?$local->modify('monday this week'):$local)->setTime(self::DAILY_HOUR,0,0);
+        $consent=strtotime((string)($row['consented_at']??''));
+        if(!$consent||$due->getTimestamp()>$now||$due->getTimestamp()<$consent)return null;
+        return ['key'=>$freq.':'.$due->format('Y-m-d'),'due'=>$due->getTimestamp()];
+    }
+    public function catalogue(int $now):array
+    {
+        $c=Radar::privateCatalog($this->green,Registry::CLUB,$now);
+        $c['praFreshnessTarget']=Simulation::freshnessTarget($this->green);
+        return $c;
+    }
+    public function start(string $kind,array $ids,string $message,string $actor,int $now):int
+    {
+        if($kind==='critical'){
+            $allowed=array_column($this->catalogue($now)['matches'],'matchId');
+            $unique=[];
+            foreach($ids as $id){
+                if(!is_scalar($id)||!preg_match('/^[1-9][0-9]{0,18}$/D',(string)$id)||!in_array((string)$id,$allowed,true))throw new InvalidArgumentException('Choose only current upcoming matches within seven days.');
+                $unique[(string)$id]=(string)$id;
+            }
+            $ids=array_values($unique);
+        }
+        return $this->ledger->begin($kind,$ids,trim($message),$actor,$now);
+    }
+    private function identity(array &$row,int $now):?array
+    {
+        try{
+            $i=Identity::resolve($this->green,$row['player_id'],null,$now);
+            if(!$i['roster_fresh'])return null;
+            $was=$row['status']==='suspended_membership';
+            if($was===$i['current_member']){
+                $this->registry->membership($row['record_key'],$i['current_member']);
+                $row=$this->registry->own($row['record_key'])??$row;
+            }
+            return $i['current_member']?$i:null;
+        }catch(\Throwable){return null;}
+    }
+    private static function subset(array $catalog,array $ids):array
+    {
+        $set=array_fill_keys(array_map('strval',$ids),true);
+        $catalog['matches']=array_values(array_filter($catalog['matches'],static fn($m)=>isset($set[(string)$m['matchId']])));
+        $catalog['details']=array_values(array_filter($catalog['details'],static fn($m)=>isset($set[(string)$m['matchId']])));
+        return $catalog;
+    }
+    /** One shared Green catalogue and bounded rating memo per slice.
+     * SQL transactions cover only private state, never Green reads.
+     */
+    public function step(int $id,int $now,float $deadline,int $limit=self::BATCH):array
+    {
+        $r=$this->ledger->run($id);$limit=max(1,min(100,$limit));
+        if(!in_array($r['status'],['building','authorizing','reviewing'],true))return $r;
+        if(microtime(true)>=$deadline)return $r;
+        if(!Identity::rosterFresh($this->green,$now))throw new InvalidArgumentException('Green membership roster is unavailable or stale; planning deferred.');
+        $catalog=$this->catalogue($now);
+        if($r['kind']==='critical')$catalog=self::subset($catalog,$r['selection']);
+        $memo=[];
+        if($r['status']!=='building')return $this->reviewStep($r,$catalog,$memo,$now,$deadline,$limit);
+        $rows=$this->registry->planningBatch($r['cursor'],$limit);
+        $items=[];$cursor=$r['cursor'];$skip=0;$defer=0;$processed=0;
+        foreach($rows as $row){
+            if(microtime(true)>=$deadline)break;
+            $processed++;$cursor=$row['record_key'];
+            $critical=$r['kind']==='critical';
+            $slot=$r['kind']==='digest'?self::slot($row,$now):null;
+            $identity=$this->identity($row,$now);
+            if(!$identity){$defer++;continue;}
+            if(!$row['email_set']||!in_array($row['status'],['active','pending_verification'],true)||!$row['consent_version']){$skip++;continue;}
+            if($critical?(!$row['preferences']['critical']&&$row['preferences']['frequency']!=='critical'):($row['preferences']['frequency']==='critical')){$skip++;continue;}
+            if($r['kind']==='digest'&&!$slot){$skip++;continue;}
+            $pending=$row['status']==='pending_verification';
+            $dedupe=$r['kind']==='digest'&&!$pending?$row['record_key'].'|'.$slot['key']:null;
+            if($dedupe!==null&&$this->ledger->hasSlot($dedupe)){$skip++;continue;}
+            $result=Simulation::run($row,$this->green,$now,$catalog,$critical,$identity,$memo);
+            if($result['counts']===null){$defer++;continue;}
+            $matches=$result['matches'];
+            if(!$matches){
+                if($result['counts']['provisional']||$result['counts']['withheld']){$defer++;continue;}
+                // Empty due periods are recorded as receipts, never digests.
+                if($r['kind']!=='digest'||$pending){$skip++;continue;}
+                $status='empty';
+            }else{
+                $status=$pending?'preview_pending':match($r['kind']){'critical'=>'candidate','digest_preview'=>'preview_active',default=>'planned'};
+            }
+            $items[]=['record_key'=>$row['record_key'],'revision'=>$row['revision'],'slot'=>$slot['key']??null,'due'=>$slot['due']??$now,
+                'status'=>$status,'matches'=>$matches,'reason'=>$status==='empty'?'No qualifying matches; no digest':($pending?'Pending verification — preview only':'Planning only; delivery disabled'),'dedupe'=>$dedupe];
+        }
+        $done=$processed===count($rows)&&count($rows)<$limit;
+        $this->ledger->commitBatch((int)$r['id'],$r['cursor'],$cursor,$items,$skip,$defer,$done,$now);
+        return $this->ledger->run((int)$r['id']);
+    }
+    /** Revalidation can only remove matches or cancel an existing plan.
+     * It never adds new recipients or matches to an authorized audience.
+     * Future delivery must invoke this again immediately before transport.
+     */
+    private function reviewStep(array $r,array $catalog,array &$memo,int $now,float $deadline,int $limit):array
+    {
+        $rows=$this->ledger->plans((int)$r['id'],(int)$r['plan_cursor'],$limit);
+        $cursor=(int)$r['plan_cursor'];$updates=[];$processed=0;
+        foreach($rows as $plan){
+            if(microtime(true)>=$deadline)break;
+            $processed++;$cursor=(int)$plan['id'];
+            if(!in_array($plan['status'],['candidate','planned'],true))continue;
+            $row=$this->registry->own($plan['record_key']);
+            $matches=[];$reason='Subscription, membership or match relevance changed';
+            if($row&&$row['status']==='active'&&$row['revision']===(int)$plan['revision']&&$row['email_set']&&$row['consent_version']){
+                $identity=$this->identity($row,$now);
+                if($identity&&$row['status']==='active'&&$row['revision']===(int)$plan['revision']){
+                    $result=Simulation::run($row,$this->green,$now,$catalog,$r['kind']==='critical',$identity,$memo);
+                    $old=array_fill_keys(array_map('strval',array_column($plan['matches'],'matchId')),true);
+                    $matches=array_values(array_filter($result['matches'],static fn($m)=>isset($old[(string)$m['matchId']])));
+                    if($matches)$reason='Revalidated; planning only, delivery disabled';
+                }
+            }
+            $updates[]=['id'=>$cursor,'status'=>$matches?'planned':'cancelled','matches'=>$matches?:$plan['matches'],'reason'=>$reason];
+        }
+        $done=$processed===count($rows)&&count($rows)<$limit;
+        $this->ledger->commitReview((int)$r['id'],(int)$r['plan_cursor'],$cursor,$updates,$done,$now);
+        return $this->ledger->run((int)$r['id']);
+    }
+    public function scheduled(int $now,float $deadline):array
+    {
+        if(!$this->ledger->automatic())return ['status'=>'paused'];
+        $this->ledger->maintain($now);
+        $id=$this->start('digest',[],'','scheduler',$now);
+        $r=$this->step($id,$now,$deadline);
+        return ['status'=>$r['status'],'run_id'=>$id,'checked'=>(int)$r['checked'],'deferred'=>(int)$r['deferred'],'counts'=>$this->ledger->counts($id)];
+    }
+    /** Reuse release-aware CLI worker's physical config root; never invent a
+     * per-slot private registry or initialize storage from CRON. */
+    public static function maintenance(PDO $green,string $club,float $deadline):array
+    {
+        if($club!==Registry::CLUB||PHP_SAPI!=='cli')return ['status'=>'not_applicable'];
+        $config=(string)getenv('P2K_TP_CONFIG');
+        if($config===''||!str_ends_with($config,'/server/team-points/config/config.local.php')||!is_file($config))return ['status'=>'physical_root_unavailable'];
+        $root=realpath(dirname($config,4));
+        if(!$root||!is_dir(Registry::privateRoot($root)))return ['status'=>'not_initialized'];
+        if(microtime(true)+.5>=$deadline)return ['status'=>'deferred'];
+        $registry=Registry::open($root);
+        return (new self($registry,$green))->scheduled(time(),$deadline);
+    }
+}
