@@ -22,7 +22,7 @@ function url(array $q=[]):string{return '/api/emailalerts/'.($q?'?'.http_build_q
 // Preserve independent pagination, filters and selected detail context.
 function adminUrl(array $changes=[],string $anchor=''):string{
     $q=['pra_admin'=>'1'];
-    foreach(['q','page','user','history_page','plan_run','runs_page','plans_page','diagnostics_page','events_page','campaign_select'] as $k){
+    foreach(['q','page','user','history_page','plan_run','runs_page','plans_page','diagnostics_page','events_page','campaign_select','verification_page'] as $k){
         if(is_string($_GET[$k]??null))$q[$k]=$_GET[$k];
     }
     foreach($changes as $k=>$v){if($v===null)unset($q[$k]);else $q[$k]=$v;}
@@ -128,6 +128,7 @@ try{
     $store=$diag['storage_ready']?Registry::open($webRoot):null;
     $message='';$recordKey=$user;
     $transportStatus=(!$preview&&$store)?VerificationTransport::ready($webRoot):'Not configured';
+    $verificationWorker=(!$preview&&$store)?$store->verificationWorkerState():['enabled'=>false,'last_attempt'=>0,'last_finished'=>0,'last_status'=>'never'];
     if(!$admin&&!$preview){
         $recordKey=Registry::playerKey($playerId);
         if($withdrawal&&$store&&!$store->own($recordKey)){
@@ -153,6 +154,12 @@ try{
             if($admin){
                 if($action==='initialize'){$store=Registry::initialize($webRoot);$message='Private storage initialized. Enrollment remains paused.';}
                 elseif($action==='enrollment'&&$store){$store->setEnrollment(($_POST['enabled']??'')==='1',$user);$message='Enrollment settings saved.';}
+                elseif($action==='verification_automatic'&&$store){
+                    $enable=($_POST['enabled']??'')==='1';
+                    if($enable&&$transportStatus!=='Ready — manual pilot only')throw new InvalidArgumentException('Configure and enable the protected SMTP transport first.');
+                    $store->setVerificationWorker($enable,$user);$verificationWorker=$store->verificationWorkerState();
+                    $message='Automatic verification settings saved. Recruitment delivery remains disabled.';
+                }
                 elseif($action==='reconcile'&&$store){
                     $reconcileResult=Simulation::reconcile($store,GreenConfig::core(),max(1,(int)($_POST['page']??1)));
                     $message='Membership reconciliation: '.json_encode($reconcileResult,JSON_THROW_ON_ERROR);
@@ -192,7 +199,7 @@ try{
                     $saved=$store->save($recordKey,$_POST,$identity['username']);$message=$saved['status']==='active'?'Preferences saved. Your address remains verified. Recruitment delivery is disabled.':'Preferences saved. Your subscription is pending email verification.';
                 }elseif($action==='request_verification'){
                     if($transportStatus!=='Ready — manual pilot only')throw new InvalidArgumentException('Verification transport is not available yet.');
-                    $store->requestVerification($recordKey,time());$message='Verification requested. A server operator must release the verification message. No recruitment emails are enabled.';
+                    $store->requestVerification($recordKey,time());$message=$verificationWorker['enabled']?'Verification requested. The maintenance worker will process your queued request. No recruitment emails are enabled.':'Verification requested. A server operator must release the verification message. No recruitment emails are enabled.';
                 }elseif($action==='confirm_verification'){
                     $store->confirmVerification($recordKey,is_string($_POST['verification_code']??null)?trim($_POST['verification_code']):'',time());$message='Email address verified. Recruitment delivery remains disabled.';
                 }else throw new InvalidArgumentException('Unknown subscription action.');
@@ -210,7 +217,7 @@ try{
         echo '<p><a href="'.h(url()).'">Member subscription page</a> · <a href="/?ui=v3&amp;page=administration">Return to Administration</a></p>';
         if($preview)echo '<p class="notice">Candidate preview: isolated read-only display. Production registry and key are not accessed.</p>';
         if($message!=='')echo '<p class="notice" role="status">'.h($message).'</p>';
-        echo '<section><h2>Service status</h2><dl><dt>Private storage</dt><dd>'.($diag['storage_ready']?'Ready':'Not initialized').'</dd><dt>PDO SQLite</dt><dd>'.($diag['sqlite']?'Available':'Unavailable').'</dd><dt>Sodium encryption</dt><dd>'.($diag['sodium']?'Available':'Unavailable').'</dd><dt>Enrollment</dt><dd>'.($diag['enrollment_enabled']?'Open':'Paused').'</dd><dt>Email delivery</dt><dd>Disabled — PRA-E1 verification pilot only</dd></dl>';
+        echo '<section><h2>Service status</h2><dl><dt>Private storage</dt><dd>'.($diag['storage_ready']?'Ready':'Not initialized').'</dd><dt>PDO SQLite</dt><dd>'.($diag['sqlite']?'Available':'Unavailable').'</dd><dt>Sodium encryption</dt><dd>'.($diag['sodium']?'Available':'Unavailable').'</dd><dt>Enrollment</dt><dd>'.($diag['enrollment_enabled']?'Open':'Paused').'</dd><dt>Email delivery</dt><dd>Disabled — verification transport only</dd></dl>';
         if(!$preview){
             if(!$store){
                 echo '<p>Initialize private storage outside the public web root. The encryption key is generated on the host and never shown.</p>';
@@ -219,13 +226,21 @@ try{
                 echo '<button name="action" value="initialize">Initialize private storage</button></form>';
             }else{
                 echo '<form method="post" action="'.h(url(['pra_admin'=>'1'])).'">';formToken($csrf,$adminCsrf);
-                echo '<input type="hidden" name="enabled" value="'.($diag['enrollment_enabled']?'0':'1').'"><button name="action" value="enrollment">'.($diag['enrollment_enabled']?'Pause enrollment':'Open pilot enrollment').'</button></form><p>Opening enrollment saves consent and preferences. Verification is a separate manual pilot; recruitment delivery is disabled.</p>';
+                echo '<input type="hidden" name="enabled" value="'.($diag['enrollment_enabled']?'0':'1').'"><button name="action" value="enrollment">'.($diag['enrollment_enabled']?'Pause enrollment':'Open pilot enrollment').'</button></form><p>Opening enrollment saves consent and preferences. Verification is a separate opt-in transport; recruitment delivery is disabled.</p>';
             }
         }
         echo '</section>';
         if($store&&!$preview){
-            $vc=$store->verificationCounts();
-            echo '<section><h2>Verification transport</h2><dl><dt>SMTP configuration</dt><dd>'.h($transportStatus).'</dd><dt>Queued requests</dt><dd>'.h($vc['queued']??0).'</dd><dt>SMTP accepted</dt><dd>'.h($vc['sent']??0).'</dd><dt>Confirmed</dt><dd>'.h($vc['verified']??0).'</dd><dt>Not confirmed / in progress</dt><dd>'.h(($vc['failed']??0)+($vc['sending']??0)).'</dd></dl><p>Only an explicit server operator command may release a queued verification email. Credentials, addresses and verification codes are not displayed. No recruitment delivery worker exists in this increment.</p></section>';
+            $verificationWorker=$store->verificationWorkerState();$vc=$store->verificationCounts();
+            echo '<section id="pra-verification-transport"><h2>Verification transport</h2><dl><dt>SMTP configuration</dt><dd>'.h($transportStatus==='Ready — manual pilot only'&&$verificationWorker['enabled']?'Ready — automatic verification enabled':$transportStatus).'</dd><dt>Automatic verification worker</dt><dd>'.($verificationWorker['enabled']?'Enabled':'Paused').'</dd><dt>Last automatic attempt (UTC)</dt><dd>'.h($verificationWorker['last_attempt']?gmdate('Y-m-d H:i:s',$verificationWorker['last_attempt']):'Never').'</dd><dt>Last attempt result</dt><dd>'.h(str_replace('_',' ',$verificationWorker['last_status'])).'</dd><dt>Queued requests</dt><dd>'.h($vc['queued']??0).'</dd><dt>SMTP accepted</dt><dd>'.h($vc['sent']??0).'</dd><dt>Confirmed</dt><dd>'.h($vc['verified']??0).'</dd><dt>Not confirmed / in progress</dt><dd>'.h(($vc['failed']??0)+($vc['sending']??0)).'</dd></dl><p>Automatic processing is opt-in. The existing maintenance worker may attempt one verification email per five minutes, subject to available runtime budget and fresh membership. Failed or ambiguous transmissions are never automatically retried. Credentials, addresses and codes are not displayed. Recruitment delivery remains disabled.</p>';
+            if($verificationWorker['enabled']||$transportStatus==='Ready — manual pilot only'){
+                echo '<form method="post" action="'.h(adminUrl([],'pra-verification-transport')).'">';formToken($csrf,$adminCsrf);
+                echo '<input type="hidden" name="enabled" value="'.($verificationWorker['enabled']?'0':'1').'"><button name="action" value="verification_automatic">'.($verificationWorker['enabled']?'Pause automatic verification':'Enable automatic verification').'</button></form>';
+            }
+            $vp=$store->verificationPage(adminPageNumber('verification_page'));
+            echo '<h3>Verification requests</h3><div class="scroll"><table><thead><tr><th>Username</th><th>State</th><th>Requested (UTC)</th><th>Updated (UTC)</th><th>Result</th></tr></thead><tbody>';
+            foreach($vp['rows'] as $v)echo '<tr><td>'.h($v['username']).'</td><td>'.h(str_replace('_',' ',$v['state'])).'</td><td>'.h(gmdate('Y-m-d H:i:s',(int)$v['requested'])).'</td><td>'.h(gmdate('Y-m-d H:i:s',(int)$v['updated'])).'</td><td>'.h(str_replace('_',' ',$v['reason'])).'</td></tr>';
+            echo '</tbody></table></div>';adminPager($vp,'verification_page','Verification requests','pra-verification-transport');echo '</section>';
         }
         if($store&&!$preview)PlanningAdmin::render($store,$csrf,$adminCsrf,$planRunId?:null);
         echo '<section id="pra-subscribers"><h2>Subscriber registry</h2><p>No email addresses, ciphertext, keys or address hashes are exposed by this interface.</p>';
@@ -306,7 +321,7 @@ try{
     $p=$own['preferences']??Registry::defaults();
     pageStart('Personal Recruitment Alerts');
     echo '<p>Signed in as <strong>'.h($user).'</strong> · <a href="/">Return to dashboard</a></p>';
-    echo '<p class="notice">Save your preferences when enrollment is open. Address verification is available only in the controlled pilot. Recruitment emails are not enabled.</p>';
+    echo '<p class="notice">Save your preferences when enrollment is open. Address verification is available when the protected transport is enabled. Recruitment emails are not enabled.</p>';
     if($preview)echo '<p class="notice">Candidate preview: no access to the production registry and no writes.</p>';
     if($message!=='')echo '<p class="notice" role="status">'.h($message).'</p>';
     if($own)echo '<p>Status: <strong>'.h(labelStatus($own['status'])).'</strong></p>';
@@ -342,7 +357,7 @@ try{
         $v=$store->verificationStatus($recordKey);$state=$v['state']??'not_requested';
         echo '<section><h2>Verify your email address</h2><p>Verification request: '.h(str_replace('_',' ',$state)).'. Recruitment delivery remains disabled.</p>';
         if($transportStatus==='Ready — manual pilot only'&&$diag['enrollment_enabled']){
-            echo '<form method="post" action="/api/emailalerts/">';formToken($csrf);echo '<button name="action" value="request_verification">Request verification email</button></form><p>A server operator must release this request. A new request invalidates the previous code.</p>';
+            echo '<form method="post" action="/api/emailalerts/">';formToken($csrf);echo '<button name="action" value="request_verification">Request verification email</button></form><p>'.($verificationWorker['enabled']?'The maintenance worker processes queued requests when resources are available.':'A server operator must release this request.').' A new request invalidates the previous code.</p>';
         }else echo '<p>Verification requests are currently paused.</p>';
         echo '<form method="post" action="/api/emailalerts/">';formToken($csrf);
         echo '<label>Verification code<input id="praVerificationCode" name="verification_code" type="text" autocomplete="off" required maxlength="64" pattern="[a-f0-9]{64}"></label><button id="praConfirmVerification" name="action" value="confirm_verification">Confirm email address</button></form><script defer src="/assets/js/pages/emailalerts-verification.js?v=2.16.11-pra-e2-ui"></script></section>';

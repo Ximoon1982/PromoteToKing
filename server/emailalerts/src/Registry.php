@@ -378,7 +378,89 @@ final class Registry
             $this->db->prepare("DELETE FROM pra_verification WHERE record_key IN (SELECT record_key FROM pra_verification WHERE updated<? AND state IN ('verified','failed','cancelled') LIMIT 50)")->execute([$now-90*86400]);
         });
     }
-    /** Only the explicitly invoked operator CLI can claim a single queued request. */
+    /** Separate opt-in worker state. No migration of existing consent or verification records. */
+    private function verificationWorkerSchema():void
+    {
+        if($this->db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pra_verification_worker'")->fetchColumn()!==false)return;
+        $this->write(function(){
+            $this->db->exec("CREATE TABLE IF NOT EXISTS pra_verification_worker (club TEXT PRIMARY KEY,enabled INTEGER NOT NULL DEFAULT 0,last_attempt INTEGER NOT NULL DEFAULT 0,last_finished INTEGER NOT NULL DEFAULT 0,last_status TEXT NOT NULL DEFAULT 'never')");
+            $this->db->prepare('INSERT OR IGNORE INTO pra_verification_worker(club) VALUES(?)')->execute([self::CLUB]);
+        });
+    }
+    public function verificationWorkerState():array
+    {
+        $this->verificationWorkerSchema();$q=$this->db->prepare('SELECT enabled,last_attempt,last_finished,last_status FROM pra_verification_worker WHERE club=?');$q->execute([self::CLUB]);$r=$q->fetch();
+        if(!$r)throw new RuntimeException('Verification worker settings unavailable.');
+        return ['enabled'=>(int)$r['enabled']===1,'last_attempt'=>(int)$r['last_attempt'],'last_finished'=>(int)$r['last_finished'],'last_status'=>(string)$r['last_status']];
+    }
+    public function setVerificationWorker(bool $enabled,string $actor):void
+    {
+        $this->verificationWorkerSchema();$actor=self::username($actor);
+        $this->write(function()use($enabled,$actor){
+            if($this->verificationWorkerState()['enabled']===$enabled)return;
+            $this->db->prepare('UPDATE pra_verification_worker SET enabled=? WHERE club=?')->execute([(int)$enabled,self::CLUB]);
+            $this->event('@settings',$enabled?'automatic_verification_enabled':'automatic_verification_paused',$actor,null,null);
+        });
+    }
+    public function verificationDue(int $now):bool
+    {
+        $state=$this->verificationWorkerState();if(!$state['enabled']||!$this->enrollmentEnabled()||$state['last_attempt']>$now-300)return false;
+        $this->verificationSchema();
+        $q=$this->db->prepare("SELECT 1 FROM pra_verification WHERE (state='queued' AND requested>=? AND updated<=?) OR (state='queued' AND requested<?) OR (state='sending' AND updated<?) OR (state='sent' AND expires<=?) LIMIT 1");
+        $q->execute([$now-86400,$now,$now-86400,$now-900,$now]);return $q->fetchColumn()!==false;
+    }
+    /** Expired/ambiguous work is terminal, never silently requeued. */
+    public function verificationSweep(int $now):void
+    {
+        if(PHP_SAPI!=='cli')throw new RuntimeException('Verification worker requires CLI.');
+        $this->verificationSchema();
+        $this->write(function()use($now){
+            $q=$this->db->prepare("SELECT record_key,state FROM pra_verification WHERE (state='queued' AND requested<?) OR (state='sending' AND updated<?) OR (state='sent' AND expires<=?) ORDER BY updated LIMIT 20");$q->execute([$now-86400,$now-900,$now]);
+            foreach($q->fetchAll() as $r){
+                $this->db->prepare("UPDATE pra_verification SET state='failed',reason=?,updated=?,token_hash=NULL,attempt=NULL WHERE record_key=? AND state=?")->execute([$r['state']==='sending'?'transport_not_confirmed':'request_expired',$now,$r['record_key'],$r['state']]);
+                $this->event($r['record_key'],'verification_request_expired','scheduler',null,null);
+            }
+        });
+    }
+    public function queuedVerifications(int $now):array
+    {
+        if(PHP_SAPI!=='cli')throw new RuntimeException('Verification worker requires CLI.');
+        $this->verificationSchema();$q=$this->db->prepare("SELECT v.record_key,s.player_id,v.revision,v.requested FROM pra_verification v JOIN subscriptions s ON s.club=? AND s.username=v.record_key AND s.revision=v.revision WHERE v.state='queued' AND v.requested>=? AND s.status='pending_verification' AND s.player_id IS NOT NULL AND s.email_cipher IS NOT NULL AND s.consent_version IS NOT NULL ORDER BY v.updated,v.record_key LIMIT 5");$q->execute([self::CLUB,$now-86400]);return $q->fetchAll();
+    }
+    public function deferVerification(string $key,int $revision,int $requested,int $now,bool $notMember=false):void
+    {
+        if(PHP_SAPI!=='cli')throw new RuntimeException('Verification worker requires CLI.');
+        $key=self::recordKey($key);$this->write(function()use($key,$revision,$requested,$now,$notMember){
+            $q=$this->db->prepare("UPDATE pra_verification SET state=?,reason=?,updated=? WHERE record_key=? AND revision=? AND requested=? AND state='queued'");
+            $q->execute([$notMember?'cancelled':'queued',$notMember?'membership_ended':'identity_deferred',$now,$key,$revision,$requested]);
+            if($notMember&&$q->rowCount())$this->event($key,'verification_membership_ended','scheduler',null,null);
+        });
+    }
+    /** One automatic attempt per five minutes across concurrent workers. */
+    public function reserveVerificationAttempt(int $now):bool
+    {
+        if(PHP_SAPI!=='cli')return false;
+        $this->verificationWorkerSchema();
+        return $this->write(function()use($now){
+            if(!$this->enrollmentEnabled())return false;
+            $q=$this->db->prepare("UPDATE pra_verification_worker SET last_attempt=?,last_status='attempting' WHERE club=? AND enabled=1 AND last_attempt<=?");
+            $q->execute([$now,self::CLUB,$now-300]);return $q->rowCount()===1;
+        });
+    }
+    public function finishVerificationWorker(string $status,int $now):void
+    {
+        if(PHP_SAPI!=='cli'||!in_array($status,['smtp_accepted','transport_not_confirmed','deferred','no_current_request'],true))throw new RuntimeException('Invalid verification worker result.');
+        $this->db->prepare('UPDATE pra_verification_worker SET last_finished=?,last_status=? WHERE club=?')->execute([$now,$status,self::CLUB]);
+    }
+    public function verificationPage(int $page):array
+    {
+        $this->verificationSchema();$total=(int)$this->db->query('SELECT COUNT(*) FROM pra_verification')->fetchColumn();
+        $page=max(1,min(max(1,(int)ceil($total/10)),$page));
+        $q=$this->db->prepare('SELECT COALESCE(s.display_username,s.username,v.record_key) AS username,v.state,v.requested,v.updated,v.reason FROM pra_verification v LEFT JOIN subscriptions s ON s.club=? AND s.username=v.record_key ORDER BY v.updated DESC,v.record_key LIMIT 10 OFFSET ?');
+        $q->bindValue(1,self::CLUB);$q->bindValue(2,($page-1)*10,PDO::PARAM_INT);$q->execute();
+        return ['rows'=>$q->fetchAll(),'total'=>$total,'page'=>$page,'size'=>10];
+    }
+    /** Explicit operator or opt-in worker CLI only; atomic single-request claim. */
     public function claimVerification(string $key,int $now):?array
     {
         if(PHP_SAPI!=='cli')throw new RuntimeException('Verification transport requires CLI.');
@@ -404,15 +486,15 @@ final class Registry
         $q=$this->db->prepare("SELECT 1 FROM pra_verification v JOIN subscriptions s ON s.club=? AND s.username=v.record_key AND s.revision=v.revision WHERE v.record_key=? AND v.revision=? AND v.attempt=? AND v.state='sending' AND v.expires>? AND s.status='pending_verification' AND s.consent_version IS NOT NULL AND s.email_cipher IS NOT NULL");
         $q->execute([self::CLUB,self::recordKey($key),$revision,$attempt,$now]);return $this->enrollmentEnabled()&&$q->fetchColumn()!==false;
     }
-    public function finishVerification(string $key,string $attempt,bool $accepted,int $now):void
+    public function finishVerification(string $key,string $attempt,bool $accepted,int $now,string $actor='operator'):void
     {
         if(PHP_SAPI!=='cli')throw new RuntimeException('Verification transport requires CLI.');
         $key=self::recordKey($key);
-        $this->write(function()use($key,$attempt,$accepted,$now){
+        $actor=self::username($actor);$this->write(function()use($key,$attempt,$accepted,$now,$actor){
             // No automatic retries. A lost final SMTP acknowledgement is ambiguous.
             $q=$this->db->prepare("UPDATE pra_verification SET state=?,updated=?,reason=?,attempt=NULL,token_hash=CASE WHEN CAST(? AS INTEGER)=1 THEN token_hash ELSE NULL END WHERE record_key=? AND attempt=? AND state='sending'");
             $q->execute([$accepted?'sent':'failed',$now,$accepted?'smtp_accepted':'transport_not_confirmed',(int)$accepted,$key,$attempt]);
-            if($q->rowCount())$this->event($key,$accepted?'verification_mail_accepted':'verification_mail_not_confirmed','operator',null,null);
+            if($q->rowCount())$this->event($key,$accepted?'verification_mail_accepted':'verification_mail_not_confirmed',$actor,null,null);
         });
     }
     public function confirmVerification(string $key,string $token,int $now):void

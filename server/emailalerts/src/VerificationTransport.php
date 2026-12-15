@@ -34,8 +34,8 @@ final class VerificationTransport
     {
         if(!preg_match('/^[a-f0-9]{64}$/D',$token))throw new RuntimeException('Invalid verification code.');
         $url='https://www.promotetoking.org/api/emailalerts/?verify=1#verify='.$token;
-        $text="Hello {$username}!\n\nYou requested email verification for Promote to King recruitment alerts.\nSign in to your Chess.com account and open this link to confirm your address:\n{$url}\n\nIf needed, paste this code on the subscription page:\n{$token}\n\nThe code expires in 24 hours and can be used once. If you did not request this, ignore this message. No recruitment emails are enabled yet.\n";
-        $html='<html><body style="font:16px Arial,sans-serif;color:#142437"><h1>Promote to King</h1><p>Hello '.htmlspecialchars($username,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'!</p><p>You requested email verification for recruitment alerts. Sign in with Chess.com and confirm your address.</p><p><a href="'.$url.'">Verify email address</a></p><p>If needed, paste this code on the subscription page:</p><p style="word-break:break-all">'.$token.'</p><p>The code expires in 24 hours and can be used once. If you did not request this, ignore this message. No recruitment emails are enabled yet.</p></body></html>';
+        $text="Hello {$username}!\n\nYou requested email verification for Promote to King recruitment alerts.\nOpen this link to verify your address. If needed, sign in with Chess.com to complete verification:\n{$url}\n\nIf needed, paste this code on the subscription page:\n{$token}\n\nThe code expires in 24 hours and can be used once. If you did not request this, ignore this message. No recruitment emails are enabled yet.\n";
+        $html='<html><body style="font:16px Arial,sans-serif;color:#142437"><h1>Promote to King</h1><p>Hello '.htmlspecialchars($username,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'!</p><p>You requested email verification for recruitment alerts. Open the link to verify your address. If needed, sign in with Chess.com to complete verification.</p><p><a href="'.$url.'">Verify email address</a></p><p>If needed, paste this code on the subscription page:</p><p style="word-break:break-all">'.$token.'</p><p>The code expires in 24 hours and can be used once. If you did not request this, ignore this message. No recruitment emails are enabled yet.</p></body></html>';
         return ['subject'=>'Promote to King — verify your email address','text'=>$text,'html'=>$html];
     }
     public static function mime(string $from,string $to,array $message):string
@@ -49,14 +49,15 @@ final class VerificationTransport
     }
     /** Single message, TLS certificate/hostname verified, no plaintext fallback.
      * Only success after final SMTP 250 is recorded; no automatic retry. */
-    public static function send(array $cfg,string $to,array $message,callable $stillCurrent):void
+    public static function send(array $cfg,string $to,array $message,callable $stillCurrent,?float $hardDeadline=null):void
     {
         if(PHP_SAPI!=='cli')throw new RuntimeException('Verification transport requires CLI.');
         $cfg=self::validate($cfg);if(!$cfg['verification_enabled']||!self::address($to))throw new RuntimeException('Verification transport disabled.');
-        $data=self::mime($cfg['from'],$to,$message);$deadline=microtime(true)+18;
+        $data=self::mime($cfg['from'],$to,$message);$deadline=min($hardDeadline??INF,microtime(true)+18);
+        $connectTimeout=min(5.0,$deadline-microtime(true));if($connectTimeout<0.25)throw new RuntimeException('SMTP deadline exceeded.');
         $ctx=stream_context_create(['ssl'=>['verify_peer'=>true,'verify_peer_name'=>true,'peer_name'=>$cfg['host'],'SNI_enabled'=>true,'allow_self_signed'=>false,'crypto_method'=>STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT|STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT]]);
         $scheme=$cfg['security']==='tls'?'tls':'tcp';
-        $socket=@stream_socket_client($scheme.'://'.$cfg['host'].':'.$cfg['port'],$errno,$error,5,STREAM_CLIENT_CONNECT,$ctx);
+        $socket=@stream_socket_client($scheme.'://'.$cfg['host'].':'.$cfg['port'],$errno,$error,$connectTimeout,STREAM_CLIENT_CONNECT,$ctx);
         if(!$socket)throw new RuntimeException('SMTP connection not confirmed.');
         try{
             $timeout=static function()use($socket,$deadline):void{$remaining=$deadline-microtime(true);if($remaining<=0)throw new RuntimeException('SMTP deadline exceeded.');$s=min(5,$remaining);stream_set_timeout($socket,(int)$s,(int)(($s-(int)$s)*1000000));};
@@ -87,7 +88,7 @@ final class VerificationTransport
             if(!$stillCurrent())throw new RuntimeException('Verification request changed.');
             $cmd('MAIL FROM:<'.$cfg['from'].'>',[250]);$cmd('RCPT TO:<'.$to.'>',[250,251]);
             if(!$stillCurrent())throw new RuntimeException('Verification request changed.');
-            $cmd('DATA',[354]);$write(preg_replace('/^\./m','..',$data).".\r\n");$read([250]);
+            $cmd('DATA',[354]);if(!$stillCurrent())throw new RuntimeException('Verification request changed.');$write(preg_replace('/^\./m','..',$data).".\r\n");$read([250]);
             // QUIT is not needed to establish acceptance; don't convert accepted mail into a retry.
             @fwrite($socket,"QUIT\r\n");
         }finally{fclose($socket);}

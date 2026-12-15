@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Loopback TLS-only SMTP qualification. No external connection or real address."""
-import base64,email,os,socket,ssl,subprocess,tempfile,threading
+import base64,email,json,os,re,shutil,socket,ssl,subprocess,tempfile,threading
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 HOST='smtp.pra.test'
@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as d:
     Path(ext).write_text('subjectAltName=DNS:'+HOST+'\nextendedKeyUsage=serverAuth\n')
     openssl('x509','-req','-in',csr,'-CA',ca,'-CAkey',key,'-CAcreateserial','-days','1','-extfile',ext,'-out',cert)
     tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.minimum_version=ssl.TLSVersion.TLSv1_2;tls.load_cert_chain(cert,skey)
-    def run(mode,trust=True,current=True):
+    def run(mode,trust=True,current=True,worker_root=None):
         port=465 if mode=='tls' else 587
         listener=socket.socket();listener.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);listener.bind(('127.0.0.1',port));listener.listen(1);listener.settimeout(8)
         transcript=[];fail=[]
@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as d:
                     if v==b'.\r\n':break
                     raw.append(v)
                 msg=email.message_from_bytes(b''.join(raw));assert msg.is_multipart() and len(msg.get_payload())==2
-                assert b'#verify='+b'a'*64 in msg.get_payload(0).get_payload(decode=True)
+                assert (re.search(rb'#verify=[a-f0-9]{64}',msg.get_payload(0).get_payload(decode=True)) if worker_root else b'#verify='+b'a'*64 in msg.get_payload(0).get_payload(decode=True))
                 sock.sendall(b'250 queued\r\n')
             except (ssl.SSLError,AssertionError,OSError) as exc:
                 if trust:fail.append(type(exc).__name__)
@@ -54,10 +54,31 @@ with tempfile.TemporaryDirectory() as d:
                 listener.close()
         worker=threading.Thread(target=server,daemon=True);worker.start()
         args=['php']+(['-d','openssl.cafile='+ca] if trust else [])+['-r',PHP,str(ROOT),str(port),mode,'yes' if current else 'no']
+        if worker_root:
+            args=['php']+(['-d','openssl.cafile='+ca] if trust else [])+[str(ROOT/'tests/pra_e2_verification_worker_v21611.php'),str(worker_root),'process']
         result=subprocess.run(args,capture_output=True,timeout=25);worker.join(10)
         assert not worker.is_alive() and not fail,(mode,trust,current,fail)
-        assert (result.returncode==0)==(trust and current),(mode,trust,current,result.stdout)
+        if worker_root:
+            assert result.returncode==0 and json.loads(result.stdout)['status']==('smtp_accepted' if trust else 'transport_not_confirmed'),(result.stdout,result.stderr)
+        else:assert (result.returncode==0)==(trust and current),(mode,trust,current,result.stdout)
         if not trust:assert not any(v.startswith(b'AUTH ') for v in transcript)
         if not current:assert not any(v.startswith(b'MAIL FROM:') for v in transcript)
     run('tls');run('starttls');run('tls',trust=False);run('starttls',current=False)
-print('PASS E1 loopback implicit TLS, STARTTLS, untrusted certificate rejection, pre-envelope revalidation and multipart SMTP acceptance')
+    print('PASS E1 loopback implicit TLS, STARTTLS, untrusted certificate rejection, pre-envelope revalidation and multipart SMTP acceptance')
+    # Exact active-slot layout: use real worker and protected registry, not a mock SMTP function.
+    physical=Path(d)/'physical';physical.mkdir()
+    control=physical/'runtime/release-control'
+    app=control/'runtime-trees/fixture/app'
+    for name in ('Registry.php','Identity.php','VerificationTransport.php','VerificationWorker.php'):
+        rel=Path('server/emailalerts/src')/name
+        dst=app/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
+    (control/'state.json').write_text(json.dumps({'mode':'slots','public_release':'fixture'}))
+    conf=physical/'server/team-points/config/config.local.php';conf.parent.mkdir(parents=True)
+    conf.write_text("<?php return ['storage'=>['runtime_dir'=>"+repr(str(physical/'runtime'))+"]];")
+    def fixture(action):
+        subprocess.run(['php',str(ROOT/'tests/pra_e2_verification_worker_v21611.php'),str(physical),action],check=True,timeout=25)
+    fixture('seed')
+    run('tls',worker_root=physical)
+    fixture('assert_accept')
+    run('tls',trust=False,worker_root=physical)
+    fixture('assert_failure')

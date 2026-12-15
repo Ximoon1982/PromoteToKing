@@ -105,15 +105,28 @@ try{
     $order=($minute%2===0)?['club','player']:['player','club'];
     $out['lane_order']=$order;
 
+    // Reserve a bounded SMTP window only when automatic verification is enabled,
+    // a queued/expired request exists, and both normal lanes still have a budget.
+    // Fair-play and LPPM priorities above remain unchanged.
+    $verificationReserved=false;$laneHardDeadline=$hardDeadline;
+    $out['verification_transport']=['status'=>'paused_or_idle'];
+    if($club==='promote-to-king'&&$hardDeadline-microtime(true)>=30.0){
+        try{
+            require_once dirname(__DIR__,2).'/emailalerts/src/VerificationWorker.php';
+            if(\P2K\EmailAlerts\VerificationWorker::pending($club)){
+                $verificationReserved=true;$laneHardDeadline=$hardDeadline-\P2K\EmailAlerts\VerificationWorker::BUDGET;
+            }
+        }catch(Throwable){$out['verification_transport']=['status'=>'deferred'];}
+    }
     foreach($order as $index=>$lane){
         $lanesLeft=count($order)-$index;
-        $remaining=max(0.0,$hardDeadline-microtime(true)-2.0);
+        $remaining=max(0.0,$laneHardDeadline-microtime(true)-2.0);
         if($remaining<6.0){
             $out['lanes'][$lane]=['ran'=>false,'deferred'=>true,'reason'=>'maintenance_budget_exhausted'];
             continue;
         }
         $slice=max(6.0,$remaining/$lanesLeft);
-        $laneDeadline=min($hardDeadline-1.5,microtime(true)+$slice);
+        $laneDeadline=min($laneHardDeadline-1.5,microtime(true)+$slice);
         $traceStage('lane-'.$lane.'-start');
         $out['lanes'][$lane]=(new CronMaintenanceCoordinator(
             $core,
@@ -126,6 +139,14 @@ try{
         $traceStage('lane-'.$lane.'-end');
     }
 
+    if($verificationReserved){
+        try{
+            try{$core->exec('SET SESSION max_statement_time=1.0');}catch(Throwable){}
+            $out['verification_transport']=\P2K\EmailAlerts\VerificationWorker::maintenance($core,$club,min($hardDeadline-2.0,microtime(true)+\P2K\EmailAlerts\VerificationWorker::BUDGET-2.0));
+            $traceStage('pra-verification-'.($out['verification_transport']['status']??'unknown'));
+        }catch(Throwable){$out['verification_transport']=['status'=>'deferred'];}
+        finally{try{$core->exec('SET SESSION max_statement_time=0');}catch(Throwable){}}
+    }
     // PRA-C: planning-only bounded slice in the existing active-release
     // worker. Preserve all earlier maintenance priorities; no extra CRON.
     if($club==='promote-to-king'&&microtime(true)+2.0<$hardDeadline){
