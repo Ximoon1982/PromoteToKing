@@ -1,8 +1,8 @@
-name: P2K 2.16.11 PRA-F production qualification and installer
+name: P2K 2.16.11 PRA-F refinement qualification and installer
 on:
   push:
     branches: ['release/v2.16.11']
-    paths: ['tools/build-p2k-v21611-pra-a.py','.github/workflows/p2k-v21611-pra-a.yml','tests/pra_a_v21611.php','tests/pra_a_http_v21611.py','api/emailalerts/**','server/emailalerts/**','assets/css/emailalerts.css','assets/js/pages/emailalerts-frame.js','tests/pra_a_scroll_v21611.py','tests/pra_a_admin_session_v21611.php','server/team-points/src/Auth.php','assets/js/admin/admin-shell.js','assets/js/pages/emailalerts-reconnect.js','tests/pra_b_v21611.php','tests/pra_b2_v21611.php','tests/pra_b3_v21611.php','tests/pra_c_v21611.php','tests/pra_d_cache_v21611.cjs','tests/pra_d_renderer_v21611.php','tests/pra_e1_verification_v21611.php','tests/pra_roster_ingest_v21611.php','tests/pra_roster_parity_v21611.cjs','tests/pra_e2_ui_v21611.php','assets/js/pages/emailalerts-pagination.js','docs/v21611-pra-e2-ui.md','tests/pra_e2_verification_worker_v21611.php','docs/v21611-pra-e2-verification.md','tests/pra_e2_enrollment_v21611.php','docs/v21611-pra-e2-enrollment.md','tests/pra_e2_queue_v21611.php','docs/v21611-pra-e2-queue.md','docs/v21611-pra-e2-admin.md','docs/v21611-pra-e2-sender.md','docs/v21611-pra-f.md','tests/pra_e2_sender_worker_v21611.php','assets/js/pages/emailalerts-unsubscribe.js','assets/js/shared/match-lineup-model.js','server/team-points-green/src/RegistrationRoster.php','server/team-points-green/sql/core-schema.sql','docs/v21611-pra-e1-roster.md','tests/pra_e1_smtp_v21611.py','assets/js/pages/emailalerts-verification.js','docs/v21611-pra-e1.md','assets/js/pages/find-match.js','docs/v21611-pra-d.md','server/team-points/bin/maintenance.php','server/widgets/src/RecruitmentNeed.php','server/widgets/src/RecruitmentRadarGreenReadService.php','server/team-points-green/src/GreenRepository.php','assets/js/widgets/p2k-recruitment-radar-v2159.js','server/widgets/public/embed.php']
+    paths: ['tools/build-p2k-v21611-pra-a.py','.github/workflows/p2k-v21611-pra-a.yml','tests/pra_a_v21611.php','tests/pra_a_http_v21611.py','api/emailalerts/**','server/emailalerts/**','assets/css/emailalerts.css','assets/js/pages/emailalerts-frame.js','tests/pra_a_scroll_v21611.py','tests/pra_a_admin_session_v21611.php','server/team-points/src/Auth.php','assets/js/admin/admin-shell.js','assets/js/pages/emailalerts-reconnect.js','tests/pra_b_v21611.php','tests/pra_b2_v21611.php','tests/pra_b3_v21611.php','tests/pra_c_v21611.php','tests/pra_d_cache_v21611.cjs','tests/pra_d_renderer_v21611.php','tests/pra_e1_verification_v21611.php','tests/pra_roster_ingest_v21611.php','tests/pra_roster_parity_v21611.cjs','tests/pra_e2_ui_v21611.php','assets/js/pages/emailalerts-pagination.js','docs/v21611-pra-e2-ui.md','tests/pra_e2_verification_worker_v21611.php','docs/v21611-pra-e2-verification.md','tests/pra_e2_enrollment_v21611.php','docs/v21611-pra-e2-enrollment.md','tests/pra_e2_queue_v21611.php','docs/v21611-pra-e2-queue.md','docs/v21611-pra-e2-admin.md','docs/v21611-pra-e2-sender.md','docs/v21611-pra-f.md','docs/v21611-pra-f-refinement.md','tests/pra_f_images_v21611.php','tests/pra_e2_sender_worker_v21611.php','assets/js/pages/emailalerts-unsubscribe.js','assets/js/shared/match-lineup-model.js','server/team-points-green/src/RegistrationRoster.php','server/team-points-green/sql/core-schema.sql','docs/v21611-pra-e1-roster.md','tests/pra_e1_smtp_v21611.py','assets/js/pages/emailalerts-verification.js','docs/v21611-pra-e1.md','assets/js/pages/find-match.js','docs/v21611-pra-d.md','server/team-points/bin/maintenance.php','server/widgets/src/RecruitmentNeed.php','server/widgets/src/RecruitmentRadarGreenReadService.php','server/team-points-green/src/GreenRepository.php','assets/js/widgets/p2k-recruitment-radar-v2159.js','server/widgets/public/embed.php']
 permissions:
   contents: read
   actions: read
@@ -17,7 +17,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: zip,pdo_sqlite,pdo_mysql,sodium
+          extensions: zip,pdo_sqlite,pdo_mysql,sodium,gd,curl
           coverage: none
       - name: Syntax, existing widget scope and renderer regressions
         run: |
@@ -48,6 +48,8 @@ jobs:
           php tests/pra_c_v21611.php
           php -l server/emailalerts/src/MessageRenderer.php
           php -l server/emailalerts/src/MessageAssets.php
+          php -l server/emailalerts/src/MessageImages.php
+          php tests/pra_f_images_v21611.php
           php tests/pra_d_renderer_v21611.php
           node tests/pra_d_cache_v21611.cjs
           php -l server/emailalerts/src/MemberReason.php
@@ -94,18 +96,18 @@ jobs:
           python3 tests/pra_a_scroll_v21611.py
       - uses: actions/download-artifact@v4
         with:
-          name: P2K-2.16.11-PRA-E2-SENDER-installer
-          run-id: 49556220448
+          name: P2K-2.16.11-PRA-F-installer
+          run-id: 49565860512
           github-token: ${{ github.token }}
           path: base
       - name: Build cumulative package and check actual Release Control upload
         run: |
-          python3 tools/build-p2k-v21611-pra-a.py base/P2K_2.16.11_PRA_E2_SENDER_RC_9b01e75eca39.zip
-          php tests/pyr6_release_zip.php dist/P2K_2.16.11_PRA_F_RC_*.zip
+          python3 tools/build-p2k-v21611-pra-a.py base/P2K_2.16.11_PRA_F_RC_6567a398c067.zip
+          php tests/pyr6_release_zip.php dist/P2K_2.16.11_PRA_F_REFINEMENT_RC_*.zip
           (cd dist && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: P2K-2.16.11-PRA-F-installer
+          name: P2K-2.16.11-PRA-F-REFINEMENT-installer
           path: dist/*
           if-no-files-found: error
           retention-days: 30

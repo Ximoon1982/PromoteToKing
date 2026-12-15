@@ -168,8 +168,9 @@ final class Simulation
                 'ratingRangeLabel'=>$limits['maxRating']>0?$limits['minRating'].'–'.$limits['maxRating']:($limits['minRating']>0?$limits['minRating'].'+':'Open rating')];
             if($state==='qualifying'){
                 require_once __DIR__.'/MemberReason.php';
-                $oddsKey='win:'.$cacheKey;
-                $odds=$manualOnly?null:($memo!==null&&array_key_exists($oddsKey,$memo)?$memo[$oddsKey]:MemberReason::project($d,$limits,(float)($identity[$variant==='chess960'?'chess960':'classical']??0),$need));
+                $entry['manualCritical']=$critical;
+                $oddsKey='win:'.($critical?'critical:':'digest:').$cacheKey;
+                $odds=!$completeRatings?null:($memo!==null&&array_key_exists($oddsKey,$memo)?$memo[$oddsKey]:MemberReason::project($d,$limits,(float)($identity[$variant==='chess960'?'chess960':'classical']??0),$need,$critical));
                 if($memo!==null&&count($memo)<4096)$memo[$oddsKey]=$odds;
                 if($odds!==null)$entry['winOdds']=$odds;
                 $matches[]=$entry;

@@ -30,6 +30,11 @@ function currentJob(Registry $s,int $now):array
 if($action==='seed'){
     $s=Registry::initialize($root);$s->setEnrollment(true,'admin');
     $dir=Registry::privateRoot($root).'/transport';mkdir($dir,0700);
+    // A real, validated PNG is already cached: the sender must not need
+    // external CDN access during the isolated SMTP qualification.
+    $img=base64_decode('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGP8nyfHQApgIkn1qIZRDUNKAwDrxwGr9euF3AAAAABJRU5ErkJggg==',true);
+    $cache=Registry::privateRoot($root).'/message-images-v1';mkdir($cache,0700);
+    $f=$cache.'/'.hash('sha256','https://images.chesscomfiles.com/uploads/v1/fixture.png').'.img';file_put_contents($f,$img);chmod($f,0600);
     $cfg=['host'=>'smtp.pra.test','port'=>465,'security'=>'tls','username'=>'fixture-user','password'=>'fixture-password','from'=>'sender@example.invalid','verification_enabled'=>false];
     file_put_contents($dir.'/smtp.json',json_encode($cfg));chmod($dir.'/smtp.json',0600);
     $g=new PDO('sqlite:'.$root.'/green.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
@@ -95,7 +100,15 @@ if($action==='assert_accept'){
     mustS($d->runState($data['first'])['state']==='accepted','real SMTP acceptance receipt');
     mustS(!SenderWorker::pending(Registry::CLUB),'global attempt cooldown');
     mustS(!$d->removeRecent(SenderStore::PILOT,[['matchId'=>'900']],$now),'attempted match suppressed');
+    $planner=new Planner($s,$g);$l=$planner->ledger();
+    $duplicate=$planner->start('critical',['900'],'duplicate-only','admin',$now);
+    $r=$planner->step($duplicate,$now,microtime(true)+5);
+    $counts=$d->criticalPreviewCounts($duplicate,$now);
+    mustS($counts===['eligible'=>1,'sendable'=>0,'duplicate_only'=>1,'suppressed'=>1]&&!$d->canAuthorize($r,$now),'duplicate-only preview cannot authorize live delivery');
+    $l->cancel($duplicate,'admin',$now);
     $run=campaign($s,$g,['900','902'],$now,true);
+    $counts=$d->criticalPreviewCounts($run,$now);
+    mustS($counts===['eligible'=>1,'sendable'=>1,'duplicate_only'=>0,'suppressed'=>1]&&$d->recentAttempts(SenderStore::PILOT,$now)[900]['state']==='accepted','mixed recent attempt visible and fresh match still sendable');
     privateDb($root)->exec('UPDATE pra_sender_clock SET last_attempt=last_attempt-301');
     $j=currentJob($s,$now);
     mustS((int)$j['run_id']===$run&&array_column($d->removeRecent(SenderStore::PILOT,$j['matches'],$now),'matchId')===['902'],'duplicate across live critical plans removed');
@@ -105,6 +118,8 @@ if($action==='assert_accept'){
 if($action==='assert_failure'){
     mustS($d->runState($data['second'])['state']==='not_confirmed','lost final SMTP response terminal');
     mustS(!$d->removeRecent(SenderStore::PILOT,[['matchId'=>'902']],$now),'ambiguous match suppressed');
+    mustS($d->recentAttempts(SenderStore::PILOT,$now)[902]['state']==='not_confirmed','unconfirmed attempts visible in duplicate review');
+    echo "PASS F refinement duplicate-only authorization blocked, mixed preview counts and ambiguous attempts preserved\n";
     privateDb($root)->exec('UPDATE pra_sender_clock SET last_attempt=last_attempt-301');
     $d->refresh($now);mustS($d->next($now)===null,'no automatic retry');
     // Enable only future digest slots; a test-only old consent time permits a real

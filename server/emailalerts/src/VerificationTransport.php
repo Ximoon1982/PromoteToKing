@@ -44,7 +44,25 @@ final class VerificationTransport
         $boundary='p2k_'.bin2hex(random_bytes(16));
         $head=['Date: '.gmdate('D, d M Y H:i:s').' +0000','From: Promote to King <'.$from.'>','To: <'.$to.'>','Subject: =?UTF-8?B?'.base64_encode($message['subject']).'?=','Message-ID: <'.bin2hex(random_bytes(16)).'@promotetoking.org>','MIME-Version: 1.0','Content-Type: multipart/alternative; boundary="'.$boundary.'"'];
         $out=implode("\r\n",$head)."\r\n\r\n";
-        foreach(['text'=>'text/plain','html'=>'text/html'] as $k=>$type)$out.='--'.$boundary."\r\nContent-Type: {$type}; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n".chunk_split(base64_encode($message[$k]),76,"\r\n");
+        $encode=static fn(string $bytes):string=>chunk_split(base64_encode($bytes),76,"\r\n");
+        $out.='--'.$boundary."\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n".$encode($message['text']);
+        $parts=$message['inline_images']??[];
+        if(!$parts){
+            $out.='--'.$boundary."\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n".$encode($message['html']);
+        }else{
+            require_once __DIR__.'/MessageImages.php';
+            if(!is_array($parts)||count($parts)>MessageImages::MAX_PARTS)throw new RuntimeException('Invalid inline image count.');
+            $related='p2k_related_'.bin2hex(random_bytes(16));
+            $out.='--'.$boundary."\r\nContent-Type: multipart/related; type=\"text/html\"; boundary=\"".$related."\"\r\n\r\n";
+            $out.='--'.$related."\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n".$encode($message['html']);
+            foreach($parts as $cid=>$part){
+                $bytes=$part['bytes']??null;$type=$part['type']??null;
+                if(!is_string($bytes)||!is_string($type)||MessageImages::type($bytes)!==$type||$cid!==hash('sha256',$bytes).'@images.promotetoking.org'||!str_contains($message['html'],'src="cid:'.$cid.'"'))throw new RuntimeException('Invalid inline image.');
+                $ext=$type==='image/png'?'png':'jpg';
+                $out.='--'.$related."\r\nContent-Type: ".$type."\r\nContent-Transfer-Encoding: base64\r\nContent-ID: <".$cid.">\r\nContent-Disposition: inline; filename=\"club-logo.".$ext."\"\r\n\r\n".$encode($bytes);
+            }
+            $out.='--'.$related."--\r\n";
+        }
         return $out.'--'.$boundary."--\r\n";
     }
     /** Single message, TLS certificate/hostname verified, no plaintext fallback.

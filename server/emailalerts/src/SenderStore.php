@@ -120,6 +120,18 @@ final class SenderStore
         $r=$this->one("SELECT COUNT(*) AS n FROM pra_plans p JOIN subscriptions s ON s.username=p.record_key AND s.revision=p.revision JOIN pra_sender_modes m ON m.kind=p.kind WHERE p.run_id=? AND p.kind=? AND p.status IN ('candidate','planned') AND p.matches<>'[]' AND ".self::ACTIVE.' AND '.self::SCOPED,[$run,$kind]);
         return (int)($r['n']??0);
     }
+    /** Current live-scope preview counts, not a new eligibility assessment.
+     * Same attempt cutoff as the final sender, including unconfirmed attempts. */
+    public function criticalPreviewCounts(int $run,int $now):array
+    {
+        $sql="WITH per_plan AS (SELECT p.id,COUNT(*) AS matches,SUM(CASE WHEN a.match_id IS NULL THEN 0 ELSE 1 END) AS recent FROM pra_plans p JOIN subscriptions s ON s.username=p.record_key AND s.revision=p.revision JOIN pra_sender_modes m ON m.kind=p.kind JOIN json_each(p.matches) j LEFT JOIN pra_sender_matches a ON a.record_key=p.record_key AND a.match_id=CAST(json_extract(j.value,'$.matchId') AS TEXT) AND a.attempted>? WHERE p.run_id=? AND p.kind='critical' AND p.status IN ('candidate','planned') AND ".self::ACTIVE.' AND '.self::SCOPED." GROUP BY p.id) SELECT COUNT(*) AS eligible,COALESCE(SUM(CASE WHEN recent<matches THEN 1 ELSE 0 END),0) AS sendable,COALESCE(SUM(CASE WHEN recent=matches THEN 1 ELSE 0 END),0) AS duplicate_only,COALESCE(SUM(recent),0) AS suppressed FROM per_plan";
+        return array_map('intval',$this->one($sql,[$now-86400,$run])??['eligible'=>0,'sendable'=>0,'duplicate_only'=>0,'suppressed'=>0]);
+    }
+    public function recentAttempts(string $key,int $now):array
+    {
+        $q=$this->db->prepare('SELECT a.match_id,a.attempted,j.state FROM pra_sender_matches a LEFT JOIN pra_sender_jobs j ON j.plan_id=a.plan_id WHERE a.record_key=? AND a.attempted>? ORDER BY a.attempted DESC');
+        $q->execute([$key,$now-86400]);return array_column($q->fetchAll(PDO::FETCH_ASSOC),null,'match_id');
+    }
     /** A pre-enable preview cannot grant live permission. Held/cancelled queue
      * entries, existing authorized runs and replayed forms cannot be released. */
     public function pilotPlan(int $run):?array
@@ -129,7 +141,7 @@ final class SenderStore
     public function canAuthorize(array $run,int $now):bool
     {
         $c=$this->controls()['critical'];
-        return (bool)$c['enabled']&&$run['kind']==='critical'&&$run['status']==='previewed'&&$this->eligibleCount((int)$run['id'])>0&&(int)$run['created']>(int)$c['armed_at']&&(int)$run['updated']>=$now-3600&&(int)$run['updated']<=$now;
+        return (bool)$c['enabled']&&$run['kind']==='critical'&&$run['status']==='previewed'&&$this->criticalPreviewCounts((int)$run['id'],$now)['sendable']>0&&(int)$run['created']>(int)$c['armed_at']&&(int)$run['updated']>=$now-3600&&(int)$run['updated']<=$now;
     }
     public function authorize(int $id,int $expectedEpoch,string $actor,int $now):void
     {

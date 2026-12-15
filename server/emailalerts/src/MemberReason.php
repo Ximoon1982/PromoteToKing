@@ -21,32 +21,66 @@ final class MemberReason
         }
         return max(0.0,min(1.0,array_sum(array_slice($dist,2*$n+1))));
     }
-    public static function project(array $d,array $limits,float $rating,array $need):?array
+    /** Actual registered lineups only. Manual calls do not require Radar
+     * relevance, but the same evidence and bounded odds model still apply. */
+    public static function project(array $d,array $limits,float $rating,array $need,bool $critical=false):?array
     {
-        if(empty($d['rosterComplete'])||!$need['priority']||$need['below']||$need['fitMode']==='portfolio'||$need['projectedOpponent']>0||$rating<=0)return null;
+        if(empty($d['rosterComplete'])||!is_finite($rating)||$rating<=0||$rating<$limits['minRating']||($limits['maxRating']&&$rating>$limits['maxRating']))return null;
+        if(!$critical&&(!$need['priority']||$need['below']||$need['fitMode']==='portfolio'||$need['projectedOpponent']>0))return null;
+        $rawOurs=$d['oursRatings']??[];$rawOther=$d['opponentRatings']??[];
+        if(count($rawOurs)!==(int)($d['oursCount']??-1)||count($rawOther)!==(int)($d['opponentCount']??-1))return null;
+        foreach(array_merge($rawOurs,$rawOther) as $r)if(!is_numeric($r)||!is_finite((float)$r)||$r<=0)return null;
         $filter=static function(array $ratings)use($limits):array{
-            $out=array_values(array_filter($ratings,static fn($r)=>is_numeric($r)&&is_finite((float)$r)&&$r>0&&$r>=$limits['minRating']&&(!$limits['maxRating']||$r<=$limits['maxRating'])));
+            $out=array_values(array_filter($ratings,static fn($r)=>$r>=$limits['minRating']&&(!$limits['maxRating']||$r<=$limits['maxRating'])));
             rsort($out,SORT_NUMERIC);return $out;
         };
-        $ours=$filter($d['oursRatings']??[]);$other=$filter($d['opponentRatings']??[]);$max=$limits['maximumPlayers']?:PHP_INT_MAX;
-        if(min(count($ours),count($other),$max)<$limits['minimumPlayers'])return null;
-        $before=self::odds($ours,$other,$max);$ours[]=$rating;rsort($ours,SORT_NUMERIC);$after=self::odds($ours,$other,$max);
-        return $before===null||$after===null?null:['before'=>$before,'after'=>$after,'evidence'=>'complete-registration-v1'];
+        $ours=$filter($rawOurs);$other=$filter($rawOther);$max=$limits['maximumPlayers']?:PHP_INT_MAX;
+        $n=min(count($ours),count($other),$max);$added=$ours;$added[]=$rating;rsort($added,SORT_NUMERIC);
+        $n2=min(count($added),count($other),$max);
+        if($n2<1||$n2>64)return null;
+        $share=static function(array $a,array $b,int $n):?float{
+            if(!$n)return null;$sum=0.;
+            for($i=0;$i<$n;$i++)$sum+=1/(1+pow(10,($b[$i]-$a[$i])/400));
+            return $sum/$n;
+        };
+        $beforeShare=$share($ours,$other,$n);$afterShare=$share($added,$other,$n2);
+        // Never use hypothetical recruits or opponents to manufacture odds.
+        $before=$n>=max(1,$limits['minimumPlayers'])?self::odds($ours,$other,$max):null;
+        $after=$before!==null?self::odds($added,$other,$max):null;
+        return ['before'=>$before,'after'=>$after,'evidence'=>'complete-registration-v1',
+            'boardsBefore'=>$n,'boardsAfter'=>$n2,'minimumPlayers'=>$limits['minimumPlayers'],
+            'ourEligibleBefore'=>count($ours),'full'=>$limits['maximumPlayers']>0&&(int)$d['oursCount']>=$limits['maximumPlayers'],
+            'scoreShareGain'=>$beforeShare===null?null:$afterShare-$beforeShare];
+    }
+    private static function probabilityText(array $odds):string
+    {
+        if(($odds['evidence']??null)!=='complete-registration-v1'||!is_numeric($odds['before']??null)||!is_numeric($odds['after']??null))return '';
+        $a=(float)$odds['before'];$b=(float)$odds['after'];
+        // Existing presentation rule: strictly more than five percentage
+        // points of improvement, not absolute probability > 5%.
+        if(!is_finite($a)||!is_finite($b)||$a<0||$a>1||$b<0||$b>1||$b-$a<=0.050000000001)return '';
+        $x=(int)round($a*100);$y=(int)round($b*100);
+        return "Your participation could increase our estimated chances of winning from {$x}% to {$y}%.";
     }
     public static function describe(array $m):string
     {
         $reason=(string)($m['reason']??'');$odds=$m['winOdds']??null;
-        if($reason==='Administrator-requested reinforcement')return 'The club administration has requested reinforcements for this match.';
-        if(str_starts_with($reason,'Minimum lineup shortage'))return 'Help us reach the minimum number of players.';
-        if(is_array($odds)&&($odds['evidence']??null)==='complete-registration-v1'&&is_numeric($odds['before']??null)&&is_numeric($odds['after']??null)){
-            $a=(float)$odds['before'];$b=(float)$odds['after'];
-            if($a>=0&&$b<=1&&$b-$a>0.050000000001){
-                $x=(int)round($a*100);$y=(int)round($b*100);
-                return "Your participation could increase our estimated chances of winning from {$x}% to {$y}%.";
-            }
+        $manual=!empty($m['manualCritical'])||$reason==='Administrator-requested reinforcement';
+        $purpose=$manual?'The club administration has requested reinforcements for this match.':'';
+        $detail='';
+        if(str_starts_with($reason,'Minimum lineup shortage'))$detail='Help us reach the minimum number of players.';
+        elseif(str_starts_with($reason,'Lineup improvement (full team)'))$detail='Your rating could strengthen our lineup even though the team is full.';
+        elseif(str_starts_with($reason,'Lineup expansion'))$detail='Help us field a stronger, larger team.';
+        elseif(str_starts_with($reason,'Lineup improvement'))$detail='Your rating could strengthen our lineup.';
+        elseif($manual&&is_array($odds)&&($odds['evidence']??null)==='complete-registration-v1'){
+            $n=$odds['boardsBefore']??null;$n2=$odds['boardsAfter']??null;
+            $gain=$odds['scoreShareGain']??null;
+            if(is_int($odds['ourEligibleBefore']??null)&&$odds['ourEligibleBefore']<($odds['minimumPlayers']??0))$detail='Help us reach the minimum number of players.';
+            elseif(is_int($n)&&is_int($n2)&&$n2>$n)$detail='Your participation could add a paired board to our lineup.';
+            elseif(is_numeric($gain)&&$gain>0.005)$detail=!empty($odds['full'])?'Your rating could strengthen our lineup even though the team is full.':'Your rating could strengthen our lineup.';
         }
-        if(str_starts_with($reason,'Lineup improvement (full team)'))return 'Your rating could strengthen our lineup even though the team is full.';
-        if(str_starts_with($reason,'Lineup expansion'))return 'Help us field a stronger, larger team.';
-        return 'Your participation would strengthen our lineup.';
+        elseif(!$manual)$detail='Your participation would strengthen our lineup.';
+        $percentage=is_array($odds)?self::probabilityText($odds):'';
+        return implode(' ',array_filter([$purpose,$detail,$percentage],static fn($v)=>$v!==''));
     }
 }

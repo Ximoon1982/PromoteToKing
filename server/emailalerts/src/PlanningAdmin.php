@@ -33,7 +33,7 @@ final class PlanningAdmin
             return MessageAssets::logos($matches,GreenConfig::core(),\P2K\TeamPoints\PublicReadDatabase::core());
         }catch(\Throwable){return [];}
     }
-    public static function preview(Registry $registry,int $runId,int $planId,string $format):never
+    public static function preview(Registry $registry,int $runId,int $planId,string $format,string $webRoot):never
     {
         require_once __DIR__.'/MessageRenderer.php';
         $ledger=$registry->planning();
@@ -43,9 +43,17 @@ final class PlanningAdmin
         if(!$subscriber||!$subscriber['email_set']||!$subscriber['consent_version']||!in_array($subscriber['status'],['active','pending_verification'],true)||$subscriber['revision']!==(int)$row['revision'])\notice('Subscription changed. Create a fresh planning preview.',409);
         $kind=$run['kind']==='critical'?'critical':$subscriber['preferences']['frequency'];
         if(!in_array($format,['html','text'],true)||!in_array($kind,['critical','daily','weekly'],true))\notice('Message preview unavailable.',400);
-        $message=MessageRenderer::render($kind,$subscriber['username'],$row['matches'],$run['message'],$format==='html'?self::logos($row['matches']):[]);
+        $matches=$row['matches'];
+        if($kind==='critical'&&$run['status']==='previewed'&&$row['status']==='candidate'&&$registry->sender()->recipientAllowed('critical',$row['record_key'])){
+            $matches=$registry->sender()->removeRecent($row['record_key'],$matches,time());
+            if(!$matches)\notice('All selected matches for this recipient were attempted in the last 24 hours. No live email is currently expected.',409);
+        }
+        require_once __DIR__.'/MessageImages.php';
+        [$logos,$images]=$format==='html'?MessageImages::prepare($webRoot,self::logos($matches),microtime(true),false):[[],[]];
+        $message=MessageRenderer::render($kind,$subscriber['username'],$matches,$run['message'],$logos,null,isset($images[MessageRenderer::LOGO]));
+        if($format==='html')$message=MessageImages::preview($message,$images);
         header('Referrer-Policy: no-referrer');
-        header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https://images.chesscomfiles.com https://images.chess.com; frame-ancestors 'self'; base-uri 'none'; form-action 'none'");
+        header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'");
         header('Content-Type: '.($format==='text'?'text/plain':'text/html').'; charset=utf-8');
         echo $message[$format];exit;
     }
@@ -109,16 +117,27 @@ final class PlanningAdmin
             echo '<div class="scroll"><table><thead><tr><th>Username</th><th>State</th><th>Matches and reasons</th></tr></thead><tbody>';
             foreach($listing['rows'] as $row){
                 $eligible=in_array($row['status'],['candidate','planned'],true);
-                $labelText=self::status($row['status']);
+                $labelText=self::status($row['status']);$recent=[];$live=false;$remaining=count($row['matches']);
                 if($critical&&$eligible){
                     $channel=$sender->controls()['critical'];
-                    $labelText=$sender->recipientAllowed('critical',$row['record_key'])?($channel['mode']==='pilot'?'Eligible pilot recipient':'Eligible live recipient'):($channel['enabled']?'Eligible — outside current live scope':'Eligible — delivery paused');
+                    $live=$sender->recipientAllowed('critical',$row['record_key']);
+                    $labelText=$live?($channel['mode']==='pilot'?'Eligible pilot recipient':'Eligible live recipient'):($channel['enabled']?'Eligible — outside current live scope':'Eligible — delivery paused');
+                    if($run['status']==='previewed'){
+                        $recent=$sender->recentAttempts($row['record_key'],time());
+                        $remaining=count(array_filter($row['matches'],static fn($m)=>!isset($recent[(string)$m['matchId']])));
+                        if($remaining<count($row['matches']))$labelText.=$remaining?' — some matches recently attempted':' — all matches recently attempted';
+                    }
                 }
                 echo '<tr><td>'.\h($row['username']).'</td><td>'.\h($labelText).($eligible||$row['reason']===$labelText?'':'<br><small>'.\h($row['reason']).'</small>').'</td><td>';
                 echo '<div data-pra-paginate="Matches for recipient">';
-                foreach($row['matches'] as $m)echo '<p><a href="'.\h($m['url']).'">'.\h($m['name']).'</a><br>'.\h($m['localTime']).'<br><small>'.\h($m['reason']).'</small></p>';
+                foreach($row['matches'] as $m){
+                    $attempt=$recent[(string)$m['matchId']]??null;
+                    echo '<p><a href="'.\h($m['url']).'">'.\h($m['name']).'</a><br>'.\h($m['localTime']).'<br><small>'.\h($m['reason']).'</small>';
+                    if($attempt)echo '<br><strong>Recently attempted — suppressed for 24 hours</strong><br><small>'.\h(($attempt['state']??'')==='accepted'?'SMTP accepted':'Attempt reserved / delivery not confirmed').' · '.\h(self::time((int)$attempt['attempted'])).'</small>';
+                    echo '</p>';
+                }
                 echo '</div>';
-                if(self::previewable($row)&&$run['status']!=='cancelled'){
+                if(self::previewable($row)&&$run['status']!=='cancelled'&&(!($critical&&$eligible&&$run['status']==='previewed'&&$live)||$remaining>0)){
                     $args=['pra_admin'=>'1','plan_run'=>$selected,'plan_preview'=>$row['id']];
                     echo '<p><a target="_blank" rel="noopener" href="'.\h(\url($args+['format'=>'html'])).'">HTML email preview</a> · <a target="_blank" rel="noopener" href="'.\h(\url($args+['format'=>'text'])).'">Plain-text preview</a></p>';
                 }
@@ -185,7 +204,13 @@ final class PlanningAdmin
             try{$run=$ledger->run($selected);}catch(\InvalidArgumentException){echo '<p>Planning run unavailable.</p></section>';return;}
             $counts=$ledger->counts($selected);
             echo '<h3 id="pra-run-details">'.($critical?'2. Review audience':'Run details').' — #'.\h($selected).'</h3><p><strong>'.\h(self::status($run['status'])).'</strong> · Created by '.\h($run['actor']).' · '.\h(self::time((int)$run['created'])).'</p>';
-            if($critical)echo '<div class="stats"><div><strong>'.\h(count($run['selection'])).'</strong>Selected matches</div><div><strong>'.\h(($counts['candidate']??0)+($counts['planned']??0)).'</strong>Eligible players</div><div><strong>'.\h($sender->eligibleCount($selected)).'</strong>Eligible live recipients</div></div>';
+            $dedupe=$critical&&$run['status']==='previewed'?$sender->criticalPreviewCounts($selected,time()):null;
+            if($critical){
+                echo '<div class="stats"><div><strong>'.\h(count($run['selection'])).'</strong>Selected matches</div><div><strong>'.\h(($counts['candidate']??0)+($counts['planned']??0)).'</strong>Eligible players</div><div><strong>'.\h($sender->eligibleCount($selected)).'</strong>Eligible live recipients</div>';
+                if($dedupe!==null)echo '<div><strong>'.\h($dedupe['sendable']).'</strong>Recipients with new matches</div><div><strong>'.\h($dedupe['duplicate_only']).'</strong>All matches recently attempted</div><div><strong>'.\h($dedupe['suppressed']).'</strong>Recipient-match duplicates</div>';
+                echo '</div>';
+                if($dedupe&&$dedupe['suppressed'])echo '<p class="notice">Recently attempted matches are excluded from live email for 24 hours, including unconfirmed attempts. Counts reflect the current attempt ledger; final eligibility and duplicates are checked again before sending.</p>';
+            }
             ob_start();
             if($run['selection']){
                 $names=$ledger->campaignNames($selected);
@@ -217,12 +242,15 @@ final class PlanningAdmin
             if($run['kind']==='critical'&&$run['status']==='previewed'){
                 if($sender->canAuthorize($run,time())){
                     self::startForm($csrf,$adminCsrf,['run_id'=>$selected,'sender_epoch'=>(int)$controls['critical']['epoch']],$selected);
-                    $liveCount=$sender->eligibleCount($selected);
+                    $liveCount=$dedupe['sendable'];
                     echo '<p><strong>'.\h($liveCount).' live recipient(s)</strong> · '.\h(SenderStore::modeLabel($controls['critical'])).'</p>';
                     if($liveCount>12)echo '<p class="notice">The current delivery ceiling is at most 12 attempts per hour, shared with other recruitment work. Some recipients may expire before transmission; consider a smaller audience or phased activation.</p>';
-                    echo '<label class="choice"><input type="checkbox" name="confirm_plan" value="1" required> I authorize this campaign to the '.\h($liveCount).' currently eligible recipients in the selected live scope. Eligibility will be checked again before transmission.</label><button name="action" value="plan_send">Send critical alert</button></form>';
+                    echo '<label class="choice"><input type="checkbox" name="confirm_plan" value="1" required> I authorize the reviewed audience of '.\h($dedupe['eligible']).' eligible live recipients, of whom '.\h($liveCount).' currently have new matches. Eligibility and recent attempts will be checked again before transmission.</label><button name="action" value="plan_send">Send critical alert</button></form>';
                 }else{
-                    if($controls['critical']['enabled'])echo '<p>No current live authorization is possible for this preview. Create a fresh preview with recipients in the enabled scope.</p>';
+                    if($controls['critical']['enabled']){
+                        if($dedupe&&$dedupe['eligible']>0&&$dedupe['sendable']===0)echo '<p class="notice">No live email is expected: all eligible live recipients have already had these matches attempted in the last 24 hours. Select new matches or return after the cooldown.</p>';
+                        else echo '<p>No current live authorization is possible for this preview. Create a fresh preview with recipients in the enabled scope.</p>';
+                    }
                     self::startForm($csrf,$adminCsrf,['run_id'=>$selected,'stage_after_approval'=>'1'],$selected);
                     echo '<label class="choice"><input type="checkbox" name="confirm_plan" value="1" required> Authorize this reviewed audience only. Pending members remain preview-only; no emails will be sent.</label><button name="action" value="plan_approve">Authorize &amp; stage (no sending)</button></form>';
                 }

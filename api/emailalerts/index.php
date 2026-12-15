@@ -276,7 +276,7 @@ try{
     if($admin){
         if(!$post&&isset($_GET['plan_preview'])){
             if($preview||!$store)notice('Message preview unavailable in candidate preview or without private storage.',403);
-            PlanningAdmin::preview($store,$planRunId,max(0,(int)$_GET['plan_preview']),is_string($_GET['format']??null)?$_GET['format']:'html');
+            PlanningAdmin::preview($store,$planRunId,max(0,(int)$_GET['plan_preview']),is_string($_GET['format']??null)?$_GET['format']:'html',$webRoot);
         }
         $tabs=['overview'=>'Overview','critical'=>'Critical alerts','digests'=>'Digests','subscribers'=>'Subscribers','history'=>'Delivery history','settings'=>'Settings','diagnostics'=>'Technical diagnostics & installation'];
         $tab=is_string($_GET['tab']??null)&&isset($tabs[$_GET['tab']])?$_GET['tab']:'';

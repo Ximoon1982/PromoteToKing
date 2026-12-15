@@ -7,6 +7,7 @@ require_once __DIR__.'/SenderStore.php';
 require_once __DIR__.'/Planner.php';
 require_once __DIR__.'/MessageRenderer.php';
 require_once __DIR__.'/MessageAssets.php';
+require_once __DIR__.'/MessageImages.php';
 
 /** One live attempt in the existing SMTP maintenance window. Verification
  * retains priority. No new cron, external acquisition or retry. */
@@ -66,6 +67,9 @@ final class SenderWorker
             if(!$matches){$sender->cancel($id,'No qualifying matches remain, or recently attempted',time());return $result('no_current_matches');}
             // Read only already cached club profile URLs, prior to claiming.
             $logos=MessageAssets::logos($matches,$green,null,$deadline-8.0);
+            // Optional static CDN bytes, never profile refresh or API traffic.
+            // Keep at least 7.5 seconds for the already bounded SMTP path.
+            [$logos,$images]=MessageImages::prepare($root,$logos,min($deadline-7.5,microtime(true)+2.5));
             if($deadline-microtime(true)<7.0)return $result('budget_deferred');
             if(!$sender->claim($id,$matches,time()))return $result('claim_deferred');
             $claimed=true;
@@ -73,7 +77,7 @@ final class SenderWorker
             $row=$registry->own($job['record_key']);
             $kind=$job['kind']==='critical'?'critical':$row['preferences']['frequency'];
             $link=$registry->unsubscribeLink($job['record_key'],(int)$job['revision']);
-            $message=MessageRenderer::render($kind,$row['username'],$matches,$job['message'],$logos,$link);
+            $message=MessageImages::embed(MessageRenderer::render($kind,$row['username'],$matches,$job['message'],$logos,$link,isset($images[MessageRenderer::LOGO])),$images);
             $ids=array_map('strval',array_column($matches,'matchId'));sort($ids);
             $current=static function()use($root,$sender,$id,$registry,$green,$job,$matches,$ids,$cfg,$deadline):bool{
                 if(microtime(true)>=$deadline||VerificationWorker::publicRoot()!==$root||!$sender->stillCurrent($id,time()))return false;

@@ -50,8 +50,17 @@ with tempfile.TemporaryDirectory() as d:
                     assert re.findall(rb'https://www\.chess\.com/club/matches/(\d+)',text)==[str(expected_match).encode()]
                     assert b'Fixture administrator note' in text if expected_match!=903 else b'daily recruitment digest' in text
                     assert b'#verify=' not in text
-                    html=msg.get_payload(1).get_payload(decode=True)
-                    assert b'https://images.chesscomfiles.com/uploads/v1/fixture.png' in html
+                    related=msg.get_payload(1)
+                    assert related.get_content_type()=='multipart/related'
+                    html=related.get_payload(0).get_payload(decode=True)
+                    parts=related.get_payload()[1:]
+                    assert parts and all(p.get_content_type() in ('image/png','image/jpeg') and p.get('Content-Disposition').startswith('inline') for p in parts)
+                    refs=re.findall(rb'src="cid:([^"]+)"',html)
+                    assert refs and set(refs)=={p['Content-ID'].strip('<>').encode() for p in parts}
+                    assert all(p.get_payload(decode=True).startswith(b'\x89PNG\r\n\x1a\n') for p in parts)
+                    assert b'https://images.chesscomfiles.com/uploads/v1/fixture.png' not in html
+                    assert b'Time control: 1 day per move' in html and b'Rating range: 0' in html
+                    assert b'background:#eee9df' in html
                     assert html.count(b'text-decoration:underline!important')==3 and b'max-width:600px' not in html and b'float:right' not in html
                     assert b'Unsubscribe from recruitment emails' in html
                 else:
@@ -103,7 +112,7 @@ with tempfile.TemporaryDirectory() as d:
     physical2=Path(d)/'physical-sender';physical2.mkdir()
     control2=physical2/'runtime/release-control'
     app2=control2/'runtime-trees/fixture/app'
-    for name in ('Registry.php','Identity.php','VerificationTransport.php','VerificationWorker.php','SenderWorker.php','SenderStore.php','Planner.php','PlanningStore.php','DeliveryStore.php','Simulation.php','MemberReason.php','MessageRenderer.php','MessageAssets.php'):
+    for name in ('Registry.php','Identity.php','VerificationTransport.php','VerificationWorker.php','SenderWorker.php','SenderStore.php','Planner.php','PlanningStore.php','DeliveryStore.php','Simulation.php','MemberReason.php','MessageRenderer.php','MessageAssets.php','MessageImages.php'):
         rel=Path('server/emailalerts/src')/name
         dst=app2/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     for rel in ('server/widgets/src/RecruitmentNeed.php','server/widgets/src/RecruitmentRadarGreenReadService.php','server/team-points-green/src/RegistrationRoster.php','server/team-points/src/Repository.php'):
