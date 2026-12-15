@@ -227,7 +227,7 @@ with tempfile.TemporaryDirectory() as tmp:
             # A signed-in link performs the real same-origin confirmation POST without a second click.
             member=b.new_page(extra_http_headers={"X-Fixture-User":"alpha"})
             member.goto(origin+"/api/emailalerts/?verify=1#verify="+alpha_token)
-            member.get_by_text("Email address verified. Recruitment delivery remains disabled.",exact=True).wait_for()
+            member.get_by_text("Email address verified. Configure your notification preferences to qualify for recruitment delivery.",exact=True).wait_for()
             member.get_by_text("Status: Verified — configure notifications",exact=True).wait_for()
             assert alpha_token not in member.url
             for width in (390,1180):
@@ -259,7 +259,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert beta_token not in guest.url
             guest.set_extra_http_headers({"X-Fixture-User":"beta"})
             guest.goto(origin+"/api/emailalerts/?verify=1&oauth_result=success")
-            guest.get_by_text("Email address verified. Recruitment delivery remains disabled.",exact=True).wait_for()
+            guest.get_by_text("Email address verified. Configure your notification preferences to qualify for recruitment delivery.",exact=True).wait_for()
             guest.get_by_text("Status: Verified — configure notifications",exact=True).wait_for()
             guest.get_by_role("button",name="Save subscription preferences").wait_for()
             assert guest.evaluate("sessionStorage.getItem('p2k.pra.verify.v1')") is None
