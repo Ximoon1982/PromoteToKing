@@ -157,6 +157,15 @@ final class PlanningStore
     {
         $q=$this->db->prepare('SELECT 1 FROM pra_plans WHERE dedupe=? LIMIT 1');$q->execute([$key]);return $q->fetchColumn()!==false;
     }
+    /** A change of preset or hour cannot create another receipt for the
+     * same local day. Keep legacy namespaces readable for rollback/history. */
+    public function hasDigestSlot(string $key,string $slot,bool $pending=false):bool
+    {
+        $date=substr($slot,strpos($slot,':')+1);$prefix=($pending?'pending|':'').$key.'|';
+        $q=$this->db->prepare('SELECT 1 FROM pra_plans WHERE dedupe IN (?,?,?) LIMIT 1');
+        $q->execute([$prefix.'daily:'.$date,$prefix.'weekly:'.$date,$prefix.'custom:'.$date]);
+        return $q->fetchColumn()!==false;
+    }
     public function approve(int $id,string $actor,int $now):void
     {
         $actor=Registry::username($actor);

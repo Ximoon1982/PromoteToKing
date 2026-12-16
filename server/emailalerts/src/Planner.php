@@ -20,28 +20,52 @@ final class Planner
     public function __construct(private Registry $registry,private PDO $green)
     {$this->ledger=$registry->planning();}
     public function ledger():PlanningStore{return $this->ledger;}
-    /** Latest current local period; no historical catch-up or pre-consent plans.
-     * UTC due instant is stored separately from the DST-stable local slot key.
-     */
+    /** Existing daily/weekly presets remain unchanged. Custom schedules use
+     * the local calendar date as their identity, not the hour or UTC offset. */
+    public static function schedule(array $p):array
+    {
+        return match($p['frequency']){
+            'daily'=>[range(1,7),self::DAILY_HOUR],
+            'weekly'=>[[1],self::DAILY_HOUR],
+            'custom'=>[$p['digest_days']??[],(int)($p['digest_hour']??8)],
+            default=>[[],self::DAILY_HOUR]
+        };
+    }
+    public static function scheduleLabel(array $p):string
+    {
+        if($p['frequency']==='critical')return 'Critical only';
+        [$days,$hour]=self::schedule($p);
+        $names=['','Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+        return ($days===range(1,7)?'Daily':implode(', ',array_map(static fn($day)=>$names[$day],$days))).' · '.sprintf('%02d:00',$hour);
+    }
     public static function slot(array $row,int $now):?array
     {
-        $p=$row['preferences'];$freq=$p['frequency'];
-        if(!in_array($freq,['daily','weekly'],true))return null;
+        if(($row['status']??'')==='paused')return null;
+        $p=$row['preferences'];$freq=$p['frequency'];[$days,$hour]=self::schedule($p);
+        if(!$days)return null;
         $local=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone($p['timezone']?:'UTC'));
-        $due=($freq==='weekly'?$local->modify('monday this week'):$local)->setTime(self::DAILY_HOUR,0,0);
+        // Weekly keeps its historical Monday slot; custom never catches up a
+        // previous day. PHP normalizes a missing spring-forward hour; the date
+        // key prevents a repeated autumn hour from creating a second digest.
+        $day=$freq==='weekly'?$local->modify('monday this week'):$local;
+        if(!in_array((int)$day->format('N'),$days,true))return null;
+        $due=$day->setTime($hour,0,0);
         $consent=strtotime((string)($row['consented_at']??''));
-        if(!$consent||$due->getTimestamp()>$now||$due->getTimestamp()<$consent)return null;
-        return ['key'=>$freq.':'.$due->format('Y-m-d'),'due'=>$due->getTimestamp()];
+        if(!$consent||$due->getTimestamp()>$now||$due->getTimestamp()<max($consent,(int)($row['schedule_after']??0)))return null;
+        return ['key'=>$freq.':'.$day->format('Y-m-d'),'due'=>$due->getTimestamp()];
     }
     /** Next strictly future local schedule, including DST. */
     public static function nextDue(array $row,int $now):?int
     {
-        $p=$row['preferences'];$freq=$p['frequency'];
-        if(!in_array($freq,['daily','weekly'],true))return null;
+        if(($row['status']??'')==='paused')return null;
+        $p=$row['preferences'];[$days,$hour]=self::schedule($p);if(!$days)return null;
         $local=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone($p['timezone']?:'UTC'));
-        $due=($freq==='weekly'?$local->modify('monday this week'):$local)->setTime(self::DAILY_HOUR,0,0);
-        if($due->getTimestamp()<=$now)$due=$due->modify($freq==='weekly'?'+7 days':'+1 day');
-        return $due->getTimestamp();
+        for($i=0;$i<=7;$i++){
+            $day=$local->modify('+'.$i.' days');
+            if(!in_array((int)$day->format('N'),$days,true))continue;
+            $due=$day->setTime($hour,0,0)->getTimestamp();if($due>$now)return $due;
+        }
+        return null;
     }
     public function catalogue(int $now):array
     {
@@ -119,7 +143,7 @@ final class Planner
             // Pending receipts have their own namespace and can never
             // consume a verified subscriber's future due slot.
             $dedupe=$r['kind']==='digest'?($pending?'pending|':'').$row['record_key'].'|'.$slot['key']:null;
-            if($dedupe!==null&&$this->ledger->hasSlot($dedupe)){$skip++;continue;}
+            if($dedupe!==null&&$this->ledger->hasDigestSlot($row['record_key'],$slot['key'],$pending)){$skip++;continue;}
             $result=Simulation::run($row,$this->green,$now,$catalog,$critical,$identity,$memo);
             if($result['counts']===null){$record($result['reason']);$defer++;continue;}
             $matches=$result['matches'];
@@ -194,8 +218,8 @@ final class Planner
                 $slot=self::slot($row,$now);
                 if(!$slot)continue;
                 $key=$row['record_key'].'|'.$slot['key'];$pending=$row['status']==='pending_verification';
-                $due=!$this->ledger->hasSlot(($pending?'pending|':'').$key);
-                if($row['status']==='suspended_membership')$due=$due||!$this->ledger->hasSlot('pending|'.$key);
+                $due=!$this->ledger->hasDigestSlot($row['record_key'],$slot['key'],$pending);
+                if($row['status']==='suspended_membership')$due=$due||!$this->ledger->hasDigestSlot($row['record_key'],$slot['key'],true);
                 if($due)$out['due']++;
             }
             if(count($rows)<100){$out['complete']=true;return $out;}

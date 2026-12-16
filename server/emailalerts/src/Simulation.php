@@ -88,7 +88,7 @@ final class Simulation
     {
         $now=$now??time();
         $empty=static fn($reason)=>['reason'=>$reason,'matches'=>[],'provisional'=>[],'diagnostics'=>[],'counts'=>null,'context'=>null,'reasonCounts'=>[]];
-        if($row['player_id']===null||$row['status']==='unsubscribed'||!$row['email_set'])return $empty('No eligible subscription identity.');
+        if($row['player_id']===null||in_array($row['status'],['unsubscribed','paused'],true)||!$row['email_set'])return $empty('No eligible subscription identity.');
         if(array_key_exists('configured',$row)&&!$row['configured'])return $empty('Email verification and explicit notification configuration are required before recommendations.');
         $identity=$identity??Identity::resolve($db,$row['player_id'],null,$now);
         if(!$identity['roster_fresh']||!$identity['current_member'])return $empty('Membership cannot be confirmed from a fresh roster.');
@@ -102,7 +102,7 @@ final class Simulation
         $matches=[];$provisional=[];$diagnostics=[];$reasonCounts=[];
         $counts=['total'=>count($catalog['matches']),'radar_priority'=>0,'qualifying'=>0,'provisional'=>0,'withheld'=>0,'excluded'=>0,'refresh_overdue'=>0];
         $timezone=new DateTimeZone($p['timezone']?:'UTC');
-        $local=static fn(int $t)=>(new DateTimeImmutable('@'.$t))->setTimezone($timezone)->format('D, j M Y H:i:s T');
+        $local=static fn(int $t)=>(new DateTimeImmutable('@'.$t))->setTimezone($timezone)->format('D, j M Y H:i T');
         $controls=array_map(fn($days)=>$days*86400,$p['time_controls']);
         foreach($catalog['matches'] as $m){
             $d=$details[(string)$m['matchId']]??[];

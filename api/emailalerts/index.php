@@ -41,7 +41,7 @@ function adminPager(array $listing,string $name,string $label,string $anchor,arr
 function pageStart(string $title,bool $compact=false):void{
     $public=!($GLOBALS['admin']??false);
     $feedbackScript=$public?'<script defer src="/assets/js/pages/emailalerts-feedback.js?v=2.16.12-pra-g3-feedback"></script>':'';
-    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.12-pra-g3-feedback"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script>'.$feedbackScript.'</head><body><main'.($compact?' class="pra-member"':'').($public?' data-pra-public="1"':'').'><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.12-pra-g31"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script>'.$feedbackScript.'</head><body><main'.($compact?' class="pra-member"':'').($public?' data-pra-public="1"':'').'><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
 }
 function finish():never{echo '</main></body></html>';exit;}
 function notice(string $message,int $status=200):never{http_response_code($status);pageStart('Personal Recruitment Alerts');if(!($GLOBALS['admin']??false)&&($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&$status>=400)memberFeedbackText(['message'=>$message,'state'=>$status>=500?'warning':'error']);else echo '<p class="notice">'.h($message).'</p>';echo '<p><a href="/">Return to dashboard</a></p>';finish();}
@@ -53,6 +53,8 @@ function memberFeedback(string $action,string $message,string $state):void{
 function memberActionLabels(string $action):array{
     return match($action){
         'save'=>['Saving…','Saved'],
+        'pause_notifications'=>['Pausing…','Paused'],
+        'resume_notifications'=>['Resuming…','Resumed'],
         'register_email'=>['Registering…','Registered'],
         'request_verification'=>['Requesting…','Requested'],
         'confirm_verification'=>['Verifying…','Verified'],
@@ -84,9 +86,9 @@ function formToken(string $csrf,string $adminCsrf=''):void{
     echo '<input type="hidden" name="csrf" value="'.h($csrf).'">';
     if($adminCsrf!=='')echo '<input type="hidden" name="admin_csrf" value="'.h($adminCsrf).'">';
 }
-function labelStatus(string $s):string{return match($s){'pending_verification'=>'Pending verification','unsubscribed'=>'Unsubscribed','active'=>'Active','verified_unconfigured'=>'Verified — configure notifications','suspended_membership'=>'Suspended — no longer a member',default=>$s};}
+function labelStatus(string $s):string{return match($s){'pending_verification'=>'Pending verification','paused'=>'Paused','unsubscribed'=>'Unsubscribed','active'=>'Active','verified_unconfigured'=>'Verified — configure notifications','suspended_membership'=>'Suspended — no longer a member',default=>$s};}
 function prefText(array $p):string{
-    return ucfirst($p['frequency']).($p['critical']&&$p['frequency']!=='critical'?' + critical calls':'').' · '.match($p['category']){'league'=>'League only','friendly'=>'Friendly only',default=>'League and friendly'}.' · '.implode(' / ',array_map(static fn($v)=>$v==='chess960'?'Chess960':'Standard',$p['variants'])).' · '.($p['all_times']?'All time controls':implode(', ',$p['time_controls']).' d/m').' · '.($p['timezone']?:'UTC');
+    return ($p['frequency']==='custom'?Planner::scheduleLabel($p):ucfirst($p['frequency'])).($p['critical']&&$p['frequency']!=='critical'?' + critical calls':'').' · '.match($p['category']){'league'=>'League only','friendly'=>'Friendly only',default=>'League and friendly'}.' · '.implode(' / ',array_map(static fn($v)=>$v==='chess960'?'Chess960':'Standard',$p['variants'])).' · '.($p['all_times']?'All time controls':implode(', ',$p['time_controls']).' d/m').' · '.($p['timezone']?:'UTC');
 }
 function radio(string $name,string $value,string $label,string $current):void{
     echo '<label class="choice"><input type="radio" name="'.h($name).'" value="'.h($value).'"'.($value===$current?' checked':'').'> '.h($label).'</label>';
@@ -315,6 +317,11 @@ try{
                     if($transportStatus!=='Ready — manual pilot only')throw new InvalidArgumentException('Email registration is temporarily unavailable.');
                     $store->save($recordKey,$_POST,$identity['username'],'register');
                     $message='Email registered. Verification requested automatically. Open the link in your email when it arrives.';
+                }elseif(in_array($action,['pause_notifications','resume_notifications'],true)){
+                    $revision=$_POST['revision']??null;if(!is_string($revision)||!ctype_digit($revision))throw new InvalidArgumentException('Reload before changing notification status.');
+                    $paused=$action==='pause_notifications';
+                    $store->setNotificationsPaused($recordKey,$paused,(int)$revision,time());
+                    $message=$paused?'Notifications paused. Your verified address and preferences are preserved.':'Notifications resumed. Only future scheduled periods are eligible.';
                 }elseif($action==='save'){
                     $store->save($recordKey,$_POST,$identity['username'],'configure');
                     $message='Preferences saved. Your address remains verified.';
@@ -485,7 +492,7 @@ SHELL
         echo '<section id="pra-subscribers"><h2>Subscriber registry</h2><p>No email addresses, ciphertext, keys or address hashes are exposed by this interface.</p>';
         if(!$store){echo '<p>No registry data available.</p></section>';finish();}
         $counts=$store->counts();
-        echo '<p>Suspended (membership): '.h($counts['suspended_membership']).'</p>';
+        echo '<p>Suspended (membership): '.h($counts['suspended_membership']).' · Notifications paused: '.h($counts['paused']).'</p>';
         echo '<p class="muted">Membership reconciliation is available on the technical diagnostics page.</p>';
         echo '<div class="stats"><div><strong>'.h($counts['pending_verification']).'</strong>Pending verification</div><div><strong>'.h($counts['verified_unconfigured']).'</strong>Verified — awaiting configuration</div><div><strong>'.h($counts['active']).'</strong>Active</div><div><strong>'.h($counts['unsubscribed']).'</strong>Unsubscribed</div></div>';
         $search=is_string($_GET['q']??null)?$_GET['q']:'';$page=adminPageNumber('page');
@@ -570,11 +577,18 @@ SHELL
     $feedbackAction=$post&&is_string($_POST['action']??null)?$_POST['action']:'';
     if($message!==''){
         $status=http_response_code();$state=$status>=500?'warning':($status>=400?'error':'success');
-        if(in_array($feedbackAction,['save','register_email','request_verification','confirm_verification','unsubscribe'],true)){
+        if(in_array($feedbackAction,['save','register_email','request_verification','confirm_verification','unsubscribe','pause_notifications','resume_notifications'],true)){
             memberFeedback($feedbackAction,$message,$state);
         }else echo '<p class="notice" role="status">'.h($message).'</p>';
     }
     if($own)echo '<p class="pra-status">Status: <strong>'.h(labelStatus($own['status'])).'</strong></p>';
+    if(!$preview&&$own&&in_array($own['status'],['active','paused'],true)){
+        $isPaused=$own['status']==='paused';
+        echo '<form class="pra-notification-toggle" method="post" action="/emailalerts/">';formToken($csrf);
+        echo '<input type="hidden" name="revision" value="'.h($own['revision']).'"><div><strong>Recruitment notifications</strong><p class="muted">'.($isPaused?'Paused — your verified address and preferences are preserved.':'Enabled — according to your saved preferences.').'</p></div>';
+        memberReceipt($isPaused?'pause_notifications':'resume_notifications');
+        memberButton($isPaused?'resume_notifications':'pause_notifications',$isPaused?'Resume notifications':'Pause notifications','class="secondary"');echo '</form>';
+    }
     else echo '<span id="praNewSubscription" hidden></span>';
     // POST withdrawal deliberately skips Green; never render preferences afterwards
     // without going through the normal membership gate on a fresh GET.
@@ -583,7 +597,7 @@ SHELL
     }
     $canSave=!$preview&&$diag['enrollment_enabled'];
     if(!$preview&&!$diag['enrollment_enabled'])echo '<p>Enrollment is currently paused.</p>';
-    $verified=$own&&in_array($own['status'],['active','verified_unconfigured'],true);
+    $verified=$own&&in_array($own['status'],['active','verified_unconfigured','paused'],true);
     $pending=$own&&$own['status']==='pending_verification';
     $canRegister=$canSave&&$transportStatus==='Ready — manual pilot only';
     if($verified){
@@ -592,18 +606,32 @@ SHELL
     echo '<form method="post" action="/emailalerts/" autocomplete="off">';formToken($csrf);
     echo '<input type="hidden" name="revision" value="'.h($own['revision']).'"><fieldset class="pra-preferences"'.($canSave?'':' disabled').'><legend>Notification preferences</legend><div class="pra-pref-grid"><div class="pra-pref-column"><h2>Reporting frequency</h2><div class="pra-frequency-choices">';
     foreach(['daily'=>'Daily digest','weekly'=>'Weekly digest','critical'=>'Administrator-triggered critical calls only'] as $v=>$label)radio('frequency',$v,$label,$p['frequency']);
-    echo '</div>';check('critical','1','Also receive administrator-triggered critical calls with daily or weekly digests',$p['critical']);
+    echo '</div>';
+    [$days,$hour]=Planner::schedule($p);if(!$days)$days=range(1,7);
+    echo '<details class="pra-advanced-schedule" id="praAdvancedSchedule"><summary>Advanced scheduling <span class="muted" id="praScheduleSummary">'.h(Planner::scheduleLabel($p)).'</span></summary>';
+    radio('frequency','custom','Custom schedule',$p['frequency']);
+    echo '<div class="pra-days">';foreach(['Mon','Tue','Wed','Thu','Fri','Sat','Sun'] as $i=>$day)check('digest_days[]',(string)($i+1),$day,in_array($i+1,$days,true));echo '</div><label>Preferred local hour <select name="digest_hour" id="praDigestHour">';
+    for($i=0;$i<24;$i++)echo '<option value="'.$i.'"'.($hour===$i?' selected':'').'>'.sprintf('%02d:00',$i).'</option>';
+    echo '</select></label><p class="muted">Same local hour on each selected day. Actual delivery may follow shortly after.</p></details>';
+    check('critical','1','Also receive administrator-triggered critical calls with digests',$p['critical']);
     echo '<h2>Match categories</h2><div class="pra-inline-choices">';
     foreach(['league'=>'League only','all'=>'League and friendly','friendly'=>'Friendly only'] as $v=>$label)radio('category',$v,$label,$p['category']);
     echo '</div><h2>Chess variants</h2><div class="pra-inline-choices">';check('variants[]','standard','Standard',in_array('standard',$p['variants'],true));check('variants[]','chess960','Chess960',in_array('chess960',$p['variants'],true));
     echo '</div></div><div class="pra-pref-column"><h2>Time controls</h2>';check('all_times','1','All Daily time controls',$p['all_times']);
-    echo '<div class="choices">';foreach(Registry::CONTROLS as $t)check('time_controls[]',(string)$t,$t.($t===1?' day':' days').'/move',in_array($t,$p['time_controls'],true));echo '</div><p class="muted">Uncheck all time controls to use only your selection.</p>';
-    echo '<h2>Time zone</h2><div class="pra-timezone"><label class="pra-timezone-search">Search time zones<input type="search" id="praTimezoneSearch" placeholder="Search time zones" aria-label="Search time zones"></label><label>Preferred time zone<select name="timezone" id="praTimezone"><option value="">No preference — UTC</option>';
-    foreach(array_unique(array_merge(DateTimeZone::listIdentifiers(),$p['timezone']!==''?[$p['timezone']]:[])) as $tz)echo '<option value="'.h($tz).'"'.($p['timezone']===$tz?' selected':'').'>'.h($tz).'</option>';
-    echo '</select></label></div><script defer src="/assets/js/pages/emailalerts-timezone.js?v=2.16.11-pra-b"></script><p class="muted">Match times use this time zone, including daylight-saving changes.</p></div></div>';
+    echo '<details id="praTimeControls"'.($p['all_times']?'':' open').'><summary>Select time controls</summary><div class="choices">';foreach(Registry::CONTROLS as $t)check('time_controls[]',(string)$t,$t.($t===1?' day':' days').'/move',$p['all_times']||in_array($t,$p['time_controls'],true));echo '</div></details>';
+    echo '<h2>Time zone</h2><div class="pra-timezone-picker"><label for="praTimezone">Preferred time zone</label><select name="timezone" id="praTimezone"><option value="" data-country="" data-aliases="UTC GMT" data-offset="0">No preference — UTC</option>';
+    $tzNow=time();
+    foreach(array_unique(array_merge(DateTimeZone::listIdentifiers(),$p['timezone']!==''?[$p['timezone']]:[])) as $tz){
+        $zone=new DateTimeZone($tz);$date=new DateTimeImmutable('@'.$tzNow);$offset=$zone->getOffset($date);$location=$zone->getLocation();
+        $aliases=array_unique(array_column($zone->getTransitions($tzNow-370*86400,$tzNow+370*86400)?:[],'abbr'));
+        echo '<option value="'.h($tz).'" data-country="'.h($location['country_code']??'').'" data-aliases="'.h(implode(' ',$aliases)).'" data-offset="'.h($offset/60).'"'.($p['timezone']===$tz?' selected':'').'>'.h($tz).' · UTC'.h($date->setTimezone($zone)->format('P')).'</option>';
+    }
+    echo '</select></div><script defer src="/assets/js/pages/emailalerts-timezone.js?v=2.16.12-pra-g31"></script><p class="muted">Match times use this time zone, including daylight-saving changes.</p></div></div>';
     echo '<div class="pra-preference-actions"><p class="muted">Saving confirms your notification preferences. You may unsubscribe at any time.</p>';
     memberButton('save','Save subscription preferences');echo '</div></fieldset></form>';
     }
+    if(($own['status']??'')==='paused')echo '<p class="muted">Resume notifications before replacing your verified email address.</p>';
+    else{
     if($pending||$verified)echo '<details class="pra-email-change"'.($feedbackAction==='register_email'&&($GLOBALS['praMemberFeedback']['state']??'')!=='success'?' open':'').'><summary>Change email address</summary>';
     else echo '<section><h2>Register your email address</h2><p>Verify your email address before configuring notifications.</p>';
     if(!$canRegister)echo '<p class="notice">Email registration is currently paused.</p>';
@@ -616,7 +644,8 @@ SHELL
         $registrationReceipt=memberFeedbackTake('register_email');
     }
     memberButton('register_email',$pending||$verified?'Change and verify email':'Register and verify email');echo '</fieldset></form>';
-    echo $pending||$verified?'</details>':'</section>';
+    echo $pending||$verified?'</details>':'</section>';}
+
     if(!$preview&&($_GET['verify']??'')==='1'&&!$post){
         echo '<p id="praVerificationNotice" class="notice" role="status">Checking verification link for the signed-in account. If it cannot be used, reopen the email or enter the code manually.</p>';
         if(!$own||$own['status']!=='pending_verification')echo '<script defer src="/assets/js/pages/emailalerts-verification.js?v=2.16.11-pra-e2-ui"></script>';

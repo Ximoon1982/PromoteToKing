@@ -30,7 +30,7 @@ final class MessageRenderer
     }
     public static function render(string $kind,string $username,array $matches,string $note='',array $logos=[],?string $unsubscribe=null,bool $brand=true):array
     {
-        $title=match($kind){'daily'=>'Your daily recruitment digest','weekly'=>'Your weekly recruitment digest','critical'=>'Critical match call',default=>throw new \InvalidArgumentException('Unknown message type.')};
+        $title=match($kind){'daily'=>'Your daily recruitment digest','weekly'=>'Your weekly recruitment digest','custom'=>'Your recruitment digest','critical'=>'Critical match call',default=>throw new \InvalidArgumentException('Unknown message type.')};
         if(!$matches)throw new \InvalidArgumentException('No qualifying matches to render.');
         if($unsubscribe!==null&&!preg_match('~^https://www\.promotetoking\.org/(?:api/)?emailalerts/\?unsubscribe=1#unsubscribe=[a-f0-9]{64}$~D',$unsubscribe))throw new \InvalidArgumentException('Invalid unsubscribe link.');
         $subject='Promote to King — '.$title;
@@ -46,7 +46,7 @@ final class MessageRenderer
             $id=(string)($m['matchId']??'');
             if(!preg_match('/^[1-9][0-9]{0,18}$/D',$id))throw new \InvalidArgumentException('Invalid planned match.');
             $name=(string)($m['name']??'Match #'.$id);$opponent=(string)($m['opponentName']??'');
-            $date=(string)($m['localTime']??'Start time unavailable');$reason=MemberReason::describe($m);
+            $date=preg_replace('/\b(\d{2}:\d{2}):\d{2}\b/','$1',(string)($m['localTime']??'Start time unavailable'));$reason=MemberReason::describe($m);
             $facts=self::facts($m);
             $url='https://www.chess.com/club/matches/'.$id;$logo=self::logo((string)($logos[$id]??''));
             $text.="\n".$name."\n".($opponent!==''?'Opponent: '.$opponent."\n":'').'Starts: '.$date."\n".($facts?implode("\n",$facts)."\n":'').'Why you are needed: '.$reason."\nJoin match: ".$url."\n";

@@ -97,3 +97,13 @@ main.pra-member{max-width:1060px;padding:12px 20px;font-size:15px;line-height:1.
 @keyframes pra-feedback-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){[data-pra-public] button,[data-pra-public] .button{transition:none}[data-pra-public] button[data-pra-pending]::before{animation:none}}
 @media(max-width:720px){[data-pra-public] .pra-action-feedback{align-items:flex-start}[data-pra-public] .pra-action-result{flex-basis:100%}}
+
+/* G3.1 member controls. Native select remains usable without JS. */
+.pra-member .pra-notification-toggle{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 12px;border:1px solid var(--border);border-radius:8px;padding:8px 12px;background:var(--panel);margin:7px 0}
+.pra-member .pra-advanced-schedule{padding:4px 0}.pra-member .pra-advanced-schedule summary{font-size:.88rem}.pra-member #praScheduleSummary{font-weight:400;margin-left:4px}
+.pra-member .pra-days{display:flex;flex-wrap:wrap;gap:0 10px}.pra-member .pra-days .choice{white-space:nowrap}.pra-member #praDigestHour{max-width:125px}
+.pra-member #praTimeControls summary{font-size:.88rem}.pra-member .pra-tz-combo{position:relative;min-width:0}.pra-member .pra-tz-line{display:flex;align-items:center;gap:5px;border:1px solid var(--border);background:var(--bg);border-radius:8px;padding:0 6px}
+.pra-member .pra-tz-line input{border:0;background:transparent;min-width:0;margin:0;padding:8px 2px;flex:1;width:0}.pra-member .pra-tz-offset{white-space:nowrap;font-size:.78rem;color:var(--muted)}
+.pra-member .pra-tz-toggle{min-width:30px;padding:4px 7px;min-height:32px}.pra-member .pra-tz-results{position:absolute;z-index:20;top:100%;left:0;right:0;max-height:250px;overflow:auto;overscroll-behavior:contain;background:var(--panel);border:1px solid var(--border);border-radius:8px;box-shadow:0 6px 20px #0002}
+.pra-member .pra-tz-option{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 9px;border-bottom:1px solid var(--border);font-size:.86rem;cursor:pointer}.pra-member .pra-tz-option small{display:block;color:var(--muted)}.pra-member .pra-tz-option span{white-space:nowrap;font-size:.78rem}.pra-member .pra-tz-option[data-active],.pra-member .pra-tz-option:hover{background:var(--bg);outline:1px solid var(--accent);outline-offset:-1px}
+.pra-member .pra-tz-option[aria-selected=true]{font-weight:650}.pra-member [hidden]{display:none!important}.pra-member .pra-timezone-picker>label{font-size:.85rem}

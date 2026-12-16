@@ -118,10 +118,11 @@ final class Registry
     private function upgrade():void
     {
         $columns=fn()=>array_column($this->db->query('PRAGMA table_info(subscriptions)')->fetchAll(),'name');
-        $c=$columns();if(in_array('player_id',$c,true)&&in_array('onboarding',$c,true))return;
+        $c=$columns();if(in_array('player_id',$c,true)&&in_array('onboarding',$c,true)&&in_array('schedule_after',$c,true))return;
         $this->write(function()use($columns){
             $c=$columns();
             if(!in_array('player_id',$c,true))$this->db->exec('ALTER TABLE subscriptions ADD COLUMN player_id TEXT; ALTER TABLE subscriptions ADD COLUMN display_username TEXT; ALTER TABLE subscriptions ADD COLUMN resume_status TEXT; CREATE UNIQUE INDEX subscriptions_identity ON subscriptions(club,player_id) WHERE player_id IS NOT NULL');
+            if(!in_array('schedule_after',$c,true))$this->db->exec('ALTER TABLE subscriptions ADD COLUMN schedule_after INTEGER NOT NULL DEFAULT 0');
             if(!in_array('onboarding',$c,true)){
                 // 0 = configured (legacy active preserved), 1 = must configure after
                 // verification, 2 = migrated pending subscription awaiting initial queue check.
@@ -190,11 +191,11 @@ final class Registry
         $this->write(function()use($key,$current){
             $old=$this->own($key);
             if(!$old||$old['player_id']===null||$old['status']==='unsubscribed')return;
-            if(!$current&&in_array($old['status'],['pending_verification','active','verified_unconfigured'],true)){
+            if(!$current&&in_array($old['status'],['pending_verification','active','verified_unconfigured','paused'],true)){
                 $q=$this->db->prepare("UPDATE subscriptions SET resume_status=status,status='suspended_membership',updated_at=?,revision=revision+1 WHERE club=? AND username=?");
                 $q->execute([gmdate(DATE_ATOM),self::CLUB,$key]);$this->event($key,'membership_suspended','green_roster',$old,$this->own($key));
             }elseif($current&&$old['status']==='suspended_membership'){
-                $q=$this->db->prepare("UPDATE subscriptions SET status=CASE WHEN resume_status IN ('active','verified_unconfigured') THEN resume_status ELSE 'pending_verification' END,resume_status=NULL,updated_at=?,revision=revision+1 WHERE club=? AND username=?");
+                $q=$this->db->prepare("UPDATE subscriptions SET status=CASE WHEN resume_status IN ('active','verified_unconfigured','paused') THEN resume_status ELSE 'pending_verification' END,resume_status=NULL,updated_at=?,revision=revision+1 WHERE club=? AND username=?");
                 $q->execute([gmdate(DATE_ATOM),self::CLUB,$key]);$this->event($key,'membership_restored','green_roster',$old,$this->own($key));
             }
         });
@@ -234,7 +235,7 @@ final class Registry
     public static function preferences(array $input):array
     {
         $freq=$input['frequency']??null;$cat=$input['category']??null;
-        if(!in_array($freq,['daily','weekly','critical'],true)||!in_array($cat,['league','all','friendly'],true))throw new InvalidArgumentException('Select a frequency and match category.');
+        if(!in_array($freq,['daily','weekly','critical','custom'],true)||!in_array($cat,['league','all','friendly'],true))throw new InvalidArgumentException('Select a frequency and match category.');
         $variants=$input['variants']??[];
         if(!is_array($variants)||!$variants||count($variants)>2)throw new InvalidArgumentException('Select at least one valid variant.');
         foreach($variants as $v)if(!in_array($v,['standard','chess960'],true))throw new InvalidArgumentException('Select at least one valid variant.');
@@ -251,7 +252,15 @@ final class Registry
         if(!$all&&!$valid)throw new InvalidArgumentException('Select at least one time control or all time controls.');
         $tz=$input['timezone']??'';
         if(!is_string($tz)||($tz!==''&&!in_array($tz,DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC),true)))throw new InvalidArgumentException('Select a valid time zone.');
-        return ['frequency'=>$freq,'critical'=>$freq==='critical'||($input['critical']??null)==='1'||($input['critical']??null)===true,'category'=>$cat,
+        $schedule=[];
+        if($freq==='custom'){
+            $days=$input['digest_days']??[];$hour=$input['digest_hour']??null;
+            if(!is_array($days)||!$days||count($days)>7||(!is_int($hour)&&!is_string($hour))||!preg_match('/^(?:[01]?[0-9]|2[0-3])$/D',(string)$hour))throw new InvalidArgumentException('Select at least one digest day and a valid local hour.');
+            foreach($days as $day)if((!is_string($day)&&!is_int($day))||!preg_match('/^[1-7]$/D',(string)$day))throw new InvalidArgumentException('Invalid digest day.');
+            $days=array_values(array_unique(array_map('intval',$days)));sort($days);
+            $schedule=['digest_days'=>$days,'digest_hour'=>(int)$hour];
+        }
+        return $schedule+['frequency'=>$freq,'critical'=>$freq==='critical'||($input['critical']??null)==='1'||($input['critical']??null)===true,'category'=>$cat,
             'variants'=>$variants,'all_times'=>$all,'time_controls'=>$all?[]:$valid,'timezone'=>$tz];
     }
     private static function email(string $value):string
@@ -268,12 +277,12 @@ final class Registry
         return $version.':'.base64_encode($nonce.$cipher);
     }
     // Explicit projection is the only registry output, including administrative reads.
-    private const SAFE='username,display_username,player_id,status,preferences,consent_version,consented_at,created_at,updated_at,revision,onboarding,(email_cipher IS NOT NULL) AS email_set';
+    private const SAFE='username,display_username,player_id,status,preferences,consent_version,consented_at,created_at,updated_at,revision,onboarding,schedule_after,(email_cipher IS NOT NULL) AS email_set';
     private static function project(array $row):array
     {
         return ['username'=>$row['display_username']??$row['username'],'record_key'=>$row['username'],'player_id'=>$row['player_id']??null,'status'=>$row['status'],'preferences'=>json_decode($row['preferences'],true,16,JSON_THROW_ON_ERROR),
             'consent_version'=>$row['consent_version'],'consented_at'=>$row['consented_at'],'created_at'=>$row['created_at'],
-            'updated_at'=>$row['updated_at'],'revision'=>(int)$row['revision'],'configured'=>(int)$row['onboarding']===0,'email_set'=>(bool)$row['email_set']];
+            'updated_at'=>$row['updated_at'],'revision'=>(int)$row['revision'],'schedule_after'=>(int)($row['schedule_after']??0),'configured'=>(int)$row['onboarding']===0,'email_set'=>(bool)$row['email_set']];
     }
     public function own(string $username):?array
     {
@@ -306,13 +315,15 @@ final class Registry
             if(!$this->enrollmentEnabled())throw new InvalidArgumentException('Enrollment is paused.');
             $old=$this->own($username);$rev=(int)($old['revision']??0);
             if((string)($input['revision']??'')!==(string)$rev)throw new InvalidArgumentException('Preferences changed elsewhere; reload before saving.');
-            if($flow==='configure'&&(!in_array($old['status']??'',['active','verified_unconfigured'],true)||!($old['email_set']??false)||!($old['consent_version']??null)||$id===null))throw new InvalidArgumentException('Verify your email address before configuring notifications.');
+            if($flow==='configure'&&(!in_array($old['status']??'',['active','verified_unconfigured','paused'],true)||!($old['email_set']??false)||!($old['consent_version']??null)||$id===null))throw new InvalidArgumentException('Verify your email address before configuring notifications.');
             $newAddress=$email!=='';
+            if($newAddress&&($old['status']??'')==='paused')throw new InvalidArgumentException('Resume notifications before changing your verified email address.');
             $onboarding=$flow==='register'?((($old['status']??'')==='active'&&($old['configured']??false))?0:1):($flow==='configure'?0:(($old['configured']??true)?0:1));
             if(!$newAddress&&(!($old['email_set']??false)||($old['status']??'')==='unsubscribed'))throw new InvalidArgumentException('An email address is required.');
             $now=gmdate(DATE_ATOM);$encoded=json_encode($pref??($old['preferences']??self::defaults()),JSON_THROW_ON_ERROR);
             $cipher=$newAddress?$this->seal($username,$email):null;
             $status=!$newAddress&&in_array($old['status']??'',['active','verified_unconfigured'],true)?($onboarding===0?'active':'verified_unconfigured'):'pending_verification'; // An unchanged verified address remains verified.
+            if(!$newAddress&&($old['status']??'')==='paused')$status='paused';
             if($old===null){
                 $q=$this->db->prepare('INSERT INTO subscriptions(club,username,status,email_cipher,preferences,consent_version,consented_at,created_at,updated_at,revision,player_id,display_username,onboarding) VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?)');
                 $q->execute([self::CLUB,$username,$status,$cipher,$encoded,self::CONSENT_VERSION,$now,$now,$now,$id,$display,$onboarding]);
@@ -326,6 +337,20 @@ final class Registry
             // Email registration and queue entry succeed or roll back together.
             if($flow==='register')$this->queueVerification($username,time());
             return $new;
+        });
+    }
+    /** Separate consent-preserving member action. A revision change revokes
+     * queued permissions and old plans; paused status also fails old-runtime gates. */
+    public function setNotificationsPaused(string $key,bool $paused,int $revision,int $now):void
+    {
+        $key=self::recordKey($key);$this->sender();
+        $this->write(function()use($key,$paused,$revision,$now){
+            $old=$this->own($key);
+            if(!$old||$old['revision']!==$revision||!in_array($old['status'],['active','paused'],true)||!$old['configured']||!$old['email_set']||!$old['consent_version'])throw new InvalidArgumentException('Subscription changed. Reload before changing notification status.');
+            $state=$paused?'paused':'active';if($state===$old['status'])return;
+            $this->db->prepare('UPDATE subscriptions SET status=?,schedule_after=?,updated_at=?,revision=revision+1 WHERE club=? AND username=? AND revision=?')->execute([$state,$now,gmdate(DATE_ATOM,$now),self::CLUB,$key,$revision]);
+            $this->db->prepare("UPDATE pra_sender_jobs SET state='cancelled',reason='Subscriber changed notification status',updated=? WHERE record_key=? AND state='queued'")->execute([$now,$key]);
+            $this->event($key,$paused?'notifications_paused':'notifications_resumed',$old['username'],$old,$this->own($key));
         });
     }
     public function unsubscribe(string $username):void
@@ -624,7 +649,7 @@ final class Registry
     }
     public function counts():array
     {
-        $q=$this->db->prepare('SELECT status,COUNT(*) AS n FROM subscriptions WHERE club=? GROUP BY status');$q->execute([self::CLUB]);$out=['pending_verification'=>0,'unsubscribed'=>0,'active'=>0,'verified_unconfigured'=>0,'suspended_membership'=>0];
+        $q=$this->db->prepare('SELECT status,COUNT(*) AS n FROM subscriptions WHERE club=? GROUP BY status');$q->execute([self::CLUB]);$out=['pending_verification'=>0,'unsubscribed'=>0,'active'=>0,'paused'=>0,'verified_unconfigured'=>0,'suspended_membership'=>0];
         foreach($q->fetchAll() as $row)$out[$row['status']]=(int)$row['n'];return $out;
     }
     public function historyPage(string $user,int $page):array
