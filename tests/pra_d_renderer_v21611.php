@@ -8,7 +8,7 @@ $logo='https://images.chesscomfiles.com/uploads/v1/test.png';
 foreach(['daily','weekly','critical'] as $kind){
  $r=R::render($kind,'alpha & beta',[$m],'Join <safe>',$kind==='daily'?[]:[900=>$logo]);
  mustD(str_contains($r['subject'],match($kind){'daily'=>'daily','weekly'=>'weekly','critical'=>'Critical'}),'distinct subject');
- foreach(['https://www.chess.com/club/matches/900',R::MANAGE,'Tue, 15 Dec 2026 14:00:00 CET','Variant: Chess960','Time control: 3 days per move','Rating range: 1100 and above','Why you are needed'] as $v)mustD(str_contains($r['html'],$v)&&str_contains($r['text'],$v),'content parity '.$v);
+ foreach(['https://www.chess.com/club/matches/900',R::MANAGE,'Tue, 15 Dec 2026 14:00 CET','Variant: Chess960','Time control: 3 days per move','Rating range: 1100 and above','Why you are needed'] as $v)mustD(str_contains($r['html'],$v)&&str_contains($r['text'],$v),'content parity '.$v);
  mustD(!str_contains($r['html'],'<script>')&&!str_contains($r['html'],'javascript:')&&str_contains($r['html'],'&lt;script&gt;')&&str_contains($r['html'],'alpha &amp; beta'),'escaping and canonical match URL');
  mustD(str_contains($r['html'],'Join &lt;safe&gt;')===($kind==='critical')&&str_contains($r['text'],'Join <safe>')===($kind==='critical'),'critical note only');
  mustD(str_contains($r['html'],$logo)===($kind!=='daily'),'optional cached logo');

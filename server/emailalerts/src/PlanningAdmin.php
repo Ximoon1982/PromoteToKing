@@ -120,7 +120,7 @@ final class PlanningAdmin
                 $labelText=self::status($row['status']);$recent=[];$live=false;$remaining=count($row['matches']);
                 $delivery=$sender->planDeliveryState((int)$row['id']);
                 if($delivery!==null)$labelText=match($delivery){'accepted'=>'SMTP accepted','queued'=>'Queued for live delivery','sending'=>'Sending','not_confirmed'=>'Delivery not confirmed','cancelled'=>'Delivery cancelled','expired'=>'Delivery expired',default=>$labelText};
-                elseif(!$critical&&$row['status']==='planned'&&$run['kind']==='digest'&&$sender->recipientAllowed('digest',$row['record_key']))$labelText='Planned — awaiting live admission';
+                elseif(!$critical&&$row['status']==='planned'&&$run['kind']==='digest'&&$sender->canAdmitPlan((int)$row['id'],time()))$labelText='Planned — awaiting live admission';
                 if($critical&&$eligible&&$delivery===null){
                     $channel=$sender->controls()['critical'];
                     $live=$sender->recipientAllowed('critical',$row['record_key']);
@@ -257,7 +257,7 @@ final class PlanningAdmin
             $r=$ledger->run((int)$check['run_id']);$c=$ledger->counts((int)$r['id']);$d=$sender->counts($now,(int)$r['id'],'digest');
             echo '<p>Run <a href="'.\h(\adminUrl(['plan_run'=>$r['id']])).'">#'.\h($r['id']).'</a> · '.\h($r['checked']).' checked · '.\h($c['planned']??0).' eligible plans · '.\h($c['empty']??0).' empty periods · '.\h($r['deferred']).' deferred · '.\h($d['queued']).' queued · '.\h($d['accepted']).' SMTP accepted.</p>';
         }catch(\Throwable){}
-        echo '<p class="muted">No Green reads or new planning runs are needed when a complete private due-period check finds no work. Large or incomplete checks fall back to the resumable planner.</p>';
+        echo '<p class="muted">No new planning runs are needed when no actionable due periods remain. Deferred missing-rating assessments can use a bounded local rating-change probe; other retries are time-bounded. No additional Chess.com calls.</p>';
         $page=\adminPageNumber('digest_schedule_page');$list=$registry->list('',$page,10);$last=max(1,(int)ceil($list['total']/10));if($page>$last)$list=$registry->list('',$last,10);
         $assessments=$ledger->digestAssessments(array_column($list['rows'],'record_key'));
         echo '<details id="pra-digest-schedule" open><summary>Subscriber schedules</summary><div class="scroll"><table><thead><tr><th>Subscriber</th><th>Frequency / delivery scope</th><th>Next scheduled local time</th><th>Last digest assessment</th></tr></thead><tbody>';

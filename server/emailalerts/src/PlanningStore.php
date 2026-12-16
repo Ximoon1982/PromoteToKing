@@ -310,6 +310,7 @@ final class PlanningStore
         $this->write(function()use($now){
             $this->db->prepare("UPDATE pra_runs SET status='cancelled',updated=? WHERE id IN (SELECT id FROM pra_runs WHERE updated<? AND status IN ('building','authorizing','reviewing') LIMIT 20)")->execute([$now,$now-86400]);
             $this->db->prepare("UPDATE pra_plans SET status='cancelled',reason='Planning record expired',updated=? WHERE id IN (SELECT p.id FROM pra_plans p JOIN pra_runs r ON r.id=p.run_id WHERE (p.created<? OR r.status='cancelled') AND p.status IN ('candidate','planned','preview_pending','preview_active') LIMIT 100)")->execute([$now,$now-7*86400]);
+            if($this->db->query("SELECT 1 FROM sqlite_master WHERE name='pra_perf_samples'")->fetchColumn())$this->db->prepare('DELETE FROM pra_perf_samples WHERE id IN (SELECT id FROM pra_perf_samples WHERE at<? ORDER BY at LIMIT 500)')->execute([$now-90*86400]);
             $this->db->prepare('DELETE FROM pra_digest_assessments WHERE record_key IN (SELECT record_key FROM pra_digest_assessments WHERE assessed_at<? LIMIT 100)')->execute([$now-90*86400]);
             // Retain a bounded 90-day planning history, preserving dedupe for
             // all live schedule slots and never deleting an unfinished run.

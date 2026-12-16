@@ -98,7 +98,7 @@ with tempfile.TemporaryDirectory() as d:
     physical=Path(d)/'physical';physical.mkdir()
     control=physical/'runtime/release-control'
     app=control/'runtime-trees/fixture/app'
-    for name in ('Registry.php','Identity.php','VerificationTransport.php','VerificationWorker.php','SmtpCapacity.php','DeliveryLane.php'):
+    for name in ('Registry.php','Identity.php','VerificationTransport.php','VerificationWorker.php','SmtpCapacity.php','Performance.php','DeliveryLane.php'):
         rel=Path('server/emailalerts/src')/name
         dst=app/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     (control/'state.json').write_text(json.dumps({'mode':'slots','public_release':'fixture'}))
@@ -117,7 +117,7 @@ with tempfile.TemporaryDirectory() as d:
     physical2=Path(d)/'physical-sender';physical2.mkdir()
     control2=physical2/'runtime/release-control'
     app2=control2/'runtime-trees/fixture/app'
-    for name in ('Registry.php','Identity.php','VerificationTransport.php','VerificationWorker.php','SmtpCapacity.php','DeliveryLane.php','SenderWorker.php','SenderStore.php','Planner.php','PlanningStore.php','DeliveryStore.php','Simulation.php','MemberReason.php','MessageRenderer.php','MessageAssets.php','MessageImages.php'):
+    for name in ('Registry.php','Identity.php','VerificationTransport.php','VerificationWorker.php','SmtpCapacity.php','Performance.php','DeliveryLane.php','SenderWorker.php','SenderStore.php','Planner.php','PlanningStore.php','DeliveryStore.php','Simulation.php','MemberReason.php','MessageRenderer.php','MessageAssets.php','MessageImages.php'):
         rel=Path('server/emailalerts/src')/name
         dst=app2/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     for rel in ('server/widgets/src/RecruitmentNeed.php','server/widgets/src/RecruitmentRadarGreenReadService.php','server/team-points-green/src/RegistrationRoster.php','server/team-points/src/Repository.php'):

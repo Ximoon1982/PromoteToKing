@@ -21,7 +21,7 @@ parent="""<!doctype html><meta name="viewport" content="width=device-width,initi
 <script>window.P2K_REAL_OAUTH_READY=Promise.resolve(null);P2K_DASHBOARD_MODULES.dashboardBootstrap.create(new Proxy({state:{view:"admin"},byId:id=>document.getElementById(id)||document.createElement("button")},{get:(target,key)=>target[key]||(()=>{})}));</script>"""
 with tempfile.TemporaryDirectory() as tmp:
     web=Path(tmp)/"web";web.mkdir()
-    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/SmtpCapacity.php","server/emailalerts/src/DeliveryLane.php","server/emailalerts/src/VerificationWorker.php","server/emailalerts/src/DeliveryStore.php","server/emailalerts/src/SenderStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MessageAssets.php","server/emailalerts/src/MessageImages.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","assets/js/pages/emailalerts-pagination.js","assets/js/shared/match-lineup-model.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/js/pages/emailalerts-timezone.js","assets/css/emailalerts.css","assets/js/pages/emailalerts-frame.js","assets/js/pages/emailalerts-capacity.js","assets/js/pages/emailalerts-feedback.js","assets/css/site.css","assets/css/dashboard-v2.css","assets/js/dashboard/dashboard-bootstrap.js","assets/images/p2k-logo.jpg"]:
+    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/SmtpCapacity.php","server/emailalerts/src/Performance.php","server/emailalerts/src/DeliveryLane.php","server/emailalerts/src/VerificationWorker.php","server/emailalerts/src/DeliveryStore.php","server/emailalerts/src/SenderStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MessageAssets.php","server/emailalerts/src/MessageImages.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","assets/js/pages/emailalerts-pagination.js","assets/js/shared/match-lineup-model.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","assets/js/pages/emailalerts-timezone.js","assets/css/emailalerts.css","assets/js/pages/emailalerts-frame.js","assets/js/pages/emailalerts-capacity.js","assets/js/pages/emailalerts-feedback.js","assets/css/site.css","assets/css/dashboard-v2.css","assets/js/dashboard/dashboard-bootstrap.js","assets/images/p2k-logo.jpg"]:
         dst=web/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     boot=web/"server/team-points/src/bootstrap.php";boot.parent.mkdir(parents=True);boot.write_text(bootstrap)
     green=web/"server/team-points-green/src/GreenConfig.php";green.parent.mkdir(parents=True,exist_ok=True);green.write_text(green_config)
@@ -310,6 +310,44 @@ with tempfile.TemporaryDirectory() as tmp:
                     assert dims["cols"]==1,dims
                     member.get_by_role("button",name="Unsubscribe and remove email").scroll_into_view_if_needed()
                 print(f"PASS G2 member viewport {width}x{height}: document {dims['width']}x{dims['height']}, columns={dims['cols']}")
+            # Approved single time-zone control, all season abbreviations, exact offsets and native persistence.
+            combo=member.get_by_role("combobox",name="Preferred time zone")
+            combo.click()
+            combo.fill("+9")
+            member.locator('#praTimezoneResults [role="option"]').first.wait_for()
+            options=member.locator('#praTimezoneResults [role="option"]').all_text_contents()
+            assert any("Asia/Tokyo" in t for t in options) and any("Asia/Seoul" in t for t in options) and all("UTC+09:00" in t for t in options),options
+            combo.fill("France")
+            assert any("Europe/Paris" in t for t in member.locator('#praTimezoneResults [role="option"]').all_text_contents())
+            combo.fill("CEST")
+            assert any("Europe/Luxembourg" in t for t in member.locator('#praTimezoneResults [role="option"]').all_text_contents())
+            combo.fill("+5:45")
+            assert any("Asia/Kathmandu" in t for t in member.locator('#praTimezoneResults [role="option"]').all_text_contents())
+            combo.fill("Japan")
+            member.locator('#praTimezoneResults [role="option"]').filter(has_text="Asia/Tokyo").click()
+            assert member.locator('#praTimezone').input_value()=="Asia/Tokyo"
+            assert member.locator("#praAdvancedSchedule").evaluate("e=>!e.open")
+            member.locator("#praAdvancedSchedule summary").click()
+            member.locator('input[name="digest_days[]"][value="3"]').check()
+            member.locator("#praDigestHour").select_option("9")
+            assert member.locator('input[name="frequency"][value="custom"]').is_checked()
+            assert member.locator("#praTimeControls").evaluate("e=>!e.open")
+            member.locator('input[name="all_times"]').uncheck()
+            assert member.locator("#praTimeControls").evaluate("e=>e.open")
+            member.locator('input[name="time_controls[]"][value="14"]').uncheck()
+            member.get_by_role("button",name="Save subscription preferences").click()
+            member.get_by_text("Preferences saved. Your address remains verified.",exact=True).wait_for()
+            assert member.locator('#praTimezone').input_value()=="Asia/Tokyo"
+            assert member.locator('input[name="frequency"][value="custom"]').is_checked()
+            assert member.locator("#praDigestHour").input_value()=="9"
+            assert not member.locator('input[name="time_controls[]"][value="14"]').is_checked()
+            member.get_by_role("button",name="Pause notifications",exact=True).click()
+            member.get_by_text("Status: Paused",exact=True).wait_for()
+            assert member.locator('[data-pra-result=success]').is_visible()
+            member.get_by_role("button",name="Resume notifications",exact=True).click()
+            member.get_by_text("Status: Active",exact=True).wait_for()
+            assert member.locator('#praTimezone').input_value()=="Asia/Tokyo" and member.locator('input[name="frequency"][value="custom"]').is_checked()
+            print("PASS G3.1 offset, country and seasonal abbreviation searches, custom schedule, selected controls and member pause/resume")
             member.goto(origin+"/api/emailalerts/?verify=1#verify="+alpha_token)
             member.get_by_text("This link cannot be used with the current account",exact=False).wait_for()
             member.get_by_text("Status: Active",exact=True).wait_for()

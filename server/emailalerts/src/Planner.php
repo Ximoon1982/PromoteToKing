@@ -248,7 +248,8 @@ final class Planner
     }
     /** Private bounded due-period preflight. If the bound is reached,
      * fall back to the existing resumable planner; never assert no work
-     * from an incomplete scan. No Green reads in the no-due path. */
+     * from an incomplete scan. Only blocked missing-rating slots may need a
+     * bounded local Green change probe; no full catalogue in the no-work path. */
     public function dueScan(int $now,float $deadline):array
     {
         $out=['scanned'=>0,'due'=>0,'complete'=>false,'next_due'=>null];$cursor='';

@@ -148,6 +148,8 @@ if($action==='assert_failure'){
 }
 if($action==='assert_digest'){
     mustS($d->runState($data['digest'])['state']==='accepted','real scheduled digest accepted');
+    $perf=$s->performance()->summary(time(),7)['stats'];
+    foreach(['generation_ms','smtp_ms','queue_ms','latency_ms','digest_accepted','planning_run_ms'] as $metric)mustS(($perf[$metric]['n']??0)>0,'real recorded stage '.$metric);
     require $app.'/server/emailalerts/src/DeliveryLane.php';
     $lane=\P2K\EmailAlerts\DeliveryLane::status($root,$now);
     mustS($lane['active']&&$lane['channel']==='recruitment'&&$lane['result']==='smtp_accepted','dedicated heartbeat reflects real digest');
@@ -239,7 +241,10 @@ if($action==='g3_scale'){
         $s->save($key,['frequency'=>$i%2?'weekly':'daily','critical'=>'1','category'=>'all','variants'=>['standard'],'all_times'=>true,'timezone'=>'UTC','consent'=>'1','email'=>$name.'@example.invalid','revision'=>'0'],$name);
         if($i%10!==0){$s->requestVerification($key,$now-60);$j=$s->claimVerification($key,$now-59);$s->finishVerification($key,$j['attempt'],true,$now-58);$s->confirmVerification($key,$j['token'],$now-57);}
     }
-    privateDb($root)->exec("UPDATE subscriptions SET consented_at='2020-01-01T00:00:00Z'");
+    // Mix custom local schedules into the existing 1200-member regression, retaining all original gates.
+    $private=privateDb($root);
+    $private->exec("UPDATE subscriptions SET preferences=json_set(preferences,'$.frequency','custom','$.digest_days',json('[1,3,5]'),'$.digest_hour',8) WHERE CAST(player_id AS INTEGER) BETWEEN 2000 AND 3196 AND CAST(player_id AS INTEGER)%3=0");
+    $private->exec("UPDATE subscriptions SET consented_at='2020-01-01T00:00:00Z'");
     $d->setMode('critical','production',[],'admin',$now-1000);
     $d->setMode('digest','production',[],'admin',$now-1000);
     $p=new Planner($s,$g);$l=$p->ledger();
