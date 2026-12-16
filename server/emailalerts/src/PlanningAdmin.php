@@ -118,7 +118,10 @@ final class PlanningAdmin
             foreach($listing['rows'] as $row){
                 $eligible=in_array($row['status'],['candidate','planned'],true);
                 $labelText=self::status($row['status']);$recent=[];$live=false;$remaining=count($row['matches']);
-                if($critical&&$eligible){
+                $delivery=$sender->planDeliveryState((int)$row['id']);
+                if($delivery!==null)$labelText=match($delivery){'accepted'=>'SMTP accepted','queued'=>'Queued for live delivery','sending'=>'Sending','not_confirmed'=>'Delivery not confirmed','cancelled'=>'Delivery cancelled','expired'=>'Delivery expired',default=>$labelText};
+                elseif(!$critical&&$row['status']==='planned'&&$run['kind']==='digest'&&$sender->recipientAllowed('digest',$row['record_key']))$labelText='Planned — awaiting live admission';
+                if($critical&&$eligible&&$delivery===null){
                     $channel=$sender->controls()['critical'];
                     $live=$sender->recipientAllowed('critical',$row['record_key']);
                     $labelText=$live?($channel['mode']==='pilot'?'Eligible pilot recipient':'Eligible live recipient'):($channel['enabled']?'Eligible — outside current live scope':'Eligible — delivery paused');
@@ -232,12 +235,17 @@ final class PlanningAdmin
         }catch(\Throwable){}
         echo '<p class="muted">No Green reads or new planning runs are needed when a complete private due-period check finds no work. Large or incomplete checks fall back to the resumable planner.</p>';
         $page=\adminPageNumber('digest_schedule_page');$list=$registry->list('',$page,10);$last=max(1,(int)ceil($list['total']/10));if($page>$last)$list=$registry->list('',$last,10);
-        echo '<details id="pra-digest-schedule" open><summary>Subscriber schedules</summary><div class="scroll"><table><thead><tr><th>Subscriber</th><th>Frequency / delivery scope</th><th>Next scheduled local time</th></tr></thead><tbody>';
+        $assessments=$ledger->digestAssessments(array_column($list['rows'],'record_key'));
+        echo '<details id="pra-digest-schedule" open><summary>Subscriber schedules</summary><div class="scroll"><table><thead><tr><th>Subscriber</th><th>Frequency / delivery scope</th><th>Next scheduled local time</th><th>Last digest assessment</th></tr></thead><tbody>';
         foreach($list['rows'] as $row){
             $p=$row['preferences'];$due=$row['status']==='active'&&$row['configured']?Planner::nextDue($row,$now):null;
             $local=$due===null?'—':(new \DateTimeImmutable('@'.$due))->setTimezone(new \DateTimeZone($p['timezone']?:'UTC'))->format('D, j M Y H:i T');
             $scope=$sender->recipientAllowed('digest',$row['record_key'])&&$due!==null?'Live scope':'Not in live digest scope';
-            echo '<tr><td>'.\h($row['username']).'<br><small>'.\h(str_replace('_',' ',$row['status'])).'</small></td><td>'.\h($p['frequency']).'<br><small>'.\h($scope).'</small></td><td>'.\h($local).'</td></tr>';
+            $a=$assessments[$row['record_key']]??null;$assessment='—';
+            if($a&&(int)$a['revision']===$row['revision']){
+                $assessment=\h(ucfirst($a['outcome']).' · '.$a['reason']).'<br><small>'.\h(self::time((int)$a['assessed_at'])).($a['outcome']==='deferred'?' · Next retry '.\h(self::time((int)$a['next_check'])):'').'</small>';
+            }elseif($row['status']==='paused')$assessment='Notifications paused';
+            echo '<tr><td>'.\h($row['username']).'<br><small>'.\h(str_replace('_',' ',$row['status'])).'</small></td><td>'.\h(Planner::scheduleLabel($p)).'<br><small>'.\h($scope).'</small></td><td>'.\h($local).'</td><td>'.$assessment.'</td></tr>';
         }
         echo '</tbody></table></div>';\adminPager($list,'digest_schedule_page','Subscriber schedules','pra-digest-schedule');echo '</details>';
         self::deliverySummary($sender,$now,'digest');
@@ -271,7 +279,7 @@ final class PlanningAdmin
         if($selected){
             try{$run=$ledger->run($selected);}catch(\InvalidArgumentException){echo '<p>Planning run unavailable.</p></section>';return;}
             $counts=$ledger->counts($selected);
-            echo '<h3 id="pra-run-details">'.($critical?'2. Review audience':'Run details').' — #'.\h($selected).'</h3><p><strong>'.\h(self::status($run['status'])).'</strong> · Created by '.\h($run['actor']).' · '.\h(self::time((int)$run['created'])).'</p>';
+            echo '<h3 id="pra-run-details">'.($critical?'2. Review audience':'Run details').' — #'.\h($selected).'</h3><p><strong>'.\h(self::status($run['status']).($run['status']==='completed'&&(int)$run['deferred']>0?' — deferred assessments remain':'')).'</strong> · Created by '.\h($run['actor']).' · '.\h(self::time((int)$run['created'])).'</p>';
             $dedupe=$critical&&$run['status']==='previewed'?$sender->criticalPreviewCounts($selected,time()):null;
             if($critical){
                 echo '<div class="stats"><div><strong>'.\h(count($run['selection'])).'</strong>Selected matches</div><div><strong>'.\h(($counts['candidate']??0)+($counts['planned']??0)).'</strong>Eligible players</div><div><strong>'.\h($sender->eligibleCount($selected)).'</strong>Eligible live recipients</div>';
@@ -377,7 +385,7 @@ final class PlanningAdmin
         $runPage=$ledger->adminPage($critical?'critical_runs':($showAll?'digest_runs':'digest_runs_actionable'),\adminPageNumber('runs_page'));
         echo '<details id="pra-planning-runs"'.(isset($_GET['runs_page'])||!$critical?' open':'').'><summary>Recent planning runs</summary><div class="scroll"><table><thead><tr><th>Run</th><th>State</th><th>Checked</th><th>Updated (UTC)</th></tr></thead><tbody>';
         foreach($runPage['rows'] as $historyRun){
-            echo '<tr><td><a href="'.\h(\adminUrl(['plan_run'=>$historyRun['id'],'campaign_select'=>null,'plans_page'=>null,'other_plans_page'=>null,'diagnostics_page'=>null,'events_page'=>null],'pra-run-details')).'">#'.\h($historyRun['id']).' · '.\h(self::kind($historyRun['kind'])).'</a></td><td>'.\h(self::status($historyRun['status'])).'</td><td>'.\h($historyRun['checked']).'</td><td>'.\h(self::time((int)$historyRun['updated'])).'</td></tr>';
+            echo '<tr><td><a href="'.\h(\adminUrl(['plan_run'=>$historyRun['id'],'campaign_select'=>null,'plans_page'=>null,'other_plans_page'=>null,'diagnostics_page'=>null,'events_page'=>null],'pra-run-details')).'">#'.\h($historyRun['id']).' · '.\h(self::kind($historyRun['kind'])).'</a></td><td>'.\h(self::status($historyRun['status']).($historyRun['status']==='completed'&&(int)$historyRun['deferred']>0?' — deferred assessments remain':'')).'</td><td>'.\h($historyRun['checked']).'</td><td>'.\h(self::time((int)$historyRun['updated'])).'</td></tr>';
         }
         echo '</tbody></table></div>';
         \adminPager($runPage,'runs_page','Recent planning runs','pra-planning-runs',$selected?['plan_run'=>$selected]:[]);echo '</details></section>';

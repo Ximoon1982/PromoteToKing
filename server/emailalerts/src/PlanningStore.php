@@ -16,7 +16,7 @@ final class PlanningStore
         $this->db=$db;
         // Already initialized registries should not take a write lock for
         // every status read or paused maintenance invocation.
-        $ready=(int)$db->query("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('pra_plan_settings','pra_runs','pra_plans','pra_plan_events','pra_cancel_changed_subscription','pra_campaign_meta','pra_campaign_diagnostics','pra_digest_check')")->fetchColumn()===8;
+        $ready=(int)$db->query("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('pra_plan_settings','pra_runs','pra_plans','pra_plan_events','pra_cancel_changed_subscription','pra_campaign_meta','pra_campaign_diagnostics','pra_digest_check','pra_digest_assessments')")->fetchColumn()===9;
         if($ready&&$db->query("SELECT 1 FROM pra_plan_settings WHERE club='promote-to-king'")->fetchColumn()!==false)return;
         // Additive and idempotent. Shared transaction/trigger with registry.
         $this->write(function(){
@@ -28,6 +28,8 @@ final class PlanningStore
             CREATE INDEX IF NOT EXISTS pra_runs_kind ON pra_runs(kind,status,id);
             CREATE TABLE IF NOT EXISTS pra_digest_check (id INTEGER PRIMARY KEY CHECK(id=1),checked_at INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT 'never',scanned INTEGER NOT NULL DEFAULT 0,due INTEGER NOT NULL DEFAULT 0,complete INTEGER NOT NULL DEFAULT 0,next_due INTEGER,run_id INTEGER);
             INSERT OR IGNORE INTO pra_digest_check(id) VALUES(1);
+            CREATE TABLE IF NOT EXISTS pra_digest_assessments(record_key TEXT PRIMARY KEY,revision INTEGER NOT NULL,slot TEXT NOT NULL,due INTEGER NOT NULL,assessed_at INTEGER NOT NULL,outcome TEXT NOT NULL,reason TEXT NOT NULL,next_check INTEGER NOT NULL DEFAULT 0,rating_signature TEXT NOT NULL DEFAULT '',run_id INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS pra_digest_assessments_at ON pra_digest_assessments(assessed_at);
             CREATE TABLE IF NOT EXISTS pra_plan_events (id INTEGER PRIMARY KEY AUTOINCREMENT,run_id INTEGER,at INTEGER NOT NULL,actor TEXT NOT NULL,kind TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS pra_campaign_meta (run_id INTEGER PRIMARY KEY REFERENCES pra_runs(id) ON DELETE CASCADE,names TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS pra_campaign_diagnostics (id INTEGER PRIMARY KEY AUTOINCREMENT,run_id INTEGER NOT NULL REFERENCES pra_runs(id) ON DELETE CASCADE,record_key TEXT NOT NULL,revision INTEGER NOT NULL,reason TEXT NOT NULL,details TEXT NOT NULL,UNIQUE(run_id,record_key));
@@ -91,9 +93,9 @@ final class PlanningStore
     }
     /** Compare-and-swap cursor: concurrent manual/CRON steps cannot duplicate or
      * skip subscribers. Results use current revision inside the SQLite lock. */
-    public function commitBatch(int $run,string $expected,string $cursor,array $items,int $skipped,int $deferred,bool $done,int $now,array $diagnostics=[]):bool
+    public function commitBatch(int $run,string $expected,string $cursor,array $items,int $skipped,int $deferred,bool $done,int $now,array $diagnostics=[],array $assessments=[]):bool
     {
-        return $this->write(function()use($run,$expected,$cursor,$items,$skipped,$deferred,$done,$now,$diagnostics){
+        return $this->write(function()use($run,$expected,$cursor,$items,$skipped,$deferred,$done,$now,$diagnostics,$assessments){
             $r=$this->run($run);
             if($r['status']!=='building'||$r['cursor']!==$expected)return false;
             $processed=count($items)+$skipped+$deferred;
@@ -112,6 +114,14 @@ final class PlanningStore
                     $check->execute([Registry::CLUB,$d['record_key']]);$current=$check->fetch();
                     if(!$current||(int)$current['revision']!==$d['revision'])continue;
                     $diag->execute([$run,$d['record_key'],$d['revision'],$d['reason'],json_encode($d['details'],JSON_THROW_ON_ERROR)]);
+                }
+            }
+            if($r['kind']==='digest'){
+                $assessment=$this->db->prepare('INSERT INTO pra_digest_assessments(record_key,revision,slot,due,assessed_at,outcome,reason,next_check,rating_signature,run_id) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(record_key) DO UPDATE SET revision=excluded.revision,slot=excluded.slot,due=excluded.due,assessed_at=excluded.assessed_at,outcome=excluded.outcome,reason=excluded.reason,next_check=excluded.next_check,rating_signature=excluded.rating_signature,run_id=excluded.run_id WHERE excluded.assessed_at>=pra_digest_assessments.assessed_at');
+                foreach($assessments as $a){
+                    $check->execute([Registry::CLUB,$a['record_key']]);$current=$check->fetch();
+                    if(!$current||(int)$current['revision']!==$a['revision']||!in_array($current['status'],['active','pending_verification','suspended_membership'],true))continue;
+                    $assessment->execute([$a['record_key'],$a['revision'],$a['slot'],$a['due'],$now,$a['outcome'],$a['reason'],$a['next_check'],$a['rating_signature'],$run]);
                 }
             }
             $state=$done?($r['kind']==='digest'?'completed':'previewed'):'building';
@@ -165,6 +175,12 @@ final class PlanningStore
         $q=$this->db->prepare('SELECT 1 FROM pra_plans WHERE dedupe IN (?,?,?) LIMIT 1');
         $q->execute([$prefix.'daily:'.$date,$prefix.'weekly:'.$date,$prefix.'custom:'.$date]);
         return $q->fetchColumn()!==false;
+    }
+    public function digestAssessments(array $keys):array
+    {
+        $keys=array_slice(array_values(array_unique($keys)),0,100);if(!$keys)return [];
+        $q=$this->db->prepare('SELECT * FROM pra_digest_assessments WHERE record_key IN ('.implode(',',array_fill(0,count($keys),'?')).')');
+        $q->execute($keys);return array_column($q->fetchAll(PDO::FETCH_ASSOC),null,'record_key');
     }
     public function approve(int $id,string $actor,int $now):void
     {
@@ -294,6 +310,7 @@ final class PlanningStore
         $this->write(function()use($now){
             $this->db->prepare("UPDATE pra_runs SET status='cancelled',updated=? WHERE id IN (SELECT id FROM pra_runs WHERE updated<? AND status IN ('building','authorizing','reviewing') LIMIT 20)")->execute([$now,$now-86400]);
             $this->db->prepare("UPDATE pra_plans SET status='cancelled',reason='Planning record expired',updated=? WHERE id IN (SELECT p.id FROM pra_plans p JOIN pra_runs r ON r.id=p.run_id WHERE (p.created<? OR r.status='cancelled') AND p.status IN ('candidate','planned','preview_pending','preview_active') LIMIT 100)")->execute([$now,$now-7*86400]);
+            $this->db->prepare('DELETE FROM pra_digest_assessments WHERE record_key IN (SELECT record_key FROM pra_digest_assessments WHERE assessed_at<? LIMIT 100)')->execute([$now-90*86400]);
             // Retain a bounded 90-day planning history, preserving dedupe for
             // all live schedule slots and never deleting an unfinished run.
             $this->db->prepare("DELETE FROM pra_plans WHERE id IN (SELECT p.id FROM pra_plans p JOIN pra_runs r ON r.id=p.run_id WHERE r.updated<? AND r.status IN ('completed','previewed','authorized','cancelled') LIMIT 100)")->execute([$now-90*86400]);

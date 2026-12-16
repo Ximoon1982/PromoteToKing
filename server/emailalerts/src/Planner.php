@@ -15,6 +15,7 @@ require_once __DIR__.'/PlanningStore.php';
 final class Planner
 {
     private PlanningStore $ledger;
+    private array $ratingChanged=[];
     public const DAILY_HOUR=8;
     public const BATCH=50;
     public function __construct(private Registry $registry,private PDO $green)
@@ -51,7 +52,7 @@ final class Planner
         if(!in_array((int)$day->format('N'),$days,true))return null;
         $due=$day->setTime($hour,0,0);
         $consent=strtotime((string)($row['consented_at']??''));
-        if(!$consent||$due->getTimestamp()>$now||$due->getTimestamp()<max($consent,(int)($row['schedule_after']??0)))return null;
+        if(!$consent||$due->getTimestamp()>$now||$due->getTimestamp()<$consent||$due->getTimestamp()<=(int)($row['schedule_after']??0))return null;
         return ['key'=>$freq.':'.$day->format('Y-m-d'),'due'=>$due->getTimestamp()];
     }
     /** Next strictly future local schedule, including DST. */
@@ -66,6 +67,30 @@ final class Planner
             $due=$day->setTime($hour,0,0)->getTimestamp();if($due>$now)return $due;
         }
         return null;
+    }
+    private static function ratingSignature(int $daily,int $chess960):string{return hash('sha256',$daily.':'.$chess960);}
+    private static function blocked(array $row,array $slot,?array $assessment,int $now):bool
+    {
+        return $assessment&&$assessment['outcome']==='deferred'&&(int)$assessment['revision']===$row['revision']&&$assessment['slot']===$slot['key']&&(int)$assessment['next_check']>$now;
+    }
+    /** One bounded local Green query per batch, only for due missing-rating
+     * assessments. No external API or full match assessment until retry. */
+    private function detectRatingChanges(array $rows,array $assessments,int $now,float $deadline):void
+    {
+        $probe=[];
+        foreach($rows as $row){
+            $a=$assessments[$row['record_key']]??null;$slot=self::slot($row,$now);
+            if($slot&&self::blocked($row,$slot,$a,$now)&&$a['rating_signature']!=='')$probe[$row['player_id']]=[$row['record_key'],$a['rating_signature']];
+        }
+        if(!$probe||microtime(true)+.25>=$deadline)return;
+        try{
+            $q=$this->green->prepare('SELECT chess_player_id,daily_rating,chess960_rating FROM p2k_g_players WHERE chess_player_id IN ('.implode(',',array_fill(0,count($probe),'?')).')');
+            $q->execute(array_keys($probe));
+            foreach($q->fetchAll(PDO::FETCH_ASSOC) as $p){
+                [$key,$previous]=$probe[$p['chess_player_id']];
+                if(!hash_equals($previous,self::ratingSignature((int)$p['daily_rating'],(int)$p['chess960_rating'])))$this->ratingChanged[$key]=true;
+            }
+        }catch(\Throwable){}
     }
     public function catalogue(int $now):array
     {
@@ -125,7 +150,9 @@ final class Planner
         $memo=[];
         if($r['status']!=='building')return $this->reviewStep($r,$catalog,$memo,$now,$deadline,$limit);
         $rows=$this->registry->planningBatch($r['cursor'],$limit);
-        $items=[];$diagnostics=[];$cursor=$r['cursor'];$skip=0;$defer=0;$processed=0;
+        $items=[];$diagnostics=[];$assessments=[];$cursor=$r['cursor'];$skip=0;$defer=0;$processed=0;
+        $previous=$r['kind']==='digest'?$this->ledger->digestAssessments(array_column($rows,'record_key')):[];
+        if($r['kind']==='digest')$this->detectRatingChanges($rows,$previous,$now,$deadline);
         foreach($rows as $row){
             if(microtime(true)>=$deadline)break;
             $processed++;$cursor=$row['record_key'];
@@ -134,8 +161,14 @@ final class Planner
                 if($critical)$diagnostics[]=['record_key'=>$row['record_key'],'revision'=>$row['revision'],'reason'=>$reason,'details'=>$details];
             };
             $slot=$r['kind']==='digest'?self::slot($row,$now):null;
+            if($r['kind']==='digest'&&(!$slot||!$row['email_set']||!$row['consent_version'])){$skip++;continue;}
+            if($slot&&self::blocked($row,$slot,$previous[$row['record_key']]??null,$now)&&empty($this->ratingChanged[$row['record_key']])){$defer++;continue;}
+            $assess=function(string $outcome,string $reason,int $retry=0,string $signature='')use(&$assessments,&$row,$slot,$now):void{
+                if($slot)$assessments[]=['record_key'=>$row['record_key'],'revision'=>$row['revision'],'slot'=>$slot['key'],'due'=>$slot['due'],'outcome'=>$outcome,'reason'=>$reason,'next_check'=>$retry?$now+$retry:0,'rating_signature'=>$signature];
+            };
+            if($slot&&$row['status']!=='suspended_membership'&&$this->ledger->hasDigestSlot($row['record_key'],$slot['key'],$row['status']==='pending_verification')){$skip++;continue;}
             $identity=$this->identity($row,$now);
-            if(!$identity){$record('Current membership or identity could not be confirmed');$defer++;continue;}
+            if(!$identity){$record('Current membership or identity could not be confirmed');$assess('deferred','Current membership or identity could not be confirmed',900);$defer++;continue;}
             if(!$row['email_set']||!in_array($row['status'],['active','pending_verification'],true)||!$row['consent_version']){$record('No eligible subscription or consent');$skip++;continue;}
             if($critical?(!$row['preferences']['critical']&&$row['preferences']['frequency']!=='critical'):($row['preferences']['frequency']==='critical')){$record('Critical calls not selected');$skip++;continue;}
             if($r['kind']==='digest'&&!$slot){$skip++;continue;}
@@ -145,7 +178,7 @@ final class Planner
             $dedupe=$r['kind']==='digest'?($pending?'pending|':'').$row['record_key'].'|'.$slot['key']:null;
             if($dedupe!==null&&$this->ledger->hasDigestSlot($row['record_key'],$slot['key'],$pending)){$skip++;continue;}
             $result=Simulation::run($row,$this->green,$now,$catalog,$critical,$identity,$memo);
-            if($result['counts']===null){$record($result['reason']);$defer++;continue;}
+            if($result['counts']===null){$record($result['reason']);$assess('deferred',$result['reason'],900);$defer++;continue;}
             $matches=$result['matches'];
             if($critical){
                 $details=[];$seen=[];
@@ -157,18 +190,24 @@ final class Planner
                 if($details)$record($matches?'Some selected matches did not qualify':'No selected match qualified',$details);
             }
             if(!$matches){
-                if($result['counts']['provisional']||$result['counts']['withheld']){$defer++;continue;}
+                if($result['counts']['provisional']||$result['counts']['withheld']){
+                    $why=[];foreach($result['diagnostics'] as $d)if(in_array($d['state'],['provisional','withheld'],true))$why=array_merge($why,$d['reasons']);
+                    $why=array_values(array_unique($why));$missing=in_array('Player rating unavailable for this variant',$why,true);
+                    $assess('deferred',implode(' · ',array_slice($why,0,5))?:'Match eligibility information unresolved',$missing?3600:900,$missing?self::ratingSignature((int)$identity['classical'],(int)$identity['chess960']):'');
+                    $defer++;continue;
+                }
                 // Empty due periods are recorded as receipts, never digests.
                 if($r['kind']!=='digest'||$pending){$skip++;continue;}
                 $status='empty';
             }else{
                 $status=$pending?'preview_pending':match($r['kind']){'critical'=>'candidate','digest_preview'=>'preview_active',default=>'planned'};
             }
+            $assess($status,$status==='empty'?'No qualifying matches — no email':($status==='planned'?count($matches).' qualifying match(es)':'Awaiting verification'));
             $items[]=['record_key'=>$row['record_key'],'revision'=>$row['revision'],'slot'=>$slot['key']??null,'due'=>$slot['due']??$now,
                 'status'=>$status,'matches'=>$matches,'reason'=>$status==='empty'?'No qualifying matches; no digest':($pending?'Pending verification — preview only':'Planning only; separate live authorization required'),'dedupe'=>$dedupe];
         }
         $done=$processed===count($rows)&&count($rows)<$limit;
-        $this->ledger->commitBatch((int)$r['id'],$r['cursor'],$cursor,$items,$skip,$defer,$done,$now,$diagnostics);
+        $this->ledger->commitBatch((int)$r['id'],$r['cursor'],$cursor,$items,$skip,$defer,$done,$now,$diagnostics,$assessments);
         return $this->ledger->run((int)$r['id']);
     }
     /** Revalidation can only remove matches or cancel an existing plan.
@@ -209,6 +248,8 @@ final class Planner
         for($batch=0;$batch<13;$batch++){
             if(microtime(true)+.25>=$deadline)return $out;
             $rows=$this->registry->planningBatch($cursor,100);
+            $assessments=$this->ledger->digestAssessments(array_column($rows,'record_key'));
+            $this->detectRatingChanges($rows,$assessments,$now,$deadline);
             foreach($rows as $row){
                 if(microtime(true)+.25>=$deadline)return $out;
                 $cursor=$row['record_key'];$out['scanned']++;
@@ -220,7 +261,7 @@ final class Planner
                 $key=$row['record_key'].'|'.$slot['key'];$pending=$row['status']==='pending_verification';
                 $due=!$this->ledger->hasDigestSlot($row['record_key'],$slot['key'],$pending);
                 if($row['status']==='suspended_membership')$due=$due||!$this->ledger->hasDigestSlot($row['record_key'],$slot['key'],true);
-                if($due)$out['due']++;
+                if($due&&(!self::blocked($row,$slot,$assessments[$row['record_key']]??null,$now)||!empty($this->ratingChanged[$row['record_key']])))$out['due']++;
             }
             if(count($rows)<100){$out['complete']=true;return $out;}
         }

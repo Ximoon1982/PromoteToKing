@@ -306,6 +306,8 @@ final class SenderStore
         $q=$this->db->prepare("SELECT j.plan_id,j.run_id,j.kind,j.created,j.expires,j.updated,CASE WHEN j.state='queued' AND j.expires<=CAST(strftime('%s','now') AS INTEGER) THEN 'expired' WHEN j.state='sending' AND j.updated<CAST(strftime('%s','now') AS INTEGER)-900 THEN 'not_confirmed' ELSE j.state END AS state,CASE WHEN j.state='queued' AND j.expires<=CAST(strftime('%s','now') AS INTEGER) THEN 'Delivery window expired' WHEN j.state='sending' AND j.updated<CAST(strftime('%s','now') AS INTEGER)-900 THEN 'Interrupted attempt; never retried' ELSE j.reason END AS reason,COALESCE(s.display_username,j.record_key) AS username FROM pra_sender_jobs j LEFT JOIN subscriptions s ON s.club=? AND s.username=j.record_key ORDER BY j.created DESC,j.plan_id DESC LIMIT 10 OFFSET ?");
         $q->bindValue(1,Registry::CLUB);$q->bindValue(2,($page-1)*10,PDO::PARAM_INT);$q->execute();return ['rows'=>$q->fetchAll(PDO::FETCH_ASSOC),'total'=>$total,'page'=>$page,'size'=>10];
     }
+    public function planDeliveryState(int $id):?string
+    {$j=$this->one('SELECT state,expires,updated FROM pra_sender_jobs WHERE plan_id=?',[$id]);if(!$j)return null;if($j['state']==='queued'&&(int)$j['expires']<=time())return 'expired';if($j['state']==='sending'&&(int)$j['updated']<time()-900)return 'not_confirmed';return $j['state'];}
     public function runState(int $run):?array
     {
         $j=$this->one("SELECT state,reason,updated,expires FROM pra_sender_jobs WHERE run_id=? ORDER BY plan_id DESC LIMIT 1",[$run]);

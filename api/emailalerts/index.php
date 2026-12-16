@@ -171,12 +171,14 @@ try{
         }
     }
     $withdrawal=$post&&($_POST['action']??'')==='unsubscribe'&&!$admin;
+    $pauseRequest=$post&&($_POST['action']??'')==='pause_notifications'&&!$admin;$pauseFallback=false;
     if(!$admin&&!$preview){
         if($playerId===null)notice('Your secured Chess.com session has no confirmed player ID. Sign in again before configuring alerts.',503);
         if(!$withdrawal){
             try{$green=GreenConfig::core();$identity=Identity::resolve($green,$playerId,$user);}
             catch(\Throwable){$identity=null;}
-            if(!$identity||!$identity['roster_fresh']){
+            if($pauseRequest&&(!$identity||!$identity['roster_fresh']||!$identity['current_member'])){$pauseFallback=true;$identity=null;}
+            elseif(!$identity||!$identity['roster_fresh']){
                 http_response_code(503);pageStart('Personal Recruitment Alerts');
                 echo '<p class="notice">Membership or identity verification is unavailable or stale. Please retry after synchronization.</p>';
                 echo '<form method="post" action="/emailalerts/">';formToken($csrf);
@@ -202,11 +204,11 @@ try{
             try{$recordKey=$store->bind($identity);if($identity['roster_fresh'])$store->membership($recordKey,$identity['current_member']);}
             catch(InvalidArgumentException $e){notice($e->getMessage(),409);}
         }
-        if(!$withdrawal&&!$identity['current_member']){
+        if(!$withdrawal&&!$pauseFallback&&!$identity['current_member']){
             http_response_code(403);pageStart('Personal Recruitment Alerts');
             echo '<p class="notice">Subscription configuration is available only to current Promote to King members.</p>';
             echo '<form method="post" action="/emailalerts/">';formToken($csrf);
-            echo '<button class="secondary" name="action" value="unsubscribe">Unsubscribe and remove email</button></form>';finish();
+            memberButton('unsubscribe','Unsubscribe and remove email','class="secondary"');echo '</form>';finish();
         }
     }
     $simulation=null;$reconcileResult=null;$planRunId=max(0,(int)($_GET['plan_run']??0));
@@ -561,6 +563,11 @@ SHELL
             }
         }
         finish();
+    }
+    if($pauseFallback){
+        pageStart('Personal Recruitment Alerts',true);
+        memberFeedback('pause_notifications',$message,http_response_code()>=500?'warning':(http_response_code()>=400?'error':'success'));memberReceipt('pause_notifications');
+        echo '<p><a href="/emailalerts/">Return to subscription configuration</a></p>';finish();
     }
     $withdrawal=$post&&($_POST['action']??'')==='unsubscribe';
     $own=(!$withdrawal&&$store)?$store->own($recordKey):null;
