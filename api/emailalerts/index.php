@@ -22,7 +22,7 @@ function url(array $q=[]):string{return '/emailalerts/'.($q?'?'.http_build_query
 // Preserve independent pagination, filters and selected detail context.
 function adminUrl(array $changes=[],string $anchor=''):string{
     $q=['pra_admin'=>'1'];
-    foreach(['q','page','user','history_page','plan_run','runs_page','plans_page','diagnostics_page','events_page','campaign_select','verification_page','delivery_page','sender_page','other_plans_page','digest_schedule_page','all_runs','tab'] as $k){
+    foreach(['q','page','user','history_page','plan_run','runs_page','plans_page','diagnostics_page','events_page','campaign_select','verification_page','delivery_page','sender_page','other_plans_page','digest_schedule_page','all_runs','tab','perf_days'] as $k){
         if(is_string($_GET[$k]??null))$q[$k]=$_GET[$k];
     }
     foreach($changes as $k=>$v){if($v===null)unset($q[$k]);else $q[$k]=$v;}

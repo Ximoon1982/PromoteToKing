@@ -141,16 +141,20 @@ final class Planner
      */
     public function step(int $id,int $now,float $deadline,int $limit=self::BATCH):array
     {
-        $r=$this->ledger->run($id);$limit=max(1,min(100,$limit));
+        $started=hrtime(true);$r=$this->ledger->run($id);$limit=max(1,min(100,$limit));
         if(!in_array($r['status'],['building','authorizing','reviewing'],true))return $r;
         if(microtime(true)>=$deadline)return $r;
         if(!Identity::rosterFresh($this->green,$now))throw new InvalidArgumentException('Green membership roster is unavailable or stale; planning deferred.');
         $catalog=$this->catalogue($now);
         if($r['kind']==='critical')$catalog=self::subset($catalog,$r['selection']);
         $memo=[];
-        if($r['status']!=='building')return $this->reviewStep($r,$catalog,$memo,$now,$deadline,$limit);
+        if($r['status']!=='building'){
+            $review=$this->reviewStep($r,$catalog,$memo,$now,$deadline,$limit);
+            try{$this->registry->performance()->planning($id,$started,0,false,[],time());}catch(\Throwable){}
+            return $review;
+        }
         $rows=$this->registry->planningBatch($r['cursor'],$limit);
-        $items=[];$diagnostics=[];$assessments=[];$cursor=$r['cursor'];$skip=0;$defer=0;$processed=0;
+        $items=[];$diagnostics=[];$assessments=[];$eligibility=[];$cursor=$r['cursor'];$skip=0;$defer=0;$processed=0;
         $previous=$r['kind']==='digest'?$this->ledger->digestAssessments(array_column($rows,'record_key')):[];
         if($r['kind']==='digest')$this->detectRatingChanges($rows,$previous,$now,$deadline);
         foreach($rows as $row){
@@ -167,6 +171,7 @@ final class Planner
                 if($slot)$assessments[]=['record_key'=>$row['record_key'],'revision'=>$row['revision'],'slot'=>$slot['key'],'due'=>$slot['due'],'outcome'=>$outcome,'reason'=>$reason,'next_check'=>$retry?$now+$retry:0,'rating_signature'=>$signature];
             };
             if($slot&&$row['status']!=='suspended_membership'&&$this->ledger->hasDigestSlot($row['record_key'],$slot['key'],$row['status']==='pending_verification')){$skip++;continue;}
+            $assessmentStart=hrtime(true);
             $identity=$this->identity($row,$now);
             if(!$identity){$record('Current membership or identity could not be confirmed');$assess('deferred','Current membership or identity could not be confirmed',900);$defer++;continue;}
             if(!$row['email_set']||!in_array($row['status'],['active','pending_verification'],true)||!$row['consent_version']){$record('No eligible subscription or consent');$skip++;continue;}
@@ -178,6 +183,7 @@ final class Planner
             $dedupe=$r['kind']==='digest'?($pending?'pending|':'').$row['record_key'].'|'.$slot['key']:null;
             if($dedupe!==null&&$this->ledger->hasDigestSlot($row['record_key'],$slot['key'],$pending)){$skip++;continue;}
             $result=Simulation::run($row,$this->green,$now,$catalog,$critical,$identity,$memo);
+            $eligibility[]=max(0,(hrtime(true)-$assessmentStart)/1e6);
             if($result['counts']===null){$record($result['reason']);$assess('deferred',$result['reason'],900);$defer++;continue;}
             $matches=$result['matches'];
             if($critical){
@@ -207,7 +213,8 @@ final class Planner
                 'status'=>$status,'matches'=>$matches,'reason'=>$status==='empty'?'No qualifying matches; no digest':($pending?'Pending verification — preview only':'Planning only; separate live authorization required'),'dedupe'=>$dedupe];
         }
         $done=$processed===count($rows)&&count($rows)<$limit;
-        $this->ledger->commitBatch((int)$r['id'],$r['cursor'],$cursor,$items,$skip,$defer,$done,$now,$diagnostics,$assessments);
+        $committed=$this->ledger->commitBatch((int)$r['id'],$r['cursor'],$cursor,$items,$skip,$defer,$done,$now,$diagnostics,$assessments);
+        if($committed)try{$this->registry->performance()->planning($id,$started,$processed,$done,$eligibility,time());}catch(\Throwable){}
         return $this->ledger->run((int)$r['id']);
     }
     /** Revalidation can only remove matches or cancel an existing plan.

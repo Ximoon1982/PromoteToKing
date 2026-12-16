@@ -221,9 +221,33 @@ final class PlanningAdmin
         echo '<label>Mailbox creation date (UTC)<input type="date" name="mailbox_created" max="'.\h(gmdate('Y-m-d',$now)).'" value="'.\h($p['creation_day']).'" required></label><label>Administrator ceiling (1–400 reservations/hour)<input type="number" name="admin_ceiling" min="1" max="400" value="'.\h($p['admin_ceiling']).'" required></label><label class="choice"><input type="checkbox" name="confirm_ionos" value="1" required> I confirm this is an IONOS Email Basic or Email Pro mailbox dedicated to PRA, with the creation date entered above.</label><label class="choice"><input type="checkbox" name="confirm_policy" value="1" required> Enable automatic progression with the quota and age margins; actual sending remains subject to resource and consent checks.</label><button name="action" value="capacity_configure">Save and enable policy</button></form>';
         if($p['configured']){echo '<form method="post" action="'.\h(\adminUrl(['tab'=>'capacity'])).'">';\formToken($csrf,$adminCsrf);echo '<label class="choice"><input type="checkbox" name="confirm_policy" value="1" required> Restore conservative G2 pacing.</label><button class="secondary" name="action" value="capacity_disable">Disable automatic progression</button></form>';}
         echo '</details><h3>Worker performance</h3><dl><dt>Execution route</dt><dd>'.($lane['active']?'Dedicated one-minute worker':'Existing maintenance fallback').'</dd><dt>Last dedicated heartbeat (UTC)</dt><dd>'.($lane['last']?\h(self::time($lane['last'])):'Never for this release').'</dd><dt>Last channel / result</dt><dd>'.\h(str_replace('_',' ',$lane['channel'].' / '.$lane['result'])).'</dd><dt>Effective automatic pacing</dt><dd>'.($snap['fast']?'Distributed minute slots, up to 7 sequential attempts per tick':'One combined automatic attempt per five minutes').'</dd><dt>Known eligible queue / awaiting admission</dt><dd>'.\h($waiting).'</dd><dt>Optimistic queue clearance</dt><dd>'.($waiting?\h(self::minutes($estimate['seconds'])):'No queued work').'</dd><dt>Average accepted reservation-to-response duration (last hour)</dt><dd>'.($s['avg_ms']===null?'No observations':\h(number_format($s['avg_ms']/1000,2)).' s').'</dd></dl><p class="muted">One SMTP connection at a time; each tick has a hard runtime budget. Actual throughput may be lower. Planning is still bounded and resumable on maintenance. Verification takes priority, followed by critical alerts and digests.</p>';
+        self::renderPerformance($registry,$now);
         echo '<h3>Recent capacity changes</h3><table><thead><tr><th>UTC</th><th>Event</th><th>Capacity /h</th></tr></thead><tbody>';
         foreach($s['events'] as $e)echo '<tr><td>'.\h(self::time((int)$e['at'])).'</td><td>'.\h(str_replace('_',' ',$e['kind'])).'</td><td>'.($e['capacity']?\h($e['capacity']):'—').'</td></tr>';
         echo '</tbody></table><p class="muted">Refreshes every minute when visible, except while editing policy.</p><script defer src="/assets/js/pages/emailalerts-capacity.js?v=2.16.12-pra-g3"></script></section>';
+    }
+    private static function renderPerformance(Registry $registry,int $now):void
+    {
+        $period=(int)($_GET['perf_days']??7);if(!in_array($period,[1,7,30,90],true))$period=7;
+        echo '<h3>Historical processing performance</h3><p class="muted">Active processing time, not waiting between cron invocations. Best-effort measurements begin with G3.1; up to 90 days / one million samples. SMTP timing includes final live eligibility checks.</p><p>';
+        foreach([1,7,30,90] as $days)echo '<a href="'.\h(\adminUrl(['tab'=>'capacity','perf_days'=>$days])).'">'.($days===$period?'<strong>':'').\h($days.' day'.($days===1?'':'s')).($days===$period?'</strong>':'').'</a> · ';
+        echo '</p>';
+        try{$data=$registry->performance()->summary($now,$period);}catch(\Throwable){echo '<p>Historical timings unavailable.</p>';return;}
+        echo '<div class="scroll"><table><thead><tr><th>Measurement</th><th>Samples</th><th>Latest</th><th>Average</th><th>Maximum</th><th>P95</th></tr></thead><tbody>';
+        foreach(Performance::LABELS as $key=>$label){
+            $r=$data['stats'][$key]??null;$format=static fn($v)=>$v===null?'—':number_format((float)$v/($key==='planning_rate'?1:1000),2).($key==='planning_rate'?'/s':' s');
+            echo '<tr><td>'.\h($label).'</td><td>'.\h($r['n']??0).'</td>';
+            foreach(['latest','avg','maximum','p95'] as $k)echo '<td>'.\h($format($r[$k]??null)).'</td>';
+            echo '</tr>';
+        }
+        echo '</tbody></table></div><p class="muted">P95 shown for 20–10,000 observations; unavailable values are not estimated.</p>';
+        $groups=[];foreach($data['days'] as $row)$groups[$row['metric']][]=$row;
+        foreach(['planning_run_ms'=>'Daily average planning time','generation_ms'=>'Daily average email generation','smtp_ms'=>'Daily average SMTP duration','latency_ms'=>'Daily average scheduled delivery latency','digest_accepted'=>'Daily digests accepted','critical_accepted'=>'Daily critical alerts accepted','verification_accepted'=>'Daily verification emails accepted'] as $metric=>$label){
+            $rows=$groups[$metric]??[];if(!$rows)continue;$count=str_ends_with($metric,'_accepted');$values=array_map(static fn($r)=>(float)$r[$count?'n':'avg'],$rows);$max=max(1,...$values);$width=700;$step=$width/max(1,count($rows));$bar=max(1,min(32,$step-2));
+            echo '<h4>'.\h($label).'</h4><svg class="pra-capacity-chart" viewBox="0 0 720 130" role="img" aria-label="'.\h($label).'">';
+            foreach($rows as $i=>$row){$height=round(95*$values[$i]/$max,2);$x=8+$i*$step;echo '<rect class="pra-chart-accepted" x="'.\h($x).'" y="'.\h(100-$height).'" width="'.\h($bar).'" height="'.\h($height).'"><title>'.\h(gmdate('Y-m-d',(int)$row['day']).' · '.($count?(int)$values[$i]:number_format($values[$i]/1000,2).' s')).'</title></rect>';if($i===0||$i===count($rows)-1)echo '<text x="'.\h(min(655,$x)).'" y="120" font-size="12">'.\h(gmdate('m-d',(int)$row['day'])).'</text>';}
+            echo '</svg>';
+        }
     }
     private static function digestSummary(Registry $registry,PlanningStore $ledger,SenderStore $sender):void
     {

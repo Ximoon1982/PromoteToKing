@@ -43,7 +43,7 @@ final class VerificationWorker
     public static function maintenance(PDO $green,string $club,float $deadline,bool $fast=false):array
     {
         if($club!==Registry::CLUB||PHP_SAPI!=='cli')return ['status'=>'not_applicable'];
-        $claim=null;$cfg=null;$store=null;$reserved=false;$capacity=null;$status='deferred';
+        $claim=null;$cfg=null;$store=null;$reserved=false;$capacity=null;$status='deferred';$metrics=[];
         try{
             if($deadline-microtime(true)<8.0)return ['status'=>'deferred'];
             $root=self::publicRoot();if(!$root||!is_dir(Registry::privateRoot($root)))return ['status'=>'inactive_runtime'];
@@ -77,7 +77,9 @@ final class VerificationWorker
                     return $i['roster_fresh']&&$i['current_member'];
                 };
                 if(!$current())throw new \RuntimeException('Request changed.');
+                $smtpStart=hrtime(true);
                 VerificationTransport::send($cfg,$claim['recipient'],VerificationTransport::message($claim['username'],$claim['token']),$current,$deadline);
+                $metrics=[['verification_smtp_ms',(hrtime(true)-$smtpStart)/1e6],['verification_accepted',1]];
                 try{$capacity->outcome(true,time());}catch(\Throwable){}
                 $store->finishVerification($claim['record_key'],$claim['attempt'],true,time(),'scheduler');
                 $status='smtp_accepted';break;
@@ -90,6 +92,7 @@ final class VerificationWorker
             return ['status'=>$status];
         }finally{
             if($capacity)$capacity->release();
+            if($store&&$metrics)try{$store->performance()->record($metrics,time());}catch(\Throwable){}
             if($reserved&&$store)try{$store->finishVerificationWorker($status,time());}catch(\Throwable){}
             if($claim){sodium_memzero($claim['recipient']);sodium_memzero($claim['token']);}
             if(isset($cfg['password']))sodium_memzero($cfg['password']);

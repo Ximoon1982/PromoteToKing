@@ -236,7 +236,7 @@ final class SenderStore
         $job=$this->one("SELECT * FROM pra_sender_jobs WHERE state='queued' AND expires>? ORDER BY CASE WHEN kind='critical' THEN 0 ELSE 1 END,expires,created,plan_id LIMIT 1",[$now]);
         if(!$job)return null;
         $r=$this->validSource($job,$now);if(!$r)return null;
-        $job['matches']=$this->sourceMatches($r);$job['message']=$r['message'];return $job;
+        $job['matches']=$this->sourceMatches($r);$job['message']=$r['message'];$job['due']=(int)$r['due'];$job['run_updated']=(int)$r['run_updated'];return $job;
     }
     public function removeRecent(string $key,array $matches,int $now,string $kind='critical'):array
     {

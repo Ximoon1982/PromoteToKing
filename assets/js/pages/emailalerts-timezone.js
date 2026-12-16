@@ -7,12 +7,13 @@
   const norm=s=>String(s).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/_/g," ").replace(/\u2212/g,"-").trim();
   let names=null;try{names=new Intl.DisplayNames(["en"],{type:"region"});}catch(_){}
   const country=code=>{try{return code&&code!=="??"&&names?names.of(code):code;}catch(_){return code;}};
+  const countryAliases={US:"USA America United States",GB:"UK Britain United Kingdom",KR:"South Korea",KP:"North Korea",CZ:"Czech Republic Czechia",AE:"UAE",TW:"Taiwan",RU:"Russia",VN:"Vietnam",CI:"Ivory Coast"};
   const aliases={"Asia/Tokyo":"Japan JST","Asia/Seoul":"South Korea KST","Europe/London":"UK United Kingdom GMT BST","America/Los_Angeles":"USA United States California PST PDT","America/Chicago":"USA United States CST CDT","Asia/Kolkata":"India IST","Europe/Dublin":"Ireland IST GMT","Asia/Jerusalem":"Israel IST IDT","Europe/Luxembourg":"CET CEST","Europe/Paris":"CET CEST"};
   const zones=Array.from(select.options).map(o=>{
     const id=o.value, name=id?id.replaceAll("_"," "):"No preference — UTC", c=country(o.dataset.country||"");
     const offset=Number(o.dataset.offset);const sign=offset<0?"−":"+";
     const label="UTC"+sign+String(Math.floor(Math.abs(offset)/60)).padStart(2,"0")+":"+String(Math.abs(offset)%60).padStart(2,"0");
-    return {id,name,c,offset,label,search:norm([id,name,c,o.dataset.country,o.dataset.aliases,aliases[id]||"",label].join(" "))};
+    return {id,name,c,offset,label,search:norm([id,name,c,o.dataset.country,countryAliases[o.dataset.country]||"",o.dataset.aliases,aliases[id]||"",label].join(" "))};
   });
   const create=(tag,attrs={})=>{const el=document.createElement(tag);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v);return el;};
   const wrap=create("div",{class:"pra-tz-combo"}),line=create("div",{class:"pra-tz-line"});
@@ -89,5 +90,5 @@
     if(e.target.name==="time_controls[]")form.querySelector('input[name="all_times"]').checked=false;
     scheduleSummary();
   });
-  if(advanced&&summary&&hour)scheduleSummary();
+  if(advanced&&summary&&hour){hour.addEventListener("invalid",()=>{advanced.open=true;});scheduleSummary();}
 })();

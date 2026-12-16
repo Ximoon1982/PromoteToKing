@@ -53,7 +53,7 @@ final class SenderWorker
     public static function maintenance(PDO $green,string $club,float $deadline,bool $fast=false):array
     {
         if($club!==Registry::CLUB||PHP_SAPI!=='cli')return ['status'=>'not_applicable'];
-        $job=null;$sender=null;$claimed=false;$accepted=false;$recipient=null;$cfg=null;$capacity=null;$status='deferred';
+        $job=null;$sender=null;$claimed=false;$accepted=false;$recipient=null;$cfg=null;$capacity=null;$status='deferred';$registry=null;$metrics=[];
         $result=static function(string $value)use(&$status):array{$status=$value;return ['status'=>$value];};
         try{
             if($deadline-microtime(true)<9.0)return $result('deferred');
@@ -68,10 +68,12 @@ final class SenderWorker
             $id=(int)$job['plan_id'];
             if(!$matches){$sender->cancel($id,$job['kind']==='critical'?'No qualifying matches remain, or recently called':'No qualifying matches remain',time());return $result('no_current_matches');}
             // Read only already cached club profile URLs, prior to claiming.
+            $generationStart=hrtime(true);
             $logos=MessageAssets::logos($matches,$green,null,$deadline-8.0);
             // Optional static CDN bytes, never profile refresh or API traffic.
             // Keep at least 7.5 seconds for the already bounded SMTP path.
             [$logos,$images]=MessageImages::prepare($root,$logos,min($deadline-7.5,microtime(true)+2.5));
+            $imageMs=(hrtime(true)-$generationStart)/1e6;
             if($deadline-microtime(true)<7.0)return $result('budget_deferred');
             $capacity=$registry->capacity($root);
             $p=$capacity->profile($cfg,time());
@@ -82,7 +84,10 @@ final class SenderWorker
             $row=$registry->own($job['record_key']);
             $kind=$job['kind']==='critical'?'critical':$row['preferences']['frequency'];
             $link=$registry->unsubscribeLink($job['record_key'],(int)$job['revision']);
+            $renderStart=hrtime(true);
             $message=MessageImages::embed(MessageRenderer::render($kind,$row['username'],$matches,$job['message'],$logos,$link,isset($images[MessageRenderer::LOGO])),$images);
+            $metrics[]=['generation_ms',$imageMs+(hrtime(true)-$renderStart)/1e6];
+            $metrics[]=['queue_ms',max(0,time()-(int)$job['run_updated'])*1000];
             $ids=array_map('strval',array_column($matches,'matchId'));sort($ids);
             $current=static function()use($root,$sender,$id,$registry,$green,$job,$matches,$ids,$cfg,$deadline,$capacity,$p,$fast):bool{
                 if(microtime(true)>=$deadline||VerificationWorker::publicRoot()!==$root||!$sender->stillCurrent($id,time()))return false;
@@ -95,8 +100,10 @@ final class SenderWorker
                 $freshIds=array_map('strval',array_column($fresh,'matchId'));sort($freshIds);
                 return $freshIds===$ids&&microtime(true)<$deadline&&$sender->stillCurrent($id,time());
             };
+            $smtpStart=hrtime(true);
             VerificationTransport::sendRecruitment($cfg,$recipient,$message,$current,$deadline);
-            $accepted=true;try{$capacity->outcome(true,time());}catch(\Throwable){}$sender->finish($id,true,time());
+            $accepted=true;$metrics[]=['smtp_ms',(hrtime(true)-$smtpStart)/1e6];$metrics[]=[$job['kind'].'_accepted',1];
+            if($job['kind']==='digest')$metrics[]=['latency_ms',max(0,time()-(int)$job['due'])*1000];try{$capacity->outcome(true,time());}catch(\Throwable){}$sender->finish($id,true,time());
             return $result('smtp_accepted');
         }catch(\Throwable $e){
             if($e instanceof SmtpQuotaException&&$capacity)try{$capacity->pause(time());}catch(\Throwable){}
@@ -104,6 +111,7 @@ final class SenderWorker
             return $result($claimed?'transport_not_confirmed':'deferred');
         }finally{
             if($capacity)$capacity->release();
+            if($registry&&$metrics)try{$registry->performance()->record($metrics,time(),(int)($job['run_id']??0));}catch(\Throwable){}
             if($sender)try{$sender->monitor('worker',$status,time());}catch(\Throwable){}
             if(is_string($recipient))sodium_memzero($recipient);
             if(isset($cfg['password']))sodium_memzero($cfg['password']);

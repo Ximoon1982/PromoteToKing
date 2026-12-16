@@ -451,6 +451,11 @@ final class Registry
         $q->bindValue(1,self::CLUB);$q->bindValue(2,$after);$q->bindValue(3,$limit,PDO::PARAM_INT);$q->execute();
         return array_map([self::class,'project'],$q->fetchAll());
     }
+    public function performance():Performance
+    {
+        require_once __DIR__.'/Performance.php';
+        return new Performance($this->db);
+    }
     public function planning():PlanningStore
     {
         require_once __DIR__.'/PlanningStore.php';

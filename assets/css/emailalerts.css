@@ -107,3 +107,5 @@ main.pra-member{max-width:1060px;padding:12px 20px;font-size:15px;line-height:1.
 .pra-member .pra-tz-toggle{min-width:30px;padding:4px 7px;min-height:32px}.pra-member .pra-tz-results{position:absolute;z-index:20;top:100%;left:0;right:0;max-height:250px;overflow:auto;overscroll-behavior:contain;background:var(--panel);border:1px solid var(--border);border-radius:8px;box-shadow:0 6px 20px #0002}
 .pra-member .pra-tz-option{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 9px;border-bottom:1px solid var(--border);font-size:.86rem;cursor:pointer}.pra-member .pra-tz-option small{display:block;color:var(--muted)}.pra-member .pra-tz-option span{white-space:nowrap;font-size:.78rem}.pra-member .pra-tz-option[data-active],.pra-member .pra-tz-option:hover{background:var(--bg);outline:1px solid var(--accent);outline-offset:-1px}
 .pra-member .pra-tz-option[aria-selected=true]{font-weight:650}.pra-member [hidden]{display:none!important}.pra-member .pra-timezone-picker>label{font-size:.85rem}
+
+.pra-tz-results{touch-action:pan-y}.pra-member .pra-notification-toggle .pra-action-feedback{gap:4px 8px}
