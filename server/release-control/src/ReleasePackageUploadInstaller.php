@@ -8,6 +8,76 @@ final class ReleasePackageUploadInstaller
     private const MAX_ZIP_BYTES = 134217728; // 128 MiB
     private const MAX_EXTRACTED_BYTES = 536870912; // 512 MiB
     private const MAX_ENTRIES = 20000;
+    private const PROGRESS_STAGES = ['staging','extracting','verifying','candidate','preview','backup','activation','cleanup'];
+    private const PROGRESS_TTL = 86400;
+
+    /** Progress is advisory only; a telemetry failure must not change installation outcome. */
+    public function recordProgress(string $actor, string $id, string $stage): void
+    {
+        try {
+            $path = $this->progressPath($actor, $id);
+            if ($path === null) return;
+            $dir = dirname($path);
+            $this->ensureDirectory($dir, 0700);
+            if ($stage === 'staging') {
+                foreach (glob($dir . '/*.json') ?: [] as $old) {
+                    if (!is_link($old) && is_file($old) && (int)@filemtime($old) < time() - self::PROGRESS_TTL) @unlink($old);
+                }
+            }
+            $count = count(self::PROGRESS_STAGES);
+            $step = array_search($stage, self::PROGRESS_STAGES, true);
+            $state = 'running';
+            if ($stage === 'complete') {
+                $step = $count;
+                $state = 'complete';
+            } elseif ($stage === 'failed') {
+                $last = $this->readProgress($actor, $id);
+                $step = min($count - 1, (int)($last['completed'] ?? 0));
+                $stage = self::PROGRESS_STAGES[$step];
+                $state = 'failed';
+            } elseif ($step === false) {
+                return;
+            }
+            $data = json_encode(['stage'=>$stage,'completed'=>$step,'total'=>$count,'state'=>$state,'updated_at'=>time()], JSON_THROW_ON_ERROR);
+            $tmp = tempnam($dir, '.progress-');
+            if ($tmp === false) return;
+            try {
+                @chmod($tmp, 0600);
+                if (@file_put_contents($tmp, $data, LOCK_EX) !== false) @rename($tmp, $path);
+            } finally {
+                if (is_file($tmp)) @unlink($tmp);
+            }
+        } catch (\Throwable) {
+            // Progress reporting is best effort, never part of the release transaction.
+        }
+    }
+
+    public function readProgress(string $actor, string $id): ?array
+    {
+        try {
+            $path = $this->progressPath($actor, $id);
+            if ($path === null || !is_file($path) || is_link($path)) return null;
+            $raw = @file_get_contents($path);
+            $data = is_string($raw) ? json_decode($raw, true) : null;
+            if (!is_array($data) || (int)($data['updated_at'] ?? 0) < time() - self::PROGRESS_TTL) return null;
+            return $data;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private function progressPath(string $actor, string $id): ?string
+    {
+        if (!preg_match('/^[a-f0-9]{32}$/D', $id)) return null;
+        return $this->uploadsDir() . '/progress/' . hash('sha256', $this->normalizeActor($actor) . '|' . $id) . '.json';
+    }
+
+    private function report(?callable $progress, string $stage): void
+    {
+        try { if ($progress !== null) $progress($stage); }
+        catch (\Throwable) {}
+    }
+
 
     public function __construct(
         private readonly string $root,
@@ -30,7 +100,7 @@ final class ReleasePackageUploadInstaller
         return max(1, min($limits));
     }
 
-    public function installUploaded(array $file, string $actor): array
+    public function installUploaded(array $file, string $actor, ?callable $progress = null): array
     {
         if (!$this->available()) throw new \RuntimeException('ZIP upload requires the PHP ZipArchive extension.');
         $error = (int)($file['error'] ?? UPLOAD_ERR_NO_FILE);
@@ -44,11 +114,11 @@ final class ReleasePackageUploadInstaller
         if (!is_uploaded_file($tmp) && (string)(getenv('P2K_RELEASE_UPLOAD_ALLOW_LOCAL') ?: '') !== '1') {
             throw new \RuntimeException('Release package did not arrive through a valid HTTP file upload.');
         }
-        return $this->installZipPath($tmp, $actor, $name);
+        return $this->installZipPath($tmp, $actor, $name, $progress);
     }
 
     /** Test/CLI helper. The web UI calls installUploaded(). */
-    public function installZipPath(string $zipPath, string $actor, string $originalName = ''): array
+    public function installZipPath(string $zipPath, string $actor, string $originalName = '', ?callable $progress = null): array
     {
         if (!$this->available()) throw new \RuntimeException('ZIP installation requires the PHP ZipArchive extension.');
         $zipPath = trim($zipPath);
@@ -57,6 +127,7 @@ final class ReleasePackageUploadInstaller
         if ($zipBytes <= 0 || $zipBytes > self::MAX_ZIP_BYTES) throw new \RuntimeException('Release ZIP exceeds the 128 MiB package limit.');
         $actor = $this->normalizeActor($actor);
 
+        $this->report($progress, 'staging');
         $uploads = $this->uploadsDir();
         $this->ensureDirectory($uploads, 0700);
         $token = gmdate('Ymd\THis\Z') . '-' . getmypid() . '-' . bin2hex(random_bytes(4));
@@ -66,20 +137,25 @@ final class ReleasePackageUploadInstaller
         @chmod($stagedZip, 0600);
 
         try {
+            $this->report($progress, 'extracting');
             $packageRoot = $this->extractVerifiedZip($stagedZip, $extract);
+            $this->report($progress, 'verifying');
             $package = new ReleaseCandidatePackage($packageRoot);
             $meta = $package->validate();
             $recovery = $this->validateRecoveryPlane($packageRoot);
 
+            $this->report($progress, 'candidate');
             $candidateResult = (new ReleaseCandidateInstaller($this->root, $this->runtimeOverride))
                 ->install($packageRoot, $actor, true);
             $releaseId = (string)($candidateResult['candidate']['release_id'] ?? '');
             if ($releaseId === '') throw new \RuntimeException('Candidate installer did not return a release identity.');
+            $this->report($progress, 'preview');
             $preview = (new ReleasePreviewTree($this->root, $this->runtimeOverride))->prepare($releaseId);
 
             // Candidate and preview are complete before the recovery plane is touched.
             // If recovery activation fails, public traffic is still unchanged and a retry is safe/idempotent.
-            $activation = $this->activateRecoveryPlane($packageRoot, $recovery, $actor, (string)($meta['version'] ?? 'unknown'));
+            $activation = $this->activateRecoveryPlane($packageRoot, $recovery, $actor, (string)($meta['version'] ?? 'unknown'), $progress);
+            $this->report($progress, 'cleanup');
 
             return [
                 'ok'=>true,
@@ -190,8 +266,9 @@ final class ReleasePackageUploadInstaller
         return $out;
     }
 
-    private function activateRecoveryPlane(string $packageRoot, array $manifest, string $actor, string $version): array
+    private function activateRecoveryPlane(string $packageRoot, array $manifest, string $actor, string $version, ?callable $progress = null): array
     {
+        $this->report($progress, 'backup');
         $root = rtrim($this->root, '/\\');
         $backup = $root . '/storage/release-backups/web-upload-v' . preg_replace('/[^0-9A-Za-z._-]+/', '-', $version)
             . '-' . gmdate('Ymd\THis\Z') . '-' . bin2hex(random_bytes(4));
@@ -231,6 +308,7 @@ final class ReleasePackageUploadInstaller
                 $staged[$path] = $tmp;
             }
 
+            $this->report($progress, 'activation');
             foreach ($paths as $path) {
                 $dst = $root . '/' . $path;
                 if (!@rename($staged[$path], $dst)) throw new \RuntimeException('Unable to activate recovery-plane file: ' . $path);

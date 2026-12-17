@@ -1,0 +1,54 @@
+name: P2K 2.16.12 RCP1 Release Control progress qualification
+on:
+  push:
+    branches: ['release/v2.16.12']
+    paths:
+      - 'ReleaseControl.php'
+      - 'server/release-control/src/ReleasePackageUploadInstaller.php'
+      - 'server/release-control/public/release-control-upload.js'
+      - 'tests/rcp1_*'
+      - 'tools/build-p2k-v21612-rcp1.py'
+      - 'docs/v21612-rcp1.md'
+      - '.github/workflows/p2k-v21612-rcp1.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite,sodium
+          coverage: none
+      - name: Syntax and browser progress behavior
+        run: |
+          php -l ReleaseControl.php
+          php -l server/release-control/src/ReleasePackageUploadInstaller.php
+          php -l tests/rcp1_release_zip.php
+          node --check server/release-control/public/release-control-upload.js
+          node tests/rcp1_upload_progress.cjs
+          python3 tests/rcp1_progress_http.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.16.12-GAO2-installer
+          run-id: 50117900091
+          github-token: ${{ github.token }}
+          path: base
+      - name: Baseline installer regression and RCP1 actual ZIP qualification
+        run: |
+          php tests/pyr6_release_zip.php base/P2K_2.16.12_GAO2_RC_41bda84d741b.zip
+          python3 tools/build-p2k-v21612-rcp1.py base/P2K_2.16.12_GAO2_RC_41bda84d741b.zip
+          php tests/rcp1_release_zip.php dist/P2K_2.16.12_RCP1_RC_*.zip
+          (cd dist && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.16.12-RCP1-installer
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30

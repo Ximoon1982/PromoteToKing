@@ -50,12 +50,26 @@ function rc_bytes(int $bytes): string
     return $bytes . ' B';
 }
 
+$progressRequest = $method === 'GET' && isset($_GET['package_progress']);
 $auth = new ReleaseControlAuth(__DIR__);
-$username = $auth->currentUsername();
+$username = $auth->currentUsername(!$progressRequest);
 $authorized = $username !== '' && $auth->isSuperAdmin($username);
+$packageInstaller = new ReleasePackageUploadInstaller(__DIR__);
+if ($progressRequest) {
+    header('Content-Type: application/json; charset=utf-8');
+    if (!$authorized) {
+        http_response_code($username === '' ? 401 : 403);
+        echo '{"state":"unavailable"}';
+    } else {
+        $id = is_string($_GET['package_progress']) ? $_GET['package_progress'] : '';
+        $progress = $packageInstaller->readProgress($username, $id);
+        if ($progress === null) http_response_code(404);
+        echo json_encode($progress ?? ['state'=>'waiting'], JSON_THROW_ON_ERROR);
+    }
+    exit;
+}
 $previewSession = new ReleasePreviewSession(__DIR__);
 $releaseManager = new ReleaseVersionManager(__DIR__);
-$packageInstaller = new ReleasePackageUploadInstaller(__DIR__);
 $filesystemCleanup = new FilesystemCleanupManager(__DIR__);
 $filesystemAuditManager = new FilesystemAuditManager(__DIR__);
 $actionError = '';
@@ -150,14 +164,18 @@ if ($method === 'POST' && $authorized) {
                 exit;
             }
             if ($action === 'upload-release-package') {
+                $progressId = is_string($_POST['progress_id'] ?? null) ? $_POST['progress_id'] : '';
+                $report = static fn(string $stage) => $packageInstaller->recordProgress($username, $progressId, $stage);
                 try {
                     if ((string)($_POST['confirm'] ?? '') !== 'yes') {
                         throw new RuntimeException('Release ZIP installation confirmation is required.');
                     }
-                    $result = $packageInstaller->installUploaded((array)($_FILES['release_zip'] ?? []), $username);
+                    $result = $packageInstaller->installUploaded((array)($_FILES['release_zip'] ?? []), $username, $report);
+                    $report('complete');
                     header('Location: /ReleaseControl.php?package_result=installed&package_release=' . rawurlencode((string)($result['release_id'] ?? '')) . '#package-upload', true, 303);
                     exit;
                 } catch (Throwable $e) {
+                    $report('failed');
                     header('Location: /ReleaseControl.php?package_result=error&package_error=' . rawurlencode($e->getMessage()) . '#package-upload', true, 303);
                     exit;
                 }
@@ -383,7 +401,11 @@ $filesystemAuditRunning = $filesystemAuditRequested && is_array($filesystemAudit
         <div id="packageUploadProgress" hidden>
           <div class="progress-row"><strong id="packageUploadStatus">Preparing upload…</strong><span class="small" id="packageUploadPercent">0%</span></div>
           <div class="progress-shell" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="packageUploadProgressBar"><div class="progress-bar" style="width:0%" id="packageUploadProgressFill"></div></div>
-          <p class="small">After the upload reaches 100%, Release Control still verifies hashes, materializes the candidate, prepares preview, backs up the recovery plane and activates recovery files. Do not close this page until the result is shown.</p>
+          <div id="packageInstallProgress" hidden>
+            <div class="progress-row"><strong id="packageInstallStatus" role="status">Waiting for server installation…</strong><span class="small" id="packageInstallCount">0 of 8 stages complete</span></div>
+            <div class="progress-shell" role="progressbar" aria-label="Server installation stages" aria-valuemin="0" aria-valuemax="8" aria-valuenow="0" id="packageInstallProgressBar"><div class="progress-bar" style="width:0%" id="packageInstallProgressFill"></div></div>
+          </div>
+          <p class="small">Upload completion is not installation completion. The second bar shows actual server stages completed, not an estimated time. Do not close this page until the result is shown.</p>
         </div>
       <?php else: ?>
         <p class="small">Browser ZIP installation is disabled on this host because <code>ZipArchive</code> is unavailable. Existing CLI candidate installation remains available as recovery fallback.</p>
@@ -723,7 +745,7 @@ $filesystemAuditRunning = $filesystemAuditRequested && is_array($filesystemAudit
   </div>
 <?php endif; ?>
 </main>
-<script src="/server/release-control/public/release-control-upload.js?v=2.15.11-upload-target-1"></script>
+<script src="/server/release-control/public/release-control-upload.js?v=2.16.12-install-stages-1"></script>
 
 
 <script src="/server/release-control/public/release-control-batch.js?v=2.15.11-batch-csp-1"></script>
