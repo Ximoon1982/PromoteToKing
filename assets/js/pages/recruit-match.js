@@ -99,7 +99,7 @@ function render(result){
   buttons.prev.onclick=()=>{state.resultPage--;draw()};
   buttons.next.onclick=()=>{state.resultPage++;draw()};
   buttons.last.onclick=()=>{state.resultPage=Number.MAX_SAFE_INTEGER;draw()};
-  $("p2kCsv").onclick=()=>downloadCsv(csvText,state.id);
+  $("p2kCsv").onclick=()=>downloadCsv(C.csv(eligible,result.match),result.match.id);
   draw();
 }
 async function scan(){if(state.controller)return;state.enrichmentController?.abort();state.enrichmentController=null;const token=++state.scanToken,a=chosen(),b=opponent();if(!a||!b)return;const configured=String(window.P2K_SITE_CONFIG?.clubSlug||"promote-to-king").toLowerCase();if(slug(a[1])!==configured){status("The DB-first pool is available only for Promote to King.","error");return}let s;try{s=criteria()}catch(e){status(e.message,"error");return}const ctl=new AbortController();state.controller=ctl;busy(true);n.details.hidden=true;n.funnel.hidden=true;try{status("Reading P2K candidate ratings…","working",15);const opponentSlug=slug(b[1]);if(!opponentSlug)throw Error("Opponent club identity is unavailable.");const pool=await local(`server/team-points/public/recruitment-pool.php?rules=${encodeURIComponent(s.apiRules)}&opponent=${encodeURIComponent(opponentSlug)}`,ctl.signal),registered=new Set([...userSet(a[1].players),...userSet(b[1].players)]),localPre=C.preselect(pool.rows,{min:s.min,max:s.max,registered,opponent:new Set});funnel([[localPre.counts.total,"P2K members"],[pool.summary?.rated||0,"stored-rated"],[localPre.candidates.length,"locally eligible"]]);let pre=localPre,membershipUnverified=[];if(localPre.candidates.length){
