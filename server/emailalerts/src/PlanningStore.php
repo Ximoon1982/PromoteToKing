@@ -105,7 +105,23 @@ final class PlanningStore
                 $check->execute([Registry::CLUB,$item['record_key']]);$s=$check->fetch();
                 if(!$s||!$s['email_set']||(int)$s['onboarding']!==0||(int)$s['revision']!==$item['revision']||!in_array($s['status'],['active','pending_verification'],true)){ $deferred++;continue; }
                 if(in_array($item['status'],['planned','candidate','empty'],true)&&$s['status']!=='active'){$deferred++;continue;}
-                $insert->execute([$run,$item['record_key'],$item['revision'],$r['kind'],$item['slot'],$item['due'],$item['status'],json_encode($item['matches'],JSON_THROW_ON_ERROR),$item['reason'],$now,$now,$item['dedupe']]);if($insert->rowCount()===0)$skipped++;
+                // Repeat the slot check inside BEGIN IMMEDIATE so a concurrent
+                // claim, planner, or preference update cannot authorize a duplicate.
+                $released=[];
+                if($r['kind']==='digest'&&$item['dedupe']!==null&&is_string($item['slot'])){
+                    $pending=$s['status']==='pending_verification';
+                    $oldRows=$this->digestSlotRows($item['record_key'],$item['slot'],$pending);
+                    foreach($oldRows as $old)if(!$this->replaceableDigest($old,(int)$item['due'],(int)$item['revision'])){$skipped++;continue 2;}
+                    foreach($oldRows as $old){
+                        $this->db->prepare('UPDATE pra_plans SET dedupe=NULL WHERE id=?')->execute([$old['id']]);
+                        $released[]=$old;
+                    }
+                }
+                $insert->execute([$run,$item['record_key'],$item['revision'],$r['kind'],$item['slot'],$item['due'],$item['status'],json_encode($item['matches'],JSON_THROW_ON_ERROR),$item['reason'],$now,$now,$item['dedupe']]);
+                if($insert->rowCount()===0){
+                    foreach($released as $old)$this->db->prepare('UPDATE pra_plans SET dedupe=? WHERE id=?')->execute([$old['dedupe'],$old['id']]);
+                    $skipped++;
+                }
             }
             // The diagnostic ledger is separate from the audience and cannot authorize a plan.
             if($r['kind']==='critical'){
@@ -167,14 +183,33 @@ final class PlanningStore
     {
         $q=$this->db->prepare('SELECT 1 FROM pra_plans WHERE dedupe=? LIMIT 1');$q->execute([$key]);return $q->fetchColumn()!==false;
     }
-    /** A change of preset or hour cannot create another receipt for the
-     * same local day. Keep legacy namespaces readable for rollback/history. */
-    public function hasDigestSlot(string $key,string $slot,bool $pending=false):bool
+    /** A local-day receipt normally consumes the slot across all presets.
+     * Only a revision-invalidated, never-attempted plan may be replaced at a
+     * strictly later eligible scheduled instant. Empty receipts, in-flight,
+     * ambiguous and accepted sends always remain consumed. */
+    private function digestSlotRows(string $key,string $slot,bool $pending):array
     {
         $date=substr($slot,strpos($slot,':')+1);$prefix=($pending?'pending|':'').$key.'|';
-        $q=$this->db->prepare('SELECT 1 FROM pra_plans WHERE dedupe IN (?,?,?) LIMIT 1');
+        $q=$this->db->prepare('SELECT id,dedupe,status,reason,revision,due FROM pra_plans WHERE dedupe IN (?,?,?)');
         $q->execute([$prefix.'daily:'.$date,$prefix.'weekly:'.$date,$prefix.'custom:'.$date]);
-        return $q->fetchColumn()!==false;
+        return $q->fetchAll(PDO::FETCH_ASSOC);
+    }
+    private function replaceableDigest(array $old,?int $due,?int $revision):bool
+    {
+        if($due===null||$revision===null||$old['status']!=='cancelled'||$old['reason']!=='Subscription changed; new evaluation required'||(int)$old['revision']>=$revision||(int)$old['due']>=$due)return false;
+        // A sender claim changes state atomically. Also honor surviving match reservations.
+        if($this->db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pra_sender_jobs'")->fetchColumn()){
+            $q=$this->db->prepare("SELECT 1 FROM pra_sender_jobs WHERE plan_id=? AND state NOT IN ('queued','cancelled','expired')");$q->execute([$old['id']]);if($q->fetchColumn())return false;
+        }
+        if($this->db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pra_sender_matches'")->fetchColumn()){
+            $q=$this->db->prepare('SELECT 1 FROM pra_sender_matches WHERE plan_id=? LIMIT 1');$q->execute([$old['id']]);if($q->fetchColumn())return false;
+        }
+        return true;
+    }
+    public function hasDigestSlot(string $key,string $slot,bool $pending=false,?int $due=null,?int $revision=null):bool
+    {
+        foreach($this->digestSlotRows($key,$slot,$pending) as $old)if(!$this->replaceableDigest($old,$due,$revision))return true;
+        return false;
     }
     public function digestAssessments(array $keys):array
     {

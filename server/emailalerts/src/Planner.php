@@ -68,6 +68,17 @@ final class Planner
         }
         return null;
     }
+    /** Future scheduled time that has not already consumed its local date. */
+    public static function nextUnconsumedDue(array $row,int $now,PlanningStore $ledger):?int
+    {
+        for($i=0;$i<8;$i++){
+            $due=self::nextDue($row,$now);if($due===null)return null;
+            $slot=self::slot($row,$due);
+            if($slot&&!$ledger->hasDigestSlot($row['record_key'],$slot['key'],($row['status']??'')==='pending_verification',$due,(int)$row['revision']))return $due;
+            $now=$due;
+        }
+        return null;
+    }
     private static function ratingSignature(int $daily,int $chess960):string{return hash('sha256',$daily.':'.$chess960);}
     private static function blocked(array $row,array $slot,?array $assessment,int $now):bool
     {
@@ -170,7 +181,7 @@ final class Planner
             $assess=function(string $outcome,string $reason,int $retry=0,string $signature='')use(&$assessments,&$row,$slot,$now):void{
                 if($slot)$assessments[]=['record_key'=>$row['record_key'],'revision'=>$row['revision'],'slot'=>$slot['key'],'due'=>$slot['due'],'outcome'=>$outcome,'reason'=>$reason,'next_check'=>$retry?$now+$retry:0,'rating_signature'=>$signature];
             };
-            if($slot&&$row['status']!=='suspended_membership'&&$this->ledger->hasDigestSlot($row['record_key'],$slot['key'],$row['status']==='pending_verification')){$skip++;continue;}
+            if($slot&&$row['status']!=='suspended_membership'&&$this->ledger->hasDigestSlot($row['record_key'],$slot['key'],$row['status']==='pending_verification',(int)$slot['due'],$row['revision'])){$skip++;continue;}
             $assessmentStart=hrtime(true);
             $identity=$this->identity($row,$now);
             if(!$identity){$record('Current membership or identity could not be confirmed');$assess('deferred','Current membership or identity could not be confirmed',900);$defer++;continue;}
@@ -181,7 +192,7 @@ final class Planner
             // Pending receipts have their own namespace and can never
             // consume a verified subscriber's future due slot.
             $dedupe=$r['kind']==='digest'?($pending?'pending|':'').$row['record_key'].'|'.$slot['key']:null;
-            if($dedupe!==null&&$this->ledger->hasDigestSlot($row['record_key'],$slot['key'],$pending)){$skip++;continue;}
+            if($dedupe!==null&&$this->ledger->hasDigestSlot($row['record_key'],$slot['key'],$pending,(int)$slot['due'],$row['revision'])){$skip++;continue;}
             $result=Simulation::run($row,$this->green,$now,$catalog,$critical,$identity,$memo);
             $eligibility[]=max(0,(hrtime(true)-$assessmentStart)/1e6);
             if($result['counts']===null){$record($result['reason']);$assess('deferred',$result['reason'],900);$defer++;continue;}
@@ -262,13 +273,13 @@ final class Planner
                 if(microtime(true)+.25>=$deadline)return $out;
                 $cursor=$row['record_key'];$out['scanned']++;
                 if(!$row['email_set']||!$row['consent_version'])continue;
-                $next=self::nextDue($row,$now);
+                $next=self::nextUnconsumedDue($row,$now,$this->ledger);
                 if($next!==null)$out['next_due']=min($out['next_due']??PHP_INT_MAX,$next);
                 $slot=self::slot($row,$now);
                 if(!$slot)continue;
                 $key=$row['record_key'].'|'.$slot['key'];$pending=$row['status']==='pending_verification';
-                $due=!$this->ledger->hasDigestSlot($row['record_key'],$slot['key'],$pending);
-                if($row['status']==='suspended_membership')$due=$due||!$this->ledger->hasDigestSlot($row['record_key'],$slot['key'],true);
+                $due=!$this->ledger->hasDigestSlot($row['record_key'],$slot['key'],$pending,(int)$slot['due'],$row['revision']);
+                if($row['status']==='suspended_membership')$due=$due||!$this->ledger->hasDigestSlot($row['record_key'],$slot['key'],true,(int)$slot['due'],$row['revision']);
                 if($due&&(!self::blocked($row,$slot,$assessments[$row['record_key']]??null,$now)||!empty($this->ratingChanged[$row['record_key']])))$out['due']++;
             }
             if(count($rows)<100){$out['complete']=true;return $out;}
