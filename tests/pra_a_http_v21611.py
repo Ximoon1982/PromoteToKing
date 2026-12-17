@@ -18,7 +18,7 @@ class OAuthSession{
   return $u;
  }
  static function assertCsrf(string $v):void{if($v!=='fixture-csrf')throw new ApiException;}
- static function batchForAuthorizedRequest(array $requests,int $concurrency):array{if(($_SERVER['HTTP_X_FIXTURE_CLUB_FAIL']??'')==='1')return ['results'=>[['status'=>404,'json'=>null]]];return ['results'=>[['status'=>200,'json'=>['clubs'=>[['@id'=>'https://api.chess.com/pub/club/promote-to-king']]]]]];}
+ static function batchForAuthorizedRequest(array $requests,int $concurrency):array{if(headers_sent()||session_id()!==''||session_status()===PHP_SESSION_ACTIVE)throw new \RuntimeException('OAuth handoff after output or with foreign session ID');if(($_SERVER['HTTP_X_FIXTURE_CLUB_FAIL']??'')==='1')return ['results'=>[['status'=>404,'json'=>null]]];return ['results'=>[['status'=>200,'json'=>['clubs'=>[['@id'=>'https://api.chess.com/pub/club/promote-to-king']]]]]];}
 }
 class Auth{
  static function enforceSameOrigin():void{if(($_SERVER['HTTP_ORIGIN']??'')!=='http://fixture')throw new ApiException;}
@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # Use the actual public router path helper for the alias, while retaining isolated OAuth/Green.
     router=web/"fixture-router.php"
     router.write_text("<?php define('P2K_PUBLIC_ROUTER_HELPER_ONLY',true); require "+repr(str(ROOT/"PublicRouter.php"))+"; $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH); if(in_array($path,['/emailalerts','/emailalerts/'],true)){require __DIR__.'/'.p2k_public_relative_path($path);return true;} return false;")
-    proc=subprocess.Popen(["php","-S",f"127.0.0.1:{port}","-t",str(web),str(router)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env={**os.environ,"P2K_PUBLIC_ROOT":str(web)})
+    proc=subprocess.Popen(["php","-d","output_buffering=0","-S",f"127.0.0.1:{port}","-t",str(web),str(router)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env={**os.environ,"P2K_PUBLIC_ROOT":str(web)})
     base=f"http://127.0.0.1:{port}/api/emailalerts/"
     def req(user="",admin="",query="",data=None,preview=False,origin="http://fixture",green_down=False,left=False,renamed=False,stale=False,short=False,club_stale=False,club_fail=False):
         h={"X-Fixture-User":user,"X-Fixture-Admin":admin,"Origin":origin}

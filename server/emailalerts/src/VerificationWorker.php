@@ -32,16 +32,16 @@ final class VerificationWorker
         return $root;
     }
     /** Only reserve lane time when opted in and useful work is present. */
-    public static function pending(string $club,bool $fast=false):bool
+    public static function pending(string $club,bool $fast=false,bool $ignorePacing=false):bool
     {
         if($club!==Registry::CLUB)return false;
         try{
             $root=self::publicRoot();if(!$root||!is_dir(Registry::privateRoot($root)))return false;
             $store=Registry::open($root);
-            if(!$store->verificationDue(time(),$fast?0:300))return false;
+            if(!$store->verificationDue(time(),($fast||$ignorePacing)?0:300))return false;
             $cfg=VerificationTransport::config($root);
             if(!$cfg)return false;
-            try{$capacity=$store->capacity($root);$p=$capacity->profile($cfg,time());return $cfg['verification_enabled']&&(!$fast||$p['fast'])&&$capacity->available(time(),$p['limit'],$fast);}
+            try{$capacity=$store->capacity($root);$p=$capacity->profile($cfg,time());return $cfg['verification_enabled']&&(!$fast||$p['fast'])&&($ignorePacing||$capacity->available(time(),$p['limit'],$fast));}
             finally{sodium_memzero($cfg['password']);}
         }catch(\Throwable){return false;}
     }

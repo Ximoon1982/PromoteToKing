@@ -175,7 +175,7 @@ try{
         try{
             require_once dirname(__DIR__,2).'/emailalerts/src/Planner.php';
             try{$core->exec('SET SESSION max_statement_time=1.0');}catch(Throwable){}
-            $out['recruitment_planning']=\P2K\EmailAlerts\Planner::maintenance($core,$club,min($hardDeadline-1.0,microtime(true)+3.0));
+            $out['recruitment_planning']=\P2K\EmailAlerts\Planner::maintenance($core,$club,min($hardDeadline-1.0,microtime(true)+5.0));
             $traceStage('pra-planning-'.($out['recruitment_planning']['status']??'unknown'));
         }catch(Throwable){$out['recruitment_planning']=['status'=>'deferred'];$traceStage('pra-planning-deferred');}
         finally{try{$core->exec('SET SESSION max_statement_time=0');}catch(Throwable){}}

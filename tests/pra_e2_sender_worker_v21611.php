@@ -82,10 +82,17 @@ if($action==='seed'){
     $g->prepare("UPDATE p2k_g_player_club_snapshots SET checked_at=? WHERE chess_player_id='97178750'")->execute([$now-259201]);
     $clubDeferred=false;
     mustS(SenderWorker::revalidate($s,$g,$j,$now,microtime(true)+5,$clubDeferred)===null&&$clubDeferred,'stale clubs defer before SMTP rather than authorize');
-    mustS(SenderWorker::maintenance($g,Registry::CLUB,microtime(true)+11)['status']==='club_membership_deferred','actual sender defers before claim');
+    mustS(SenderWorker::maintenance($g,Registry::CLUB,microtime(true)+11,false,static fn()=>['deferred'=>true,'reason'=>'Gateway deferred request'])['status']==='club_membership_deferred','actual sender defers before claim');
     mustS($d->next($now+1,0)===null&&$d->counts($now+1,null,'critical')['queued']===1,'pre-claim wait retains queued intent');
     mustS(!$d->claim((int)$j['plan_id'],$j['matches'],$now+1,0),'deferred job cannot be claimed early');
     mustS($s->capacity($root)->status($now+1,24)['recruitment']===0,'no SMTP reservation on unknown club data');
+    $acquisition='';$calls=0;
+    $live=SenderWorker::revalidate($s,$g,$j,$now,microtime(true)+15,$clubDeferred,static function($url,$deadline)use(&$calls,$now){
+        $calls++;mustS(str_ends_with($url,'/player/ximoon/clubs'),'sender uses exact current player');
+        return ['status'=>200,'json'=>['clubs'=>[['@id'=>'https://api.chess.com/pub/club/promote-to-king']]],'observed_epoch'=>$now];
+    },$acquisition);
+    mustS($calls===1&&count($live??[])===2&&!$clubDeferred&&str_contains($acquisition,'refreshed in Green'),'shared pre-claim acquisition restores eligibility');
+    mustS($s->capacity($root)->status($now+1,24)['recruitment']===0,'preparation alone never reserves SMTP');
     // Simulate the five-minute pre-claim retry deadline without sleeping.
     privateDb($root)->prepare("UPDATE pra_sender_jobs SET updated=? WHERE plan_id=?")->execute([$now-301,$j['plan_id']]);
     fixtureClubSeed($g,$now);

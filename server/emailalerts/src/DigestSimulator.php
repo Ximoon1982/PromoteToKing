@@ -4,13 +4,11 @@ namespace P2K\EmailAlerts;
 
 use PDO;
 use P2K\Green\GreenConfig;
-use P2K\Green\PlayerClubMemberships;
-use P2K\TeamPoints\OAuthSession;
 use P2K\TeamPoints\PublicReadDatabase;
 require_once __DIR__.'/MessageAssets.php';
 require_once __DIR__.'/MessageImages.php';
 
-/** Dedicated read-only admin workspace. No Registry instance, planner,
+/** Dedicated admin workspace; only verified Green observations may be written. No Registry instance, planner,
  * sender, transport, subscription or unsubscribe token is used. */
 final class DigestSimulator
 {
@@ -21,22 +19,8 @@ final class DigestSimulator
     public static function generate(PDO $green,string $username,array $preferences,string $webRoot,?PDO $profiles=null,?int $now=null,?callable $acquire=null):array
     {
         $now=$now??time();
-        $result=Simulation::digestForMember($green,$username,$preferences,$now);
-        $acquisition='';
-        if($acquire!==null&&!$result['context']['clubMembershipFresh']){
-            $target=PlayerClubMemberships::target($green,$result['context']['username']);
-            if($target){
-                try{
-                    $stamp=time();
-                    $r=$acquire('https://api.chess.com/pub/player/'.rawurlencode($target['username_key']).'/clubs');
-                    $status=(int)($r['status']??0);
-                    $payload=is_array($r['json']??null)?$r['json']:null;
-                    PlayerClubMemberships::observe($green,$target,$status,$payload,Registry::CLUB,$stamp);
-                    $result=Simulation::digestForMember($green,$username,$preferences,time());
-                    $acquisition=$result['context']['clubMembershipFresh']?'Club memberships refreshed in Green.':'Club membership acquisition unsuccessful (HTTP '.$status.'); eligibility remains unresolved.';
-                }catch(\Throwable){$acquisition='Club membership refresh failed or is unavailable; eligibility remains unresolved.';}
-            }
-        }
+        $result=Simulation::digestForMember($green,$username,$preferences,$now,$acquire);
+        $acquisition=$result['membershipAcquisition']??'';
         $message=null;
         if($result['matches']){
             $logos=MessageAssets::logos($result['matches'],$green,$profiles);
@@ -44,7 +28,7 @@ final class DigestSimulator
         }
         return ['result'=>$result,'message'=>$message,'elapsed_at'=>$now,'acquisition'=>$acquisition];
     }
-    public static function render(string $csrf,string $adminCsrf,string $webRoot,bool $preview,bool $post):void
+    public static function prepareRequest(string $webRoot,bool $preview,bool $post):array
     {
         $p=self::defaults();$username='';$output=null;$error='';
         if($post){
@@ -56,13 +40,15 @@ final class DigestSimulator
                 if(!in_array($p['frequency'],['daily','weekly'],true))throw new \InvalidArgumentException('Choose a daily or weekly digest preview.');
                 $green=GreenConfig::core();$profiles=null;
                 try{$profiles=PublicReadDatabase::core();}catch(\Throwable){}
-                $output=self::generate($green,$username,$p,$webRoot,$profiles,null,static function(string $url):array{
-                    $batch=OAuthSession::batchForAuthorizedRequest([['id'=>'pra-clubs','url'=>$url]],1);
-                    return $batch['results'][0]??[];
-                });
+                $output=self::generate($green,$username,$p,$webRoot,$profiles,null,MembershipPreparation::browser());
             }catch(\InvalidArgumentException $e){http_response_code(400);$error=$e->getMessage();}
             catch(\Throwable){http_response_code(503);$error='Current Green data is unavailable. Retry after synchronization.';}
         }
+        return compact('p','username','output','error');
+    }
+    public static function render(string $csrf,string $adminCsrf,bool $preview,array $prepared):void
+    {
+        ['p'=>$p,'username'=>$username,'output'=>$output,'error'=>$error]=$prepared;
         echo '<section id="pra-digest-simulator"><h2>Digest simulator</h2><p>Generate the recruitment email for any current P2K member, including members who have never subscribed. Uses the latest available Green data and the real digest eligibility and email rendering code.</p><p class="notice"><strong>Simulation only.</strong> No email will be sent, no subscription will be created or modified, and no delivery or planning records will be generated. Notification schedules and delivery scope do not apply here; match eligibility and freshness checks still apply.</p>';
         if($preview){echo '<p>Candidate preview — simulation requires the promoted runtime and current Green data.</p></section>';return;}
         if($error!=='')echo '<p role="alert" class="notice">'.\h($error).'</p>';

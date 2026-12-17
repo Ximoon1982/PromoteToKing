@@ -196,11 +196,12 @@ try{
     if($admin&&($_GET['tab']??'')==='simulator'){
         require_once dirname(__DIR__,2).'/server/emailalerts/src/DigestSimulator.php';
         header("Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://images.chess.com https://images.chesscomfiles.com; form-action 'self'; frame-ancestors 'self'; base-uri 'none'");
+        $prepared=\P2K\EmailAlerts\DigestSimulator::prepareRequest($webRoot,$preview,$post);
         pageStart('Recruitment Alerts — Administration');
         echo '<p><a href="'.h(url()).'">Member subscription page</a> · <a href="/?ui=v3&amp;page=administration">Return to Administration</a></p><nav class="pra-tabs" aria-label="Recruitment administration">';
         foreach(praAdminTabs() as $key=>$label)if($key!=='diagnostics')echo '<a'.($key==='simulator'?' aria-current="page"':'').' href="'.h(adminUrl(['tab'=>$key,'plan_run'=>null,'campaign_select'=>null])).'">'.h($label).'</a>';
         echo '</nav><p class="pra-technical-link"><a href="'.h(adminUrl(['tab'=>'diagnostics','plan_run'=>null,'campaign_select'=>null])).'">Technical diagnostics &amp; installation</a></p>';
-        \P2K\EmailAlerts\DigestSimulator::render($csrf,$adminCsrf,$webRoot,$preview,$post);
+        \P2K\EmailAlerts\DigestSimulator::render($csrf,$adminCsrf,$preview,$prepared);
         finish();
     }
     $diag=$preview?['sqlite'=>extension_loaded('pdo_sqlite'),'sodium'=>extension_loaded('sodium'),'storage_ready'=>false,'enrollment_enabled'=>false,'delivery_enabled'=>false]:Registry::diagnostics($webRoot);
@@ -280,7 +281,7 @@ try{
                     $key=is_string($_POST['record_key']??null)?$_POST['record_key']:'';
                     $row=$store->own($key);
                     if(!$row)throw new InvalidArgumentException('Subscriber not found.');
-                    $simulation=Simulation::run($row,GreenConfig::core());
+                    $memo=null;$simulation=Simulation::run($row,GreenConfig::core(),null,null,false,null,$memo,\P2K\EmailAlerts\MembershipPreparation::browser());
                     $message='Simulation complete. No emails generated or sent.';
                 }elseif($store&&is_string($action)&&in_array($action,['plan_automatic','plan_start','plan_step','plan_approve','plan_send','plan_review','plan_cancel'],true)){
                     $ledger=$store->planning();$now=time();
@@ -289,7 +290,7 @@ try{
                         $planRunId=max(0,(int)($_POST['run_id']??0));
                         if($action==='plan_cancel'){$ledger->cancel($planRunId,$user,$now);$message='Planning run cancelled. Remaining queued deliveries are invalidated; accepted emails cannot be recalled.';}
                         else{
-                            $planner=new Planner($store,GreenConfig::core());
+                            $planner=new Planner($store,GreenConfig::core(),\P2K\EmailAlerts\MembershipPreparation::boundedGateway());
                             if($action==='plan_start'){
                                 $kind=is_string($_POST['kind']??null)?$_POST['kind']:'';
                                 $ids=is_array($_POST['matches']??null)?$_POST['matches']:[];

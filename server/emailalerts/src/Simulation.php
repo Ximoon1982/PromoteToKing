@@ -9,6 +9,92 @@ use P2K\Green\PlayerClubMemberships;
 use P2K\Widgets\RecruitmentRadarGreenReadService as Radar;
 require_once dirname(__DIR__,2).'/widgets/src/RecruitmentRadarGreenReadService.php';
 
+/** Common preparation for interactive and automatic PRA. No acquisition for
+ * cache-only consumers; callers supply an authorized, bounded transport. */
+final class MembershipPreparation
+{
+    public static function browser():\Closure
+    {
+        return static function(string $url,?float $deadline=null):array{
+            if(headers_sent()||session_status()===PHP_SESSION_ACTIVE)return ['deferred'=>true,'reason'=>'OAuth session unavailable'];
+            if(session_name()!=='P2KOAUTH')session_id('');
+            try{
+                $batch=\P2K\TeamPoints\OAuthSession::batchForAuthorizedRequest([['id'=>'pra-clubs','url'=>$url]],1);
+                return $batch['results'][0]??['deferred'=>true,'reason'=>'OAuth session unavailable'];
+            }catch(\Throwable){return ['deferred'=>true,'reason'=>'OAuth gateway failed'];}
+        };
+    }
+
+    /** At most one attempt per planning slice or pre-claim pass, using the
+     * existing deadline-aware public gateway; no stale-on-error. */
+    public static function boundedGateway():\Closure
+    {
+        $used=false;
+        return static function(string $url,?float $deadline=null)use(&$used):array{
+            if($used||$deadline===null||microtime(true)+3.0>=$deadline)return ['deferred'=>true,'reason'=>'Acquisition budget exhausted'];
+            $used=true;$stamp=time();
+            try{
+                $app=\p2k_tp_config()['app']??[];
+                $gateway=new \P2K\Shared\SharedChessGateway(null,array_replace($app,['request_timeout_seconds'=>3]));
+                $payload=$gateway->json($url,['force'=>true,'canonical_verification'=>true,'allow_stale_on_error'=>false,'consumer'=>'pra-membership','deadline_at'=>min($deadline,microtime(true)+4.0)]);
+                return ['status'=>200,'json'=>$payload,'observed_epoch'=>$stamp];
+            }catch(\Throwable $e){
+                $message=$e->getMessage();
+                if(str_contains($message,'rate-limited'))return ['status'=>429,'json'=>null,'observed_epoch'=>$stamp];
+                if(preg_match('/Chess\.com returned HTTP ([0-9]{1,3})\b/',$message,$m))return ['status'=>(int)$m[1],'json'=>null,'observed_epoch'=>$stamp];
+                if(str_contains($message,'invalid JSON')||str_contains($message,'unexpected payload'))return ['status'=>200,'json'=>null,'observed_epoch'=>$stamp];
+                if(str_contains($message,'deadline')||str_contains($message,'gateway is busy'))return ['deferred'=>true,'reason'=>'Acquisition budget or gateway busy'];
+                return ['deferred'=>true,'reason'=>'Shared gateway failed'];
+            }
+        };
+    }
+
+    public static function prepare(PDO $db,array $identity,int $now,?callable $acquire=null,?float $deadline=null):array
+    {
+        $id=(string)$identity['player_id'];
+        $snapshot=PlayerClubMemberships::forPlayer($db,$id,$now,Registry::CLUB);
+        $answer=static fn(array $s,string $diagnostic)=>['snapshot'=>$s,'diagnostic'=>$diagnostic];
+        if($snapshot['fresh'])return $answer($snapshot,$acquire===null?'':'Fresh Green club memberships reused.');
+        if($acquire===null)return $answer($snapshot,'');
+        if($deadline!==null&&microtime(true)>=$deadline)return $answer($snapshot,'Acquisition budget exhausted; eligibility remains unresolved.');
+        try{
+            $target=PlayerClubMemberships::target($db,$identity['username']);
+            if(!$target||(string)$target['chess_player_id']!==$id)return $answer($snapshot,'Club membership identity unavailable; eligibility remains unresolved.');
+            $q=$db->prepare('SELECT 1 FROM p2k_g_player_club_snapshots WHERE last_http_status=429 AND retry_after>? LIMIT 1');
+            $q->execute([$now]);if($q->fetchColumn())return $answer($snapshot,'Club membership acquisition deferred — HTTP 429 cooldown.');
+            $q=$db->prepare('SELECT retry_after FROM p2k_g_player_club_snapshots WHERE chess_player_id=?');$q->execute([$id]);
+            $retry=(int)$q->fetchColumn();
+            if($retry>$now)return $answer($snapshot,'Club membership acquisition deferred until '.gmdate('Y-m-d H:i:s',$retry).' UTC.');
+        }catch(\Throwable){return $answer($snapshot,'Green membership lookup failed; eligibility remains unresolved.');}
+        try{
+            $response=$acquire('https://api.chess.com/pub/player/'.rawurlencode($target['username_key']).'/clubs',$deadline);
+        }catch(\Throwable){return $answer($snapshot,'Club membership gateway failed; eligibility remains unresolved.');}
+        if(!is_array($response))return $answer($snapshot,'Club membership gateway unavailable; eligibility remains unresolved.');
+        if(!empty($response['deferred'])){
+            $reason=(string)($response['reason']??'');
+            if(!in_array($reason,['OAuth session unavailable','OAuth gateway failed','Acquisition budget exhausted','Acquisition budget or gateway busy','Shared gateway failed'],true))$reason='Gateway deferred request';
+            if(($response['deferred_reason']??'')==='rate-cooldown')$reason='Gateway rate cooldown';
+            return $answer($snapshot,$reason.'; eligibility remains unresolved.');
+        }
+        $status=(int)($response['status']??0);
+        $payload=is_array($response['json']??null)?$response['json']:null;
+        $stamp=(int)($response['observed_epoch']??$now);
+        if($stamp<=0||$stamp>$now+60||$stamp<$now-120)return $answer($snapshot,'Club membership observation timestamp invalid; eligibility remains unresolved.');
+        try{
+            $valid=$status===200&&$payload!==null&&PlayerClubMemberships::parse($payload,Registry::CLUB)!==null;
+            $stored=PlayerClubMemberships::observe($db,$target,$status,$payload,Registry::CLUB,$stamp);
+            $fresh=PlayerClubMemberships::forPlayer($db,$id,max($now,$stamp),Registry::CLUB);
+            if($fresh['fresh']){
+                if(!$stored)return $answer($fresh,'Fresh Green club memberships reused after concurrent acquisition.');
+                return $answer($fresh,'Club memberships refreshed in Green. '.count($fresh['clubs']).' clubs · '.gmdate('Y-m-d H:i:s',(int)$fresh['checked_at']).' UTC.');
+            }
+            if($status!==200)return $answer($fresh,'Club membership acquisition unsuccessful (HTTP '.$status.'); eligibility remains unresolved.');
+            if(!$valid)return $answer($fresh,'Incomplete or invalid club membership response; eligibility remains unresolved.');
+            return $answer($fresh,'Green club membership observation not accepted; eligibility remains unresolved.');
+        }catch(\Throwable){return $answer($snapshot,'Green club membership persistence failed; eligibility remains unresolved.');}
+    }
+}
+
 final class Simulation
 {
     // Pilot conservative freshness limits; not a scheduling or delivery policy.
@@ -85,7 +171,7 @@ final class Simulation
         if(!$critical&&$need['reasonCode']==='model_size_limit')$issues[]='Lineup exceeds bounded model';
         return array_values(array_unique($issues));
     }
-    public static function run(array $row,PDO $db,?int $now=null,?array $catalog=null,bool $critical=false,?array $identity=null,?array &$memo=null):array
+    public static function run(array $row,PDO $db,?int $now=null,?array $catalog=null,bool $critical=false,?array $identity=null,?array &$memo=null,?callable $acquire=null,?float $deadline=null):array
     {
         $now=$now??time();
         $empty=static fn($reason)=>['reason'=>$reason,'matches'=>[],'provisional'=>[],'diagnostics'=>[],'counts'=>null,'context'=>null,'reasonCounts'=>[]];
@@ -94,12 +180,12 @@ final class Simulation
         $identity=$identity??Identity::resolve($db,$row['player_id'],null,$now);
         if(!$identity['roster_fresh']||!$identity['current_member'])return $empty('Membership cannot be confirmed from a fresh roster.');
         if($row['status']==='suspended_membership')return $empty('Reconcile membership before simulation.');
-        return self::evaluate($identity,$row['preferences'],$db,$now,$catalog,$critical,$memo);
+        return self::evaluate($identity,$row['preferences'],$db,$now,$catalog,$critical,$memo,$acquire,$deadline);
     }
 
     /** Administrator dry run: no subscriber record, consent, address or
      * scheduling state is required or synthesized. Same hard eligibility rules. */
-    public static function digestForMember(PDO $db,string $username,array $preferences,?int $now=null):array
+    public static function digestForMember(PDO $db,string $username,array $preferences,?int $now=null,?callable $acquire=null,?float $deadline=null):array
     {
         $now=$now??time();$username=Registry::username($username);
         if(!in_array($preferences['frequency']??null,['daily','weekly'],true))throw new \InvalidArgumentException('Choose a daily or weekly digest preview.');
@@ -112,14 +198,15 @@ final class Simulation
         if(!$identity['roster_fresh'])throw new \InvalidArgumentException('Green roster is stale. Retry after synchronization.');
         if(!$identity['current_member'])throw new \InvalidArgumentException('This player is not a current eligible P2K member.');
         $memo=null;
-        return self::evaluate($identity,$p,$db,$now,null,false,$memo);
+        return self::evaluate($identity,$p,$db,$now,null,false,$memo,$acquire,$deadline);
     }
 
-    private static function evaluate(array $identity,array $p,PDO $db,int $now,?array $catalog,bool $critical,?array &$memo):array
+    private static function evaluate(array $identity,array $p,PDO $db,int $now,?array $catalog,bool $critical,?array &$memo,?callable $acquire,?float $deadline):array
     {
         $stats=self::timestamp($identity['stats_checked_at']);
         $statsFresh=$stats!==null&&$stats<=$now+60&&$stats>=$now-self::RATING_MAX_AGE;
-        $membership=PlayerClubMemberships::forPlayer($db,(string)$identity['player_id'],$now,Registry::CLUB);
+        $prepared=MembershipPreparation::prepare($db,$identity,$now,$acquire,$deadline);
+        $membership=$prepared['snapshot'];
         $catalog=$catalog??Radar::privateCatalog($db,Registry::CLUB,$now);
         $freshnessTarget=array_key_exists('praFreshnessTarget',$catalog)?$catalog['praFreshnessTarget']:self::freshnessTarget($db);
         $details=[];foreach($catalog['details'] as $d)$details[(string)$d['matchId']]=$d;
@@ -224,7 +311,7 @@ final class Simulation
         $until=$now+86400*Radar::MAX_WINDOW_DAYS;
         return [
             'reason'=>$counts['qualifying'].($counts['qualifying']===1?' qualifying match; ':' qualifying matches; ').$counts['provisional'].($counts['provisional']===1?' Radar candidate':' Radar candidates').' awaiting verification; '.$counts['withheld'].($counts['withheld']===1?' other match':' other matches').' with unresolved data; '.$counts['excluded'].' excluded. Simulation only — pending verification is not authorization to send.',
-            'matches'=>$matches,'provisional'=>$provisional,'diagnostics'=>$diagnostics,'counts'=>$counts,'reasonCounts'=>$reasonCounts,
+            'matches'=>$matches,'provisional'=>$provisional,'diagnostics'=>$diagnostics,'counts'=>$counts,'reasonCounts'=>$reasonCounts,'membershipAcquisition'=>$prepared['diagnostic'],
             'context'=>['username'=>$identity['username'],'classical'=>$identity['classical'],'chess960'=>$identity['chess960'],'ratingCheckedAt'=>$stats===null?'Unknown':gmdate('Y-m-d H:i:s',$stats).' UTC',
                 'from'=>$local($now),'until'=>$local($until),'fromUtc'=>gmdate(DATE_ATOM,$now),'untilUtc'=>gmdate(DATE_ATOM,$until),
                 'freshnessTargetSeconds'=>$freshnessTarget,'matchMaxAgeSeconds'=>self::MATCH_MAX_AGE,'clubMembershipCheckedAt'=>$membership['checked_at'],'clubMembershipFresh'=>$membership['fresh'],'preferences'=>$p],

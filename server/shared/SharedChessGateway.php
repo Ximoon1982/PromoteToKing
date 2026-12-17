@@ -106,7 +106,7 @@ final class SharedChessGateway
                 return $this->decodeCache($cache);
             }
 
-            $this->respectGlobalDelay();
+            $this->respectGlobalDelay($deadlineAt);
             $headers = [
                 'Accept: application/json',
                 'User-Agent: ' . (string)($this->app['shared_gateway_user_agent'] ?? $this->app['user_agent'] ?? 'PromoteToKing-Gateway/2.9.5 (+https://www.promotetoking.org/)'),
@@ -132,7 +132,7 @@ final class SharedChessGateway
                     $this->markUnavailable("Known-valid Chess.com health endpoint returned HTTP {$status}.");
                     throw new GatewayRetryableException('Chess.com PubAPI health check failed with an abnormal not-found response.', 300);
                 }
-                if (!$this->probeHealthInsideLock()) {
+                if (!$this->probeHealthInsideLock($deadlineAt)) {
                     if ($allowStale && $this->isUsableStale($cache, $maxStale)) {
                         $this->cacheHits++;
                         return $this->decodeCache($cache);
@@ -210,19 +210,20 @@ final class SharedChessGateway
     public function requestCount(): int { return $this->requestCount; }
     public function cacheHits(): int { return $this->cacheHits; }
 
-    private function probeHealthInsideLock(): bool
+    private function probeHealthInsideLock(float $deadlineAt = 0.0): bool
     {
         $state = $this->readState();
         $last = !empty($state['last_health_check_at']) ? strtotime((string)$state['last_health_check_at']) : false;
         if ($last !== false && $last > time() - 120) return (string)($state['health_status'] ?? '') === 'healthy';
         $url = trim((string)($state['known_valid_url'] ?? $this->app['gateway_health_url'] ?? 'https://api.chess.com/pub/club/promote-to-king'));
-        if (!$this->acquireLock(1.5)) return false;
-        try { $this->respectGlobalDelay(); $this->recordRequestTimestamp(); }
+        $wait=$deadlineAt>0.0?min(1.5,$this->lockWaitSeconds($deadlineAt)):1.5;
+        if ($wait<=0.0||!$this->acquireLock($wait)) return false;
+        try { $this->respectGlobalDelay($deadlineAt); $this->recordRequestTimestamp(); }
         finally { $this->releaseLock(); }
         $response = $this->request($url, [
             'Accept: application/json',
             'User-Agent: ' . (string)($this->app['shared_gateway_user_agent'] ?? $this->app['user_agent'] ?? 'PromoteToKing-Gateway/2.9.5 (+https://www.promotetoking.org/)'),
-        ]);
+        ], $deadlineAt);
         $this->requestCount++;
         $status = (int)$response['status'];
         if ($status >= 200 && $status < 300) { $this->markHealthy('Known-valid Chess.com health endpoint returned successfully.'); return true; }
@@ -295,7 +296,7 @@ final class SharedChessGateway
         $this->lockHandle = null;
     }
 
-    private function respectGlobalDelay(): void
+    private function respectGlobalDelay(float $deadlineAt = 0.0): void
     {
         $delayMs = max(0, (int)($this->app['shared_gateway_request_delay_ms'] ?? $this->app['request_delay_ms'] ?? 350));
         if ($delayMs <= 0) return;
@@ -303,6 +304,7 @@ final class SharedChessGateway
         $last = isset($state['last_request_epoch_micro']) ? (float)$state['last_request_epoch_micro'] : 0.0;
         if ($last <= 0) return;
         $remaining = ($delayMs / 1000) - (microtime(true) - $last);
+        if ($deadlineAt>0.0&&microtime(true)+max(0.0,$remaining)+2.75>=$deadlineAt) throw new GatewayRetryableException('The authoritative request deadline was reached before upstream launch.',5);
         if ($remaining > 0) usleep((int)round($remaining * 1000000));
     }
 

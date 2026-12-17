@@ -18,8 +18,9 @@ final class Planner
     private array $ratingChanged=[];
     public const DAILY_HOUR=8;
     public const BATCH=50;
-    public function __construct(private Registry $registry,private PDO $green)
-    {$this->ledger=$registry->planning();}
+    private ?\Closure $acquire;
+    public function __construct(private Registry $registry,private PDO $green,?callable $acquire=null)
+    {$this->ledger=$registry->planning();$this->acquire=$acquire===null?null:\Closure::fromCallable($acquire);}
     public function ledger():PlanningStore{return $this->ledger;}
     /** Existing daily/weekly presets remain unchanged. Custom schedules use
      * the local calendar date as their identity, not the hour or UTC offset. */
@@ -206,7 +207,7 @@ final class Planner
             // consume a verified subscriber's future due slot.
             $dedupe=$r['kind']==='digest'?($pending?'pending|':'').$row['record_key'].'|'.$slot['key']:null;
             if($dedupe!==null&&$this->ledger->hasDigestSlot($row['record_key'],$slot['key'],$pending,(int)$slot['due'],$row['revision'])){$skip++;continue;}
-            $result=Simulation::run($row,$this->green,$now,$catalog,$critical,$identity,$memo);
+            $result=Simulation::run($row,$this->green,$now,$catalog,$critical,$identity,$memo,$pending?null:$this->acquire,$deadline-.4);
             $eligibility[]=max(0,(hrtime(true)-$assessmentStart)/1e6);
             if($result['counts']===null){$record($result['reason']);$assess('deferred',$result['reason'],900);$defer++;continue;}
             $matches=$result['matches'];
@@ -217,7 +218,7 @@ final class Planner
                     if($d['state']!=='qualifying')$details[]=['matchId'=>(string)$d['matchId'],'name'=>$d['name'],'state'=>$d['state'],'reasons'=>$d['reasons']];
                 }
                 foreach($r['selection'] as $id)if(!isset($seen[(string)$id]))$details[]=['matchId'=>(string)$id,'name'=>'Match #'.$id,'state'=>'withheld','reasons'=>['Selected match no longer present in upcoming catalogue']];
-                if($details)$record($matches?'Some selected matches did not qualify':'No selected match qualified',$details);
+                if($details)$record(($matches?'Some selected matches did not qualify':'No selected match qualified').(!$result['context']['clubMembershipFresh']&&!empty($result['membershipAcquisition'])?' · '.$result['membershipAcquisition']:''),$details);
             }
             if(!$matches){
                 if($result['counts']['provisional']||$result['counts']['withheld']){
@@ -225,7 +226,9 @@ final class Planner
                     $why=array_values(array_unique($why));$missing=in_array('Player rating unavailable for this variant',$why,true);
                     $clubsMissing=in_array('Opposing club membership unverified',$why,true)&&empty($result['context']['clubMembershipFresh']);
                     $signature=$clubsMissing?'clubs:'.(int)($result['context']['clubMembershipCheckedAt']??0):($missing?self::ratingSignature((int)$identity['classical'],(int)$identity['chess960']):'');
-                    $assess('deferred',implode(' · ',array_slice($why,0,5))?:'Match eligibility information unresolved',($clubsMissing||$missing)?3600:900,$signature);
+                    $reason=implode(' · ',array_slice($why,0,5))?:'Match eligibility information unresolved';
+                    if($clubsMissing&&!empty($result['membershipAcquisition']))$reason.=' · '.$result['membershipAcquisition'];
+                    $assess('deferred',$reason,($clubsMissing||$missing)?3600:900,$signature);
                     $defer++;continue;
                 }
                 // Empty due periods are recorded as receipts, never digests.
@@ -260,10 +263,11 @@ final class Planner
             if($row&&$row['status']==='active'&&$row['revision']===(int)$plan['revision']&&$row['email_set']&&$row['consent_version']){
                 $identity=$this->identity($row,$now);
                 if($identity&&$row['status']==='active'&&$row['revision']===(int)$plan['revision']){
-                    $result=Simulation::run($row,$this->green,$now,$catalog,$r['kind']==='critical',$identity,$memo);
+                    $result=Simulation::run($row,$this->green,$now,$catalog,$r['kind']==='critical',$identity,$memo,$this->acquire,$deadline-.4);
                     $old=array_fill_keys(array_map('strval',array_column($plan['matches'],'matchId')),true);
                     $matches=array_values(array_filter($result['matches'],static fn($m)=>isset($old[(string)$m['matchId']])));
                     if($matches)$reason='Revalidated; separate live authorization required';
+                    elseif(!empty($result['membershipAcquisition'])&&empty($result['context']['clubMembershipFresh']))$reason=$result['membershipAcquisition'];
                 }
             }
             $updates[]=['id'=>$cursor,'status'=>$matches?'planned':'cancelled','matches'=>$matches?:$plan['matches'],'reason'=>$reason];
@@ -334,7 +338,7 @@ final class Planner
         if(!$root||!is_dir(Registry::privateRoot($root)))return ['status'=>'not_initialized'];
         if(microtime(true)+.5>=$deadline)return ['status'=>'deferred'];
         $registry=Registry::open($root);
-        $planner=new self($registry,$green);$now=time();
+        $planner=new self($registry,$green,MembershipPreparation::boundedGateway());$now=time();
         // Live authorized critical revalidation progresses without repeated
         // administrator clicks, independently of the digest planning switch.
         $id=$planner->ledger()->nextLiveReview($now);

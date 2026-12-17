@@ -234,7 +234,7 @@ final class SenderStore
     {
         $this->cli();$last=(int)$this->db->query('SELECT last_attempt FROM pra_sender_clock WHERE id=1')->fetchColumn();
         if($last>$now-$interval)return null;
-        $job=$this->one("SELECT * FROM pra_sender_jobs WHERE state='queued' AND expires>? AND (reason<>? OR updated<=?) ORDER BY CASE WHEN kind='critical' THEN 0 ELSE 1 END,expires,created,plan_id LIMIT 1",[$now,self::CLUB_DEFER_REASON,$now-300]);
+        $job=$this->one("SELECT * FROM pra_sender_jobs WHERE state='queued' AND expires>? AND (reason NOT LIKE ? OR updated<=?) ORDER BY CASE WHEN kind='critical' THEN 0 ELSE 1 END,expires,created,plan_id LIMIT 1",[$now,self::CLUB_DEFER_REASON.'%',$now-300]);
         if(!$job)return null;
         $r=$this->validSource($job,$now);if(!$r)return null;
         $job['matches']=$this->sourceMatches($r);$job['message']=$r['message'];$job['due']=(int)$r['due'];$job['run_updated']=(int)$r['run_updated'];return $job;
@@ -247,9 +247,9 @@ final class SenderStore
     }
     /** A pre-claim unknown club list consumes no SMTP slot and cannot
      * head-of-line block other queued recipients. Keep original expiry. */
-    public function deferClubMembership(int $id,int $now):void
+    public function deferClubMembership(int $id,int $now,string $diagnostic=''):void
     {
-        $this->cli();$this->db->prepare("UPDATE pra_sender_jobs SET reason=?,updated=? WHERE plan_id=? AND state='queued'")->execute([self::CLUB_DEFER_REASON,$now,$id]);
+        $this->cli();$this->db->prepare("UPDATE pra_sender_jobs SET reason=?,updated=? WHERE plan_id=? AND state='queued'")->execute([self::CLUB_DEFER_REASON.($diagnostic!==''?' · '.substr($diagnostic,0,240):''),$now,$id]);
     }
     public function cancel(int $id,string $reason,int $now):void
     {
@@ -261,7 +261,7 @@ final class SenderStore
     {
         $this->cli();return $this->write(function()use($id,$matches,$now,$interval){
             $j=$this->one("SELECT * FROM pra_sender_jobs WHERE plan_id=? AND state='queued'",[$id]);
-            if(!$j||($j['reason']===self::CLUB_DEFER_REASON&&(int)$j['updated']>$now-300)||!($r=$this->validSource($j,$now))||!$matches||(int)$this->db->query('SELECT last_attempt FROM pra_sender_clock WHERE id=1')->fetchColumn()>$now-$interval)return false;
+            if(!$j||(str_starts_with($j['reason'],self::CLUB_DEFER_REASON)&&(int)$j['updated']>$now-300)||!($r=$this->validSource($j,$now))||!$matches||(int)$this->db->query('SELECT last_attempt FROM pra_sender_clock WHERE id=1')->fetchColumn()>$now-$interval)return false;
             $allowed=array_map('strval',array_column($this->sourceMatches($r),'matchId'));$ids=array_map('strval',array_column($matches,'matchId'));
             if(count($ids)!==count($matches)||count(array_unique($ids))!==count($ids)||array_diff($ids,$allowed)||count($this->removeRecent($j['record_key'],$matches,$now,$j['kind']))!==count($matches))return false;
             foreach($ids as $mid)$this->db->prepare('INSERT INTO pra_sender_matches(record_key,match_id,plan_id,attempted) VALUES(?,?,?,?) ON CONFLICT(record_key,match_id) DO UPDATE SET plan_id=excluded.plan_id,attempted=excluded.attempted')->execute([$j['record_key'],$mid,$id,$now]);

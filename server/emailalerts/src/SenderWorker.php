@@ -10,11 +10,11 @@ require_once __DIR__.'/MessageAssets.php';
 require_once __DIR__.'/MessageImages.php';
 
 /** One live attempt in the existing SMTP maintenance window. Verification
- * retains priority. No new cron, external acquisition or retry. */
+ * retains priority. No new cron or post-claim acquisition/retry. */
 final class SenderWorker
 {
     public const BUDGET=13.0;
-    public static function pending(string $club,bool $fast=false):bool
+    public static function pending(string $club,bool $fast=false,bool $ignorePacing=false):bool
     {
         if($club!==Registry::CLUB)return false;
         $sender=null;$status='probe_error';
@@ -26,17 +26,17 @@ final class SenderWorker
             if(!$cfg){$status='smtp_unavailable';return false;}
             $capacity=$registry->capacity($root);$p=$capacity->profile($cfg,time());sodium_memzero($cfg['password']);
             if($fast&&!$p['fast']){$status='capacity_limited';return false;}
-            $sender->refresh(time());$pending=$sender->next(time(),$fast?0:SenderStore::INTERVAL)!==null;
-            if($pending&&!$capacity->available(time(),$p['limit'],$fast)){$status='capacity_limited';return false;}
+            if(!$ignorePacing)$sender->refresh(time());$pending=$sender->next(time(),($fast||$ignorePacing)?0:SenderStore::INTERVAL)!==null;
+            if($pending&&!$ignorePacing&&!$capacity->available(time(),$p['limit'],$fast)){$status='capacity_limited';return false;}
             $status=$pending?'eligible_work':'idle_or_rate_limited';return $pending;
         }catch(\Throwable){return false;}
         finally{if($sender)try{$sender->monitor('probe',$status,time());}catch(\Throwable){}}
     }
     /** Fresh Green data; strictly intersect the immutable reviewed plan.
      * No additional recipient or match can be admitted. */
-    public static function revalidate(Registry $registry,PDO $green,array $job,int $now,float $deadline,?bool &$clubDeferred=null):?array
+    public static function revalidate(Registry $registry,PDO $green,array $job,int $now,float $deadline,?bool &$clubDeferred=null,?callable $acquire=null,?string &$acquisition=null):?array
     {
-        $clubDeferred=false;
+        $clubDeferred=false;$acquisition='';
         if(microtime(true)>=$deadline)return null;
         $row=$registry->own($job['record_key']);
         if(!$row||!$registry->sender()->recipientAllowed($job['kind'],$row['record_key'])||$row['status']!=='active'||!$row['configured']||!$row['email_set']||!$row['consent_version']||$row['revision']!==(int)$job['revision'])return [];
@@ -47,7 +47,8 @@ final class SenderWorker
         $ids=array_map('strval',array_column($job['matches'],'matchId'));
         foreach(['matches','details'] as $k)$catalog[$k]=array_values(array_filter($catalog[$k],static fn($m)=>in_array((string)$m['matchId'],$ids,true)));
         if(microtime(true)>=$deadline)return null;
-        $result=Simulation::run($row,$green,$now,$catalog,$job['kind']==='critical',$identity);
+        $memo=null;$result=Simulation::run($row,$green,$now,$catalog,$job['kind']==='critical',$identity,$memo,$acquire,$deadline-7.5);
+        $acquisition=$result['membershipAcquisition']??'';
         if(microtime(true)>=$deadline||$result['counts']===null)return null;
         // A previously admitted message may be waiting for a refreshed snapshot.
         // Never cancel its whole receipt merely because club data is transiently
@@ -57,7 +58,7 @@ final class SenderWorker
         }
         return array_values(array_filter($result['matches'],static fn($m)=>in_array((string)$m['matchId'],$ids,true)));
     }
-    public static function maintenance(PDO $green,string $club,float $deadline,bool $fast=false):array
+    public static function maintenance(PDO $green,string $club,float $deadline,bool $fast=false,?callable $acquire=null):array
     {
         if($club!==Registry::CLUB||PHP_SAPI!=='cli')return ['status'=>'not_applicable'];
         $job=null;$sender=null;$claimed=false;$accepted=false;$recipient=null;$cfg=null;$capacity=null;$status='deferred';$registry=null;$metrics=[];
@@ -69,9 +70,9 @@ final class SenderWorker
             if(!$cfg)return $result('smtp_unavailable');
             $now=time();$sender->refresh($now);$job=$sender->next($now,$fast?0:SenderStore::INTERVAL);
             if(!$job)return $result('paused_or_idle');
-            $clubDeferred=false;$matches=self::revalidate($registry,$green,$job,$now,$deadline,$clubDeferred);
+            $clubDeferred=false;$acquisition='';$matches=self::revalidate($registry,$green,$job,$now,$deadline,$clubDeferred,$acquire??MembershipPreparation::boundedGateway(),$acquisition);
             if($matches===null){
-                if($clubDeferred){$sender->deferClubMembership((int)$job['plan_id'],time());return $result('club_membership_deferred');}
+                if($clubDeferred){$sender->deferClubMembership((int)$job['plan_id'],time(),$acquisition);return $result('club_membership_deferred');}
                 return $result('freshness_deferred');
             }
             $matches=$sender->removeRecent($job['record_key'],$matches,time(),$job['kind']);

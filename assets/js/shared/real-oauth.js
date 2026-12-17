@@ -241,6 +241,15 @@
 
     const adminControls = (window.P2K_ADMIN_MODE === true || requestedMemberView) ? buildAdminPreviewControls(viewingOther) : null;
     const actions = document.createElement("div"); actions.className = "p2k-auth-profile-actions"; if (session.profileURL) { const a = document.createElement("a"); a.className = "p2k-auth-secondary"; a.href = session.profileURL; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = "Open Chess.com profile"; actions.appendChild(a); } const out = document.createElement("button"); out.type = "button"; out.className = "p2k-auth-danger"; out.textContent = "Log off"; out.addEventListener("click", logout); actions.appendChild(out);
+    // Exit is presentation-only and must not depend on the viewed user's admin
+    // privileges. This button cannot grant or change any server permissions.
+    if (viewingOther || requestedMemberView) {
+      const own = document.createElement("button");
+      own.type = "button"; own.className = "p2k-auth-secondary";
+      own.textContent = "Return to my own view";
+      own.addEventListener("click", () => applyPreviewURL({ memberView: false, displayName: "" }));
+      actions.prepend(own);
+    }
     body.append(summary); if (details.childElementCount) body.append(details); if (adminControls) body.append(adminControls); body.append(actions);
   }
 
