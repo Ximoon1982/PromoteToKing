@@ -37,13 +37,17 @@
     const club = encodeURIComponent(String(window.P2K_SITE_CONFIG?.clubSlug || "promote-to-king").toLowerCase());
     if (path === `/pub/club/${club}` || path === `/pub/club/${club}/matches` || path === `/pub/club/${club}/members`) return true;
     return /^\/pub\/match\/\d+\/?$/.test(path)
-      || /^\/pub\/player\/[^/]+\/(matches|stats|clubs)\/?$/.test(path)
+      || /^\/pub\/player\/[^/]+\/(matches|stats|clubs|games)\/?$/.test(path)
       || /^\/pub\/player\/[^/]+\/games\/20\d{2}\/(0[1-9]|1[0-2])\/?$/.test(path)
       || /^\/pub\/player\/[^/]+\/?$/.test(path);
   }
 
   function compactObservationPayload(url, payload) {
     let parsed; try { parsed = new URL(url); } catch (_) { return payload; }
+    if (/^\/pub\/player\/[^/]+\/games\/?$/i.test(parsed.pathname) && Array.isArray(payload?.games)) {
+      // Only a delivery hint; Green reads the full server-attested response.
+      return {game_count:payload.games.length};
+    }
     if (/^\/pub\/player\/[^/]+\/games\/20\d{2}\/(0[1-9]|1[0-2])\/?$/i.test(parsed.pathname) && Array.isArray(payload?.games)) {
       // Monthly archives can be several MB. The opportunistic channel only needs the
       // untouched team-match game objects; the server revalidates every object against
@@ -567,6 +571,13 @@
         queue = queue.filter(entry => cacheMisses.has(entry));
         cacheMisses.clear();
         cursor = 0;
+        // An optional local, bounded preparation stage may fill cache misses
+        // without contacting Chess.com. Existing callers have no change.
+        if(queue.length&&typeof options.beforeNetwork==="function"){
+          try{await options.beforeNetwork(queue.map(entry=>entry.item),signal);}
+          catch(error){if(!isCancelled(error,signal))console.warn("Local cache-miss preparation unavailable",error);}
+          if(signal?.aborted)cancelled=true;
+        }
       }
     }
     if (!cancelled && cursor < queue.length) {

@@ -4,8 +4,8 @@
   if (window.__P2K_RECRUIT_MATCH_V2121_BOOTSTRAP__) return;
   window.__P2K_RECRUIT_MATCH_V2121_BOOTSTRAP__ = true;
 
-  const CORE = "assets/js/pages/recruit-match-v2-core.js?v=p2k-2.12.1-recruit-core-0869b3cd-v2121a";
-  const CONTROLLER = "assets/js/pages/recruit-match.js?v=p2k-2.16.12-pra-g33";
+  const CORE = "assets/js/pages/recruit-match-v2-core.js?v=p2k-2.16.12-gao1";
+  const CONTROLLER = "assets/js/pages/recruit-match.js?v=p2k-2.16.12-gao1";
 
   function showFailure(message) {
     const box = document.getElementById("p2kStatus");

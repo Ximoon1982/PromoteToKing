@@ -18,8 +18,24 @@
         const cache = window.P2K_API_CACHE || null;
         const priority = Number.isFinite(Number(options.priority)) ? Number(options.priority) : endpointPriority(url);
         const task = async sharedSignal => {
+          // A scoped observer measures actual coordinator acquisition tasks,
+          // not cache probes, cache hits or coalesced waiters. A transport task
+          // can contain more than one HTTP attempt; do not call this HTTP count.
+          const notify=(phase,extra={})=>{
+            try{options.acquisitionObserver?.({phase,url,background:options.trafficClass==="background",...extra});}catch(_){}
+          };
           const snapshot = await schedule(
-            () => fetchSnapshot(url, cachedEntry, { ...options, signal: sharedSignal || options.signal }),
+            async () => {
+              notify("started");
+              try{
+                const result=await fetchSnapshot(url,cachedEntry,{...options,signal:sharedSignal||options.signal});
+                notify(result.transport==="conditional-cache"?"unchanged":"payload");
+                return result;
+              }catch(error){
+                notify(error?.deferred===true?"deferred":isCancelled(error,sharedSignal||options.signal)?"cancelled":"failed");
+                throw error;
+              }
+            },
             { priority, signal: sharedSignal || options.signal, url }
           );
           if (options.cacheMode !== "no-store" && cache?.put) await cache.put(snapshot);

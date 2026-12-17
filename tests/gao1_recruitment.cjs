@@ -1,0 +1,22 @@
+const assert=require("node:assert/strict"), C=require("../assets/js/pages/recruit-match-v2-core.js");
+const now=Date.now()/1000,criteria={min:1400,max:1800,onlineDays:1,maxTimeout:5,ratingCategory:"daily_standard",greenReuse:true,nowSeconds:now};
+const fact=(value,age=1)=>({value,at:now-age});
+const row={username:"Alpha",username_key:"alpha",rating:1600,green_facts:{rating:1600,rating_at:now-1,activity:fact(now-100),timeout:fact(2),load:fact(0)}};
+const pre=r=>C.preselect([r],criteria).candidates[0];
+let p=0,s=0;
+const profile=async()=>{p++;return {last_online:now-100}};
+const stats=async()=>{s++;return {chess_daily:{last:{rating:1650},record:{timeout_percent:3}}}};
+const check=r=>C.prepareGreenCandidate(pre(r),criteria,profile,stats,now);
+(async()=>{
+ let v=await check(row);assert.equal(v.decision,"eligible");assert.equal(v.live.current_match_load,0);assert.equal(p+s,0);
+ assert.equal(C.preselect([{...row,green_facts:{...row.green_facts,rating:1900}}],criteria).candidates.length,0);
+ v=await check({...row,rating:1900,green_facts:{...row.green_facts,rating_at:now-259201}});assert.equal(v.decision,"eligible");assert.equal(v.rating,1650);assert.equal(s,1);
+ v=await check({...row,green_facts:{...row.green_facts,activity:fact(now-200000,7200)}});assert.equal(v.decision,"eligible");assert.equal(p,1);
+ v=await check({...row,green_facts:{...row.green_facts,activity:fact(now-200000,10)}});assert.equal(v.decision,"excluded");assert.equal(p,1);assert.equal(s,1);
+ v=await check({...row,green_facts:{...row.green_facts,activity:fact(now-10000,7200)}});assert.equal(v.decision,"eligible");assert.equal(p,1,"stale positive activity is lower bound");
+ v=await check({...row,green_facts:{...row.green_facts,timeout:fact(2,86401),load:fact(5,3601)}});assert.equal(v.decision,"eligible");assert.equal(s,2);assert.equal(v.live.current_match_load,null);
+ v=await C.prepareGreenCandidate(pre({...row,green_facts:{...row.green_facts,timeout:null}}),criteria,profile,async()=>({chess_daily:{last:{rating:1900},record:{timeout_percent:2}}}),now);assert.equal(v.decision,"excluded");
+ v=await C.prepareGreenCandidate(pre({...row,green_facts:{...row.green_facts,timeout:null}}),criteria,profile,async()=>({chess_daily:{record:{timeout_percent:2}}}),now);assert.equal(v.decision,"unverified");
+ await assert.rejects(C.prepareGreenCandidate(pre({...row,green_facts:{...row.green_facts,timeout:null}}),criteria,profile,async()=>{throw Error("unavailable")},now));
+ console.log("PASS GAO1 Green-first recruitment, stale activity/rating/timeout, zero load, live fallback and hard gates");
+})().catch(e=>{console.error(e);process.exit(1)});

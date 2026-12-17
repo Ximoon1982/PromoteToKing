@@ -155,18 +155,25 @@ final class GreenWorker
         catch(\Throwable $e){$this->inc('compat_projection_errors');}
     }
 
+    private function recordRecruitmentFact(string $username,string $kind,array $payload):void
+    {
+        try{if(AcquisitionReuse::observe($this->repo->core,$username,$kind,$payload,time()))$this->inc('recruitment_facts_updated');}
+        catch(\Throwable){$this->inc('recruitment_fact_errors');}
+    }
+
     private function fetchProfile(string $username): bool
     {
         $r=$this->request('player_profile','https://api.chess.com/pub/player/'.rawurlencode($username));
         $status=(int)$r['status'];
         if($status===200&&is_array($r['json'])){
-            $x=$this->repo->storeProfile($username,$r['json']);$this->inc('profiles_updated');
+            $x=$this->repo->storeProfile($username,$r['json']);$this->recordRecruitmentFact($username,'profile',$r['json']);$this->inc('profiles_updated');
             if(!empty($x['rename']))$this->inc('renames_detected');
             $this->projectMemberIfReady($username);
             return true;
         }
         if(in_array($status,[404,410],true)){
             if($this->repo->markProfileHttp($username,$status))$this->inc('profiles_terminal_unavailable');
+            try{AcquisitionReuse::invalidate($this->repo->core,$username,'profile',time());}catch(\Throwable){$this->inc('recruitment_fact_errors');}
             $this->projectMemberIfReady($username);
             return true;
         }
@@ -187,11 +194,12 @@ final class GreenWorker
         $r=$this->request('player_stats','https://api.chess.com/pub/player/'.rawurlencode($username).'/stats');
         $status=(int)$r['status'];
         if($status===200&&is_array($r['json'])){
-            $this->repo->storeStats($username,$r['json']);$this->projectMemberIfReady($username);$this->inc('ratings_updated');
+            $this->repo->storeStats($username,$r['json']);$this->recordRecruitmentFact($username,'stats',$r['json']);$this->projectMemberIfReady($username);$this->inc('ratings_updated');
             return true;
         }
         if(in_array($status,[404,410],true)){
             if($this->repo->markStatsHttp($username,$status))$this->inc('stats_terminal_unavailable');
+            try{AcquisitionReuse::invalidate($this->repo->core,$username,'stats',time());}catch(\Throwable){$this->inc('recruitment_fact_errors');}
             $this->projectMemberIfReady($username);
             return true;
         }

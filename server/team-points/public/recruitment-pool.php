@@ -8,6 +8,8 @@ use P2K\TeamPoints\Repository;
 use P2K\TeamPoints\Auth;
 require_once dirname(__DIR__,2).'/team-points-green/src/PlayerClubMemberships.php';
 use P2K\Green\PlayerClubMemberships;
+require_once dirname(__DIR__,2).'/team-points-green/src/AcquisitionReuse.php';
+use P2K\Green\AcquisitionReuse;
 try {
     // Lightweight Core rating query only. PublicReadDatabase::core() still validates
     // the Green Core/Analytics pair; this path does not run population-wide Analytics.
@@ -27,9 +29,18 @@ try {
         // get unknown states, so the existing live verification remains safe.
         $membership=[];$authorized=false;
         try{Auth::requireAdmin();$authorized=true;}catch(ApiException){}
-        if($authorized)$membership=PlayerClubMemberships::forOpponent($core,$slug,time(),$club);
+        $facts=[];
+        if($authorized){
+            $membership=PlayerClubMemberships::forOpponent($core,$slug,time(),$club);
+            if($club==='promote-to-king'){
+                try{$facts=AcquisitionReuse::recruitment($core,$rules,time());$pool['green_reuse']=true;}catch(\Throwable){$pool['green_reuse']=false;}
+            }
+        }
         header('Cache-Control: no-store');
-        foreach($pool['rows'] as &$row)$row['opponent_membership']=$membership[$row['username_key']]??null;
+        foreach($pool['rows'] as &$row){
+            $row['opponent_membership']=$membership[$row['username_key']]??null;
+            if(!empty($pool['green_reuse']))$row['green_facts']=$facts[$row['username_key']]??[];
+        }
         unset($row);
     }
     Http::json(['ok'=>true,'club_slug'=>$club,'server_utc'=>gmdate(DATE_ATOM)] + $pool);

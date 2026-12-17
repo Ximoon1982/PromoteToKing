@@ -225,6 +225,16 @@ CREATE TABLE IF NOT EXISTS p2k_g_players (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 
+-- Independent successful acquisition timestamps, compact optional recruitment facts.
+CREATE TABLE IF NOT EXISTS p2k_g_recruitment_facts (
+  chess_player_id BIGINT UNSIGNED NOT NULL,
+  kind VARCHAR(16) NOT NULL,
+  username_key VARCHAR(120) NOT NULL,
+  observed_at BIGINT UNSIGNED NOT NULL,
+  value_num DECIMAL(20,6) NOT NULL,
+  PRIMARY KEY(chess_player_id,kind)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS p2k_g_member_events (
   event_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   identity_id BIGINT UNSIGNED NULL,

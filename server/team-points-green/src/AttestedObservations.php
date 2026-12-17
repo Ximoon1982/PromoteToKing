@@ -13,7 +13,7 @@ final class AttestedObservations
 {
     public static function resource(string $url,string $club):?array
     {
-        if(preg_match('~^https://api\.chess\.com/pub/player/([a-z0-9_-]+)(?:/(stats|clubs))?/?$~iD',$url,$m))
+        if(preg_match('~^https://api\.chess\.com/pub/player/([a-z0-9_-]+)(?:/(stats|clubs|games))?/?$~iD',$url,$m))
             return ['kind'=>$m[2]??'profile','key'=>strtolower($m[1])];
         if(preg_match('~^https://api\.chess\.com/pub/match/([1-9][0-9]*)/?$~D',$url,$m))
             return ['kind'=>'match','key'=>$m[1]];
@@ -55,7 +55,7 @@ final class AttestedObservations
                     $answer['accepted']++;$answer['updated']+=(int)($result['changed']??0);
                     try{
                         if($res['kind']==='match')$compat->projectMatch((int)$res['key'],false);
-                        elseif($res['kind']!=='clubs')$compat->projectMember($res['key']);
+                        elseif(!in_array($res['kind'],['clubs','games'],true))$compat->projectMember($res['key']);
                     }catch(\Throwable){}
                 }catch(\Throwable){$answer['results'][$i]=['accepted'=>false,'reason'=>'green_ingest_failed'];}
             }
@@ -66,6 +66,10 @@ final class AttestedObservations
     {
         $db=$repo->core;$stamp=$entry['stamp'];$payload=$entry['body'];$key=$res['key'];$kind=$res['kind'];$when=gmdate('Y-m-d H:i:s',$stamp);
         $skip=static fn($reason)=>['accepted'=>false,'reason'=>$reason];
+        if($kind==='games'){
+            $ok=AcquisitionReuse::observe($db,$key,'games',$payload,$stamp);
+            return ['accepted'=>$ok,'changed'=>$ok?1:0,'type'=>'player_current_games','reason'=>$ok?'':'invalid_or_older_games'];
+        }
         if($kind==='clubs'){
             $p=PlayerClubMemberships::target($db,$key);
             if(!$p||PlayerClubMemberships::parse($payload,$repo->clubSlug)===null)return $skip('invalid_membership');
@@ -95,6 +99,7 @@ final class AttestedObservations
         }elseif(!is_numeric($payload['chess_daily']['last']['rating']??null)&&!is_numeric($payload['chess960_daily']['last']['rating']??$payload['chess960']['last']['rating']??null))return $skip('invalid_stats');
         $r=$repo->ingestObservation($url,$payload,'oauth_attested');
         $db->prepare("UPDATE p2k_g_players SET $field=?,updated_at=updated_at WHERE username_key=?")->execute([$when,$key]);
+        try{AcquisitionReuse::observe($db,$key,$kind,$payload,$stamp);}catch(\Throwable){}
         return $r;
     }
 }
