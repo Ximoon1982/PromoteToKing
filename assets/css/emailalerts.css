@@ -124,3 +124,6 @@ main.pra-member{max-width:1060px;padding:12px 20px;font-size:15px;line-height:1.
 [data-pra-public] button.pra-notification-switch[data-pra-pending]::before{position:absolute;width:12px;height:12px;top:7px;left:7px;margin:0;border-width:2px}
 [data-pra-public] button.pra-notification-switch[data-pra-pending][aria-checked=false]::before{left:29px}
 .pra-member .pra-notification-toggle>.pra-action-feedback{flex-basis:100%}
+
+/* G3.4 read-only digest preview, isolated from the member page. */
+.pra-simulator-email{display:block;width:100%;height: min(78vh,900px);min-height:360px;border:1px solid var(--border);border-radius:8px;background:#fff}.pra-simulator-text{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}.pra-simulator-email:focus{outline:2px solid var(--accent)}

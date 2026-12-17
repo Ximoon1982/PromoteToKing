@@ -79,7 +79,7 @@ class GreenConfig{
 '''
 with tempfile.TemporaryDirectory() as tmp:
     web=Path(tmp)/"web";web.mkdir()
-    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/SmtpCapacity.php","server/emailalerts/src/Performance.php","server/emailalerts/src/DeliveryLane.php","server/emailalerts/src/VerificationWorker.php","server/emailalerts/src/DeliveryStore.php","server/emailalerts/src/SenderStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MessageAssets.php","server/emailalerts/src/MessageImages.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","server/team-points-green/src/PlayerClubMemberships.php","assets/css/emailalerts.css"]:
+    for rel in ["api/emailalerts/index.php","server/emailalerts/src/Registry.php","server/emailalerts/src/SmtpCapacity.php","server/emailalerts/src/Performance.php","server/emailalerts/src/DeliveryLane.php","server/emailalerts/src/VerificationWorker.php","server/emailalerts/src/DeliveryStore.php","server/emailalerts/src/SenderStore.php","assets/js/pages/emailalerts-unsubscribe.js","server/emailalerts/src/Identity.php","server/emailalerts/src/Simulation.php","server/emailalerts/src/DigestSimulator.php","server/emailalerts/src/PlanningStore.php","server/emailalerts/src/Planner.php","server/emailalerts/src/PlanningAdmin.php","server/emailalerts/src/MessageRenderer.php","server/emailalerts/src/MessageAssets.php","server/emailalerts/src/MessageImages.php","server/emailalerts/src/MemberReason.php","server/emailalerts/src/VerificationTransport.php","assets/js/pages/emailalerts-verification.js","server/widgets/src/RecruitmentNeed.php","server/widgets/src/RecruitmentRadarGreenReadService.php","server/team-points-green/src/RegistrationRoster.php","server/team-points-green/src/PlayerClubMemberships.php","assets/css/emailalerts.css"]:
         dst=web/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     boot=web/"server/team-points/src/bootstrap.php";boot.parent.mkdir(parents=True);boot.write_text(bootstrap)
     green=web/"server/team-points-green/src/GreenConfig.php";green.parent.mkdir(parents=True,exist_ok=True);green.write_text(green_config)
@@ -118,6 +118,26 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req("admin","admin","?admin=1",preview=True)[0]==200
         assert not list(Path(tmp).glob(".p2k-emailalerts-*"))
         admin={"csrf":"fixture-csrf","admin_csrf":"fixture-admin-csrf"}
+        simulator="?pra_admin=1&tab=simulator"
+        simulation={**admin,"action":"simulate_digest","username":"ALPHA","frequency":"daily","category":"all","variants[]":["standard","chess960"],"all_times":"1","timezone":"Australia/Perth"}
+        assert req("admin","admin",simulator)[0]==200
+        assert req("alpha","admin",simulator,simulation)[0]==403
+        assert req("admin","admin",simulator,{**simulation,"csrf":"wrong"})[0]==403
+        assert req("admin","admin",simulator,{**simulation,"admin_csrf":"wrong"})[0]==403
+        assert req("admin","admin",simulator,simulation,origin="http://evil")[0]==403
+        assert req("admin","admin",simulator,simulation,preview=True)[0]==403
+        st,body=req("admin","admin",simulator,simulation)
+        assert st==200 and "Simulation result — alpha" in body and "Your daily recruitment digest" in body and 'sandbox=""' in body and 'srcdoc=' in body, (st,body[:2000])
+        assert "No email will be sent" in body and "Plain-text email" in body
+        assert "AWST" in body
+        assert req("admin","admin",simulator,{**simulation,"username":"former"})[0]==400
+        assert req("admin","admin",simulator,{**simulation,"username":"unknown"})[0]==400
+        assert req("admin","admin",simulator,simulation,stale=True)[0]==400
+        assert req("admin","admin",simulator,simulation,green_down=True)[0]==503
+        st,body=req("admin","admin",simulator,{**simulation,"category":"friendly"})
+        assert st==200 and "No email would be generated" in body and "srcdoc=" not in body
+        assert not list(Path(tmp).glob(".p2k-emailalerts-*")), "Simulator must not initialize or access private registry"
+        print("PASS G3.4 real admin-only digest simulator for non-subscriber, dual CSRF, live Green eligibility, local time, actual rendering, no private storage or SMTP")
         assert req("admin","admin","?admin=1",{**admin,"action":"initialize"},True)[0]==403
         assert req("admin","admin","?admin=1",{**admin,"action":"initialize"})[0]==200
         assert "Not initialized" not in req("admin","admin","?admin=1")[1]

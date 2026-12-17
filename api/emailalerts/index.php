@@ -41,7 +41,7 @@ function adminPager(array $listing,string $name,string $label,string $anchor,arr
 function pageStart(string $title,bool $compact=false):void{
     $public=!($GLOBALS['admin']??false);
     $feedbackScript=$public?'<script defer src="/assets/js/pages/emailalerts-feedback.js?v=2.16.12-pra-g3-feedback"></script>':'';
-    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.12-pra-g32"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script>'.$feedbackScript.'</head><body><main'.($compact?' class="pra-member"':'').($public?' data-pra-public="1"':'').'><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.12-pra-g34"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script>'.$feedbackScript.'</head><body><main'.($compact?' class="pra-member"':'').($public?' data-pra-public="1"':'').'><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
 }
 function finish():never{echo '</main></body></html>';exit;}
 function notice(string $message,int $status=200):never{http_response_code($status);pageStart('Personal Recruitment Alerts');if(!($GLOBALS['admin']??false)&&($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&$status>=400)memberFeedbackText(['message'=>$message,'state'=>$status>=500?'warning':'error']);else echo '<p class="notice">'.h($message).'</p>';echo '<p><a href="/">Return to dashboard</a></p>';finish();}
@@ -85,6 +85,9 @@ function memberButton(string $action,string $label,string $extra=''):void{
 function formToken(string $csrf,string $adminCsrf=''):void{
     echo '<input type="hidden" name="csrf" value="'.h($csrf).'">';
     if($adminCsrf!=='')echo '<input type="hidden" name="admin_csrf" value="'.h($adminCsrf).'">';
+}
+function praAdminTabs():array{
+    return ['overview'=>'Overview','critical'=>'Critical alerts','digests'=>'Digests','simulator'=>'Digest simulator','subscribers'=>'Subscribers','history'=>'Delivery history','capacity'=>'Capacity & Performance','settings'=>'Settings','diagnostics'=>'Technical diagnostics & installation'];
 }
 function labelStatus(string $s):string{return match($s){'pending_verification'=>'Pending verification','paused'=>'Paused','unsubscribed'=>'Unsubscribed','active'=>'Active','verified_unconfigured'=>'Verified — configure notifications','suspended_membership'=>'Suspended — no longer a member',default=>$s};}
 function prefText(array $p):string{
@@ -188,6 +191,18 @@ try{
     }
     $webRoot=(string)(getenv('P2K_PUBLIC_ROOT')?:dirname(__DIR__,2));
     if(!$preview&&getenv('P2K_PUBLIC_ROUTED')==='1'&&!getenv('P2K_PUBLIC_ROOT'))notice('Physical public root unavailable.',503);
+    // Dedicated admin-only, CSRF-checked dry run before touching private
+    // registry, scheduler, delivery controls or transport configuration.
+    if($admin&&($_GET['tab']??'')==='simulator'){
+        require_once dirname(__DIR__,2).'/server/emailalerts/src/DigestSimulator.php';
+        header("Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://images.chess.com https://images.chesscomfiles.com; form-action 'self'; frame-ancestors 'self'; base-uri 'none'");
+        pageStart('Recruitment Alerts — Administration');
+        echo '<p><a href="'.h(url()).'">Member subscription page</a> · <a href="/?ui=v3&amp;page=administration">Return to Administration</a></p><nav class="pra-tabs" aria-label="Recruitment administration">';
+        foreach(praAdminTabs() as $key=>$label)if($key!=='diagnostics')echo '<a'.($key==='simulator'?' aria-current="page"':'').' href="'.h(adminUrl(['tab'=>$key,'plan_run'=>null,'campaign_select'=>null])).'">'.h($label).'</a>';
+        echo '</nav><p class="pra-technical-link"><a href="'.h(adminUrl(['tab'=>'diagnostics','plan_run'=>null,'campaign_select'=>null])).'">Technical diagnostics &amp; installation</a></p>';
+        \P2K\EmailAlerts\DigestSimulator::render($csrf,$adminCsrf,$webRoot,$preview,$post);
+        finish();
+    }
     $diag=$preview?['sqlite'=>extension_loaded('pdo_sqlite'),'sodium'=>extension_loaded('sodium'),'storage_ready'=>false,'enrollment_enabled'=>false,'delivery_enabled'=>false]:Registry::diagnostics($webRoot);
     $store=$diag['storage_ready']?Registry::open($webRoot):null;
     $message='';$recordKey=$user;
@@ -342,7 +357,7 @@ try{
             if($preview||!$store)notice('Message preview unavailable in candidate preview or without private storage.',403);
             PlanningAdmin::preview($store,$planRunId,max(0,(int)$_GET['plan_preview']),is_string($_GET['format']??null)?$_GET['format']:'html',$webRoot);
         }
-        $tabs=['overview'=>'Overview','critical'=>'Critical alerts','digests'=>'Digests','subscribers'=>'Subscribers','history'=>'Delivery history','capacity'=>'Capacity & Performance','settings'=>'Settings','diagnostics'=>'Technical diagnostics & installation'];
+        $tabs=praAdminTabs();
         $tab=is_string($_GET['tab']??null)&&isset($tabs[$_GET['tab']])?$_GET['tab']:'';
         $selectedRun=null;
         if($store&&$planRunId)try{$selectedRun=$store->planning()->run($planRunId);}catch(\InvalidArgumentException){}

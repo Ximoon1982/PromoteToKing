@@ -94,10 +94,32 @@ final class Simulation
         $identity=$identity??Identity::resolve($db,$row['player_id'],null,$now);
         if(!$identity['roster_fresh']||!$identity['current_member'])return $empty('Membership cannot be confirmed from a fresh roster.');
         if($row['status']==='suspended_membership')return $empty('Reconcile membership before simulation.');
+        return self::evaluate($identity,$row['preferences'],$db,$now,$catalog,$critical,$memo);
+    }
+
+    /** Administrator dry run: no subscriber record, consent, address or
+     * scheduling state is required or synthesized. Same hard eligibility rules. */
+    public static function digestForMember(PDO $db,string $username,array $preferences,?int $now=null):array
+    {
+        $now=$now??time();$username=Registry::username($username);
+        if(!in_array($preferences['frequency']??null,['daily','weekly'],true))throw new \InvalidArgumentException('Choose a daily or weekly digest preview.');
+        $p=Registry::preferences($preferences);
+        $q=$db->prepare('SELECT chess_player_id FROM p2k_g_players WHERE username_key=? AND current_member=1');
+        $q->execute([$username]);$ids=$q->fetchAll(PDO::FETCH_COLUMN);
+        $id=count($ids)===1?Identity::id($ids[0]):null;
+        if(!$id)throw new \InvalidArgumentException('Current P2K member with a confirmed Green identity not found.');
+        $identity=Identity::resolve($db,$id,$username,$now);
+        if(!$identity['roster_fresh'])throw new \InvalidArgumentException('Green roster is stale. Retry after synchronization.');
+        if(!$identity['current_member'])throw new \InvalidArgumentException('This player is not a current eligible P2K member.');
+        $memo=null;
+        return self::evaluate($identity,$p,$db,$now,null,false,$memo);
+    }
+
+    private static function evaluate(array $identity,array $p,PDO $db,int $now,?array $catalog,bool $critical,?array &$memo):array
+    {
         $stats=self::timestamp($identity['stats_checked_at']);
         $statsFresh=$stats!==null&&$stats<=$now+60&&$stats>=$now-self::RATING_MAX_AGE;
         $membership=PlayerClubMemberships::forPlayer($db,(string)$identity['player_id'],$now,Registry::CLUB);
-        $p=$row['preferences'];
         $catalog=$catalog??Radar::privateCatalog($db,Registry::CLUB,$now);
         $freshnessTarget=array_key_exists('praFreshnessTarget',$catalog)?$catalog['praFreshnessTarget']:self::freshnessTarget($db);
         $details=[];foreach($catalog['details'] as $d)$details[(string)$d['matchId']]=$d;
