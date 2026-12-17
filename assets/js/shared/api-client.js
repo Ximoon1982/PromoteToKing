@@ -27,6 +27,7 @@
   const observedUrls = new Map();
   const OBSERVATION_REUSE_MS = 10 * 60 * 1000;
   let observationTimer = 0;
+  let observationInFlight = false;
   const OBSERVATION_ENDPOINT = String(window.P2K_SITE_CONFIG?.serverStorage?.opportunisticObservationEndpoint || "server/team-points/public/observe.php");
 
   function usefulObservation(url) {
@@ -86,7 +87,7 @@
 
   function flushObservations() {
     observationTimer = 0;
-    if (!observationQueue.length) return;
+    if (observationInFlight || !observationQueue.length) return;
     const batch = []; let bytes = 0;
     while (observationQueue.length && batch.length < 48) {
       const next = observationQueue[0]; let encoded = "";
@@ -95,6 +96,7 @@
       observationQueue.shift(); batch.push(next); bytes += encoded.length;
     }
     if (!batch.length) return;
+    observationInFlight = true;
     const body = JSON.stringify({ observations: batch });
     nativeFetch(new URL(OBSERVATION_ENDPOINT, window.location.href).href, {
       method: "POST", credentials: "same-origin", cache: "no-store",
@@ -127,6 +129,7 @@
       });
       if (error?.greenBusy && observationQueue.length && !observationTimer) observationTimer=window.setTimeout(flushObservations,10000);
     }).finally(() => {
+      observationInFlight = false;
       if (observationQueue.length && !observationTimer) observationTimer = window.setTimeout(flushObservations, 100);
     });
   }

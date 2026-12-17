@@ -602,7 +602,7 @@ final class OAuthSession
                     $latencies[]=$elapsed;$statuses[]=$status;$sec=time();$completionCounts[$sec]=($completionCounts[$sec]??0)+1;
                     if(defined('CURLINFO_HTTP_VERSION')){$hv=(int)curl_getinfo($ch,CURLINFO_HTTP_VERSION);if((defined('CURL_HTTP_VERSION_2_0')&&$hv===CURL_HTTP_VERSION_2_0)||(defined('CURL_HTTP_VERSION_2TLS')&&$hv===CURL_HTTP_VERSION_2TLS))$http2=true;}
                     $json=json_decode($body,true);$headers=$meta['headers'];$retryAfter=self::retryAfterSeconds((string)($headers['retry-after']??''));
-                    $results[]=['id'=>$meta['req']['id'],'url'=>$meta['req']['url'],'status'=>$status,'status_text'=>'','headers'=>['content-type'=>(string)($headers['content-type']??'application/json'),'etag'=>(string)($headers['etag']??''),'last-modified'=>(string)($headers['last-modified']??''),'retry-after'=>(string)($headers['retry-after']??'')],'body'=>$body,'json'=>is_array($json)?$json:null,'elapsed_ms'=>(int)round($elapsed)];
+                    $results[]=['id'=>$meta['req']['id'],'url'=>$meta['req']['url'],'status'=>$status,'status_text'=>'','headers'=>['content-type'=>(string)($headers['content-type']??'application/json'),'etag'=>(string)($headers['etag']??''),'last-modified'=>(string)($headers['last-modified']??''),'retry-after'=>(string)($headers['retry-after']??'')],'body'=>$body,'json'=>is_array($json)?$json:null,'elapsed_ms'=>(int)round($elapsed),'observed_epoch'=>(int)$meta['started']];
                     curl_multi_remove_handle($mh,$ch);$curlIntervals[]=[round((float)$meta['admitted_at']*1000,3),round(microtime(true)*1000,3)];curl_close($ch);unset($active[$id]);
                     $launchRate=max(1.0,(float)($meta['launch_rate_cps']??$controller['rate_target_cps']??OAuthRateCoordinator::policy()['initial_rate_cps']));
                     if($status===429){
@@ -636,7 +636,7 @@ final class OAuthSession
         // issuing a duplicate Chess.com request. Stale/error responses are excluded.
         try{
             $attestedGateway=new SharedChessGateway(null,\p2k_tp_config()['app']??[]);
-            foreach($results as $attested){$status=(int)($attested['status']??0);if($status<200||$status>=300)continue;$body=(string)($attested['body']??'');if($body==='')continue;$attestedGateway->ingestAttestedOAuth((string)($attested['url']??''),$status,$body,is_array($attested['headers']??null)?$attested['headers']:[],120);}
+            foreach($results as $attested){$status=(int)($attested['status']??0);if($status<200||$status>=300)continue;$body=(string)($attested['body']??'');if($body==='')continue;$attestedGateway->ingestAttestedOAuth((string)($attested['url']??''),$status,$body,is_array($attested['headers']??null)?$attested['headers']:[],120,(int)($attested['observed_epoch']??0));}
         }catch(\Throwable){}
         $cacheIngestMs=(microtime(true)-$cacheStarted)*1000;
         $timing=['curl_intervals_ms'=>$curlIntervals,'acquisition_ms'=>round($acquisitionMs,3),'cache_ingest_ms'=>round($cacheIngestMs,3),'reservation_call_ms'=>round($reservationCallMs,3),'reservation_attempts'=>$reservationAttempts,'reservation_misses'=>$reservationMisses,'first_launch_delay_ms'=>$launchTimes?round(($launchTimes[0]-$started)*1000,3):0,'launch_span_ms'=>count($launchTimes)>1?round((end($launchTimes)-$launchTimes[0])*1000,3):0];

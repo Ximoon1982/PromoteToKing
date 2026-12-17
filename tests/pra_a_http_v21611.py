@@ -18,6 +18,7 @@ class OAuthSession{
   return $u;
  }
  static function assertCsrf(string $v):void{if($v!=='fixture-csrf')throw new ApiException;}
+ static function batchForAuthorizedRequest(array $requests,int $concurrency):array{if(($_SERVER['HTTP_X_FIXTURE_CLUB_FAIL']??'')==='1')return ['results'=>[['status'=>404,'json'=>null]]];return ['results'=>[['status'=>200,'json'=>['clubs'=>[['@id'=>'https://api.chess.com/pub/club/promote-to-king']]]]]];}
 }
 class Auth{
  static function enforceSameOrigin():void{if(($_SERVER['HTTP_ORIGIN']??'')!=='http://fixture')throw new ApiException;}
@@ -70,6 +71,7 @@ class GreenConfig{
    $q=$p->prepare('SELECT username_key,is_p2k,start_rating FROM p2k_g_match_players WHERE match_id=?');$q->execute([$id]);
    $p->prepare('UPDATE p2k_g_matches SET registration_roster_hash=? WHERE match_id=?')->execute([RegistrationRoster::signature($q->fetchAll(\PDO::FETCH_ASSOC)),$id]);
   }
+  if(($_SERVER['HTTP_X_FIXTURE_CLUB_STALE']??'')==='1')$p->exec("UPDATE p2k_g_player_club_snapshots SET checked_at=0 WHERE chess_player_id='101'");
   if(($_SERVER['HTTP_X_FIXTURE_RENAMED']??'')==='1')$p->exec("UPDATE p2k_g_players SET username_key='renamed' WHERE chess_player_id='101';INSERT INTO p2k_g_player_aliases VALUES('101','renamed','2020-01-01 00:00:00')");
   if(($_SERVER['HTTP_X_FIXTURE_STALE']??'')==='1')$p->exec("UPDATE p2k_g_state SET last_roster_fetch='2020-01-01 00:00:00'");
   if(($_SERVER['HTTP_X_FIXTURE_LEFT']??'')==='1')$p->exec("UPDATE p2k_g_players SET current_member=0 WHERE username_key='alpha'");
@@ -89,12 +91,14 @@ with tempfile.TemporaryDirectory() as tmp:
     router.write_text("<?php define('P2K_PUBLIC_ROUTER_HELPER_ONLY',true); require "+repr(str(ROOT/"PublicRouter.php"))+"; $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH); if(in_array($path,['/emailalerts','/emailalerts/'],true)){require __DIR__.'/'.p2k_public_relative_path($path);return true;} return false;")
     proc=subprocess.Popen(["php","-S",f"127.0.0.1:{port}","-t",str(web),str(router)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env={**os.environ,"P2K_PUBLIC_ROOT":str(web)})
     base=f"http://127.0.0.1:{port}/api/emailalerts/"
-    def req(user="",admin="",query="",data=None,preview=False,origin="http://fixture",green_down=False,left=False,renamed=False,stale=False,short=False):
+    def req(user="",admin="",query="",data=None,preview=False,origin="http://fixture",green_down=False,left=False,renamed=False,stale=False,short=False,club_stale=False,club_fail=False):
         h={"X-Fixture-User":user,"X-Fixture-Admin":admin,"Origin":origin}
         if green_down:h["X-Fixture-Green-Down"]="1"
         if left:h["X-Fixture-Left"]="1"
         if renamed:h["X-Fixture-Renamed"]="1"
         if stale:h["X-Fixture-Stale"]="1"
+        if club_stale:h['X-Fixture-Club-Stale']='1'
+        if club_fail:h['X-Fixture-Club-Fail']='1'
         if preview:h["X-Fixture-Preview"]="1"
         request=urllib.request.Request((base.replace('/api/emailalerts/','/emailalerts/') if short else base)+query,data=None if data is None else urllib.parse.urlencode(data,doseq=True).encode(),headers=h)
         try:
@@ -130,6 +134,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert st==200 and "Simulation result — alpha" in body and "Your daily recruitment digest" in body and 'sandbox=""' in body and 'srcdoc=' in body, (st,body[:2000])
         assert "No email will be sent" in body and "Plain-text email" in body
         assert "AWST" in body
+        st,body=req('admin','admin',simulator,simulation,club_stale=True)
+        assert st==200 and 'Club memberships refreshed in Green.' in body and 'srcdoc=' in body
+        st,body=req('admin','admin',simulator,simulation,club_stale=True,club_fail=True)
+        assert st==200 and 'Club membership acquisition unsuccessful (HTTP 404)' in body and 'recommendations are withheld' in body and 'srcdoc=' not in body
         assert req("admin","admin",simulator,{**simulation,"username":"former"})[0]==400
         assert req("admin","admin",simulator,{**simulation,"username":"unknown"})[0]==400
         assert req("admin","admin",simulator,simulation,stale=True)[0]==400

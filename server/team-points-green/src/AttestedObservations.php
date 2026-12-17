@@ -22,8 +22,9 @@ final class AttestedObservations
     public static function trusted(?array $entry,int $now):?array
     {
         if(!$entry||(int)($entry['status_code']??0)!==200||!str_starts_with((string)($entry['consumer']??''),'oauth-attested'))return null;
-        $stamp=(int)($entry['_fetched_epoch']??0);
-        if($stamp<=$now-120||$stamp>$now)return null;
+        if(!preg_match('/^oauth-attested-v2917:([0-9]+)$/D',(string)$entry['consumer'],$m))return null;
+        $stamp=(int)$m[1];
+        if($stamp<=$now-120||$stamp>$now||$stamp>(int)($entry['_fetched_epoch']??0))return null;
         $body=json_decode((string)($entry['body_json']??''),true);
         return is_array($body)&&$body!==[]?['stamp'=>$stamp,'body'=>$body]:null;
     }

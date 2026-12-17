@@ -264,12 +264,12 @@ final class SharedChessGateway
         return (int)($cache['_fetched_epoch'] ?? 0) >= time() - max(1, $seconds);
     }
 
-    public function ingestAttestedOAuth(string $url, int $status, string $body, array $headers = [], int $ttlSeconds = 120): bool
+    public function ingestAttestedOAuth(string $url, int $status, string $body, array $headers = [], int $ttlSeconds = 120, int $observedEpoch = 0): bool
     {
         if ($status < 200 || $status >= 300 || $body === '') return false;
         $decoded = json_decode($body, true);
         if (!is_array($decoded)) return false;
-        $this->cache->put($url, $status, $body, (string)($headers['etag'] ?? '') ?: null, (string)($headers['last-modified'] ?? '') ?: null, max(30, min(600, $ttlSeconds)), 'oauth-attested-v2917');
+        $this->cache->put($url, $status, $body, (string)($headers['etag'] ?? '') ?: null, (string)($headers['last-modified'] ?? '') ?: null, max(30, min(600, $ttlSeconds)), 'oauth-attested-v2917'.($observedEpoch>0?':'.min(time(),$observedEpoch):''));
         return true;
     }
 

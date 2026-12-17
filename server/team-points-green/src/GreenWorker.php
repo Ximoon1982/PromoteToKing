@@ -258,8 +258,8 @@ final class GreenWorker
         try{
             for($i=0;$i<4&&microtime(true)+$reserve<$until;$i++){
                 $p=PlayerClubMemberships::nextDue($this->repo->core,time(),$priority);if(!$p)break;
-                $r=$this->request('player_clubs','https://api.chess.com/pub/player/'.rawurlencode((string)$p['username']).'/clubs',3);
-                $ok=PlayerClubMemberships::observe($this->repo->core,$p,(int)$r['status'],is_array($r['json'])?$r['json']:null,$this->repo->clubSlug,time());
+                $observedAt=time();$r=$this->request('player_clubs','https://api.chess.com/pub/player/'.rawurlencode((string)$p['username']).'/clubs',3);
+                $ok=PlayerClubMemberships::observe($this->repo->core,$p,(int)$r['status'],is_array($r['json'])?$r['json']:null,$this->repo->clubSlug,$observedAt);
                 $this->inc($ok?'player_clubs_updated':'player_clubs_deferred');
                 if(!$ok&&((int)$r['status']===429||(int)$r['status']>=500||(int)$r['status']===0))break;
             }
