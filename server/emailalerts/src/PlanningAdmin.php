@@ -42,7 +42,7 @@ final class PlanningAdmin
         $subscriber=$registry->own($row['record_key']);
         if(!$subscriber||!$subscriber['email_set']||!$subscriber['consent_version']||!in_array($subscriber['status'],['active','pending_verification'],true)||$subscriber['revision']!==(int)$row['revision'])\notice('Subscription changed. Create a fresh planning preview.',409);
         $kind=$run['kind']==='critical'?'critical':$subscriber['preferences']['frequency'];
-        if(!in_array($format,['html','text'],true)||!in_array($kind,['critical','daily','weekly'],true))\notice('Message preview unavailable.',400);
+        if(!in_array($format,['html','text'],true)||!in_array($kind,['critical','daily','weekly','custom'],true))\notice('Message preview unavailable.',400);
         $matches=$row['matches'];
         if($kind==='critical'&&$run['status']==='previewed'&&$row['status']==='candidate'&&$registry->sender()->recipientAllowed('critical',$row['record_key'])){
             $matches=$registry->sender()->removeRecent($row['record_key'],$matches,time());
@@ -249,10 +249,15 @@ final class PlanningAdmin
             echo '</svg>';
         }
     }
+    private static function viewerTime(?int $when):string
+    {
+        if(!$when)return '—';
+        return '<time data-pra-viewer-time datetime="'.\h(gmdate(DATE_ATOM,$when)).'">'.\h(gmdate('D, j M Y H:i',$when).' UTC').'</time>';
+    }
     private static function digestSummary(Registry $registry,PlanningStore $ledger,SenderStore $sender):void
     {
         $now=time();$check=$ledger->digestCheck();
-        echo '<h3>Schedule monitor</h3><dl><dt>Last due-period check / planning progress</dt><dd>'.\h($check['checked_at']?self::time((int)$check['checked_at']):'Never').'</dd><dt>Result</dt><dd>'.\h(str_replace('_',' ',$check['status'])).'</dd><dt>Subscribers checked for due periods</dt><dd>'.\h($check['scanned']).($check['complete']?'':' (bounded / incomplete)').'</dd><dt>Unconsumed due periods</dt><dd>'.\h($check['due']).($check['complete']?'':' (lower bound)').'</dd><dt>Earliest next schedule observed (UTC)</dt><dd>'.\h($check['next_due']?self::time((int)$check['next_due']):'Not established').'</dd></dl>';
+        echo '<h3>Schedule monitor</h3><dl><dt>Last due-period check / planning progress</dt><dd>'.\h($check['checked_at']?self::time((int)$check['checked_at']):'Never').'</dd><dt>Result</dt><dd>'.\h(str_replace('_',' ',$check['status'])).'</dd><dt>Subscribers checked for due periods</dt><dd>'.\h($check['scanned']).($check['complete']?'':' (bounded / incomplete)').'</dd><dt>Unconsumed due periods</dt><dd>'.\h($check['due']).($check['complete']?'':' (lower bound)').'</dd><dt>Earliest next schedule observed <span data-pra-viewer-zone>(UTC)</span></dt><dd>'.($check['next_due']?self::viewerTime((int)$check['next_due']):'Not established').'</dd></dl>';
         if($check['run_id'])try{
             $r=$ledger->run((int)$check['run_id']);$c=$ledger->counts((int)$r['id']);$d=$sender->counts($now,(int)$r['id'],'digest');
             echo '<p>Run <a href="'.\h(\adminUrl(['plan_run'=>$r['id']])).'">#'.\h($r['id']).'</a> · '.\h($r['checked']).' checked · '.\h($c['planned']??0).' eligible plans · '.\h($c['empty']??0).' empty periods · '.\h($r['deferred']).' deferred · '.\h($d['queued']).' queued · '.\h($d['accepted']).' SMTP accepted.</p>';
@@ -260,16 +265,17 @@ final class PlanningAdmin
         echo '<p class="muted">No new planning runs are needed when no actionable due periods remain. Deferred missing-rating assessments can use a bounded local rating-change probe; other retries are time-bounded. No additional Chess.com calls.</p>';
         $page=\adminPageNumber('digest_schedule_page');$list=$registry->list('',$page,10);$last=max(1,(int)ceil($list['total']/10));if($page>$last)$list=$registry->list('',$last,10);
         $assessments=$ledger->digestAssessments(array_column($list['rows'],'record_key'));
-        echo '<details id="pra-digest-schedule" open><summary>Subscriber schedules</summary><div class="scroll"><table><thead><tr><th>Subscriber</th><th>Frequency / delivery scope</th><th>Next scheduled local time</th><th>Last digest assessment</th></tr></thead><tbody>';
+        echo '<details id="pra-digest-schedule" open><summary>Subscriber schedules</summary><div class="scroll"><table><thead><tr><th>Subscriber</th><th>Frequency / delivery scope</th><th>Next scheduled digest <span data-pra-viewer-zone>(UTC)</span></th><th>Last digest assessment</th></tr></thead><tbody>';
         foreach($list['rows'] as $row){
-            $p=$row['preferences'];$due=$row['status']==='active'&&$row['configured']?Planner::nextDue($row,$now):null;
-            $local=$due===null?'—':(new \DateTimeImmutable('@'.$due))->setTimezone(new \DateTimeZone($p['timezone']?:'UTC'))->format('D, j M Y H:i T');
+            $p=$row['preferences'];$due=$row['status']==='active'&&$row['configured']?Planner::nextUnconsumedDue($row,$now,$ledger):null;
+            $local=self::viewerTime($due);
+            $zone=$p['timezone']?:'UTC';$scheduleZone=$due===null?$zone:(new \DateTimeImmutable('@'.$due))->setTimezone(new \DateTimeZone($zone))->format('T');
             $scope=$sender->recipientAllowed('digest',$row['record_key'])&&$due!==null?'Live scope':'Not in live digest scope';
             $a=$assessments[$row['record_key']]??null;$assessment='—';
             if($a&&(int)$a['revision']===$row['revision']){
-                $assessment=\h(ucfirst($a['outcome']).' · '.$a['reason']).'<br><small>'.\h(self::time((int)$a['assessed_at'])).($a['outcome']==='deferred'?' · Next retry '.\h(self::time((int)$a['next_check'])):'').'</small>';
+                $assessment=\h(ucfirst($a['outcome']).' · '.$a['reason']).'<br><small>'.\h(self::time((int)$a['assessed_at'])).($a['outcome']==='deferred'?' · Next retry '.self::viewerTime((int)$a['next_check']):'').'</small>';
             }elseif($row['status']==='paused')$assessment='Notifications paused';
-            echo '<tr><td>'.\h($row['username']).'<br><small>'.\h(str_replace('_',' ',$row['status'])).'</small></td><td>'.\h(Planner::scheduleLabel($p)).'<br><small>'.\h($scope).'</small></td><td>'.\h($local).'</td><td>'.$assessment.'</td></tr>';
+            echo '<tr><td>'.\h($row['username']).'<br><small>'.\h(str_replace('_',' ',$row['status'])).'</small></td><td>'.\h(Planner::scheduleLabel($p)).($p['frequency']!=='critical'?' · '.\h($scheduleZone):'').'<br><small>'.\h($scope).'</small></td><td>'.$local.'</td><td>'.$assessment.'</td></tr>';
         }
         echo '</tbody></table></div>';\adminPager($list,'digest_schedule_page','Subscriber schedules','pra-digest-schedule');echo '</details>';
         self::deliverySummary($sender,$now,'digest');
@@ -282,7 +288,7 @@ final class PlanningAdmin
         if($selected)try{$run=$ledger->run($selected);}catch(\InvalidArgumentException){$selected=null;}
         echo '<section><h2>'.($critical?'Critical alerts':'Notification planning — Digests').'</h2><p class="notice">'.($controls[$critical?'critical':'digest']['enabled']?\h(SenderStore::modeLabel($controls[$critical?'critical':'digest'])):'Live delivery paused. Preview and held staging only.').' <a href="'.\h(\adminUrl(['tab'=>'settings','plan_run'=>null,'campaign_select'=>null])).'">Delivery settings</a></p>';
         if(!$critical){
-            echo '<dl><dt>Automatic digest planning</dt><dd>'.($ledger->automatic()?'Enabled':'Paused').'</dd><dt>Schedule</dt><dd>Daily 08:00 / weekly Monday 08:00, subscriber local time (UTC fallback)</dd><dt>Recruitment window</dt><dd>Next seven days</dd></dl>';
+            echo '<dl><dt>Automatic digest planning</dt><dd>'.($ledger->automatic()?'Enabled':'Paused').'</dd><dt>Schedule</dt><dd>Daily 08:00 / weekly Monday 08:00 / custom weekdays and hour, subscriber time zone (UTC fallback)</dd><dt>Recruitment window</dt><dd>Next seven days</dd></dl>';
             self::action('plan_automatic',$ledger->automatic()?'Pause automatic planning':'Enable automatic planning',$csrf,$adminCsrf,['enabled'=>$ledger->automatic()?'0':'1']);
             echo '<div class="pra-plan-actions">';
             self::action('plan_start','Preview digests now',$csrf,$adminCsrf,['kind'=>'digest_preview']);

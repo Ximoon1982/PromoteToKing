@@ -41,7 +41,7 @@ function adminPager(array $listing,string $name,string $label,string $anchor,arr
 function pageStart(string $title,bool $compact=false):void{
     $public=!($GLOBALS['admin']??false);
     $feedbackScript=$public?'<script defer src="/assets/js/pages/emailalerts-feedback.js?v=2.16.12-pra-g3-feedback"></script>':'';
-    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.12-pra-g31"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script>'.$feedbackScript.'</head><body><main'.($compact?' class="pra-member"':'').($public?' data-pra-public="1"':'').'><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.12-pra-g32"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script>'.$feedbackScript.'</head><body><main'.($compact?' class="pra-member"':'').($public?' data-pra-public="1"':'').'><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
 }
 function finish():never{echo '</main></body></html>';exit;}
 function notice(string $message,int $status=200):never{http_response_code($status);pageStart('Personal Recruitment Alerts');if(!($GLOBALS['admin']??false)&&($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&$status>=400)memberFeedbackText(['message'=>$message,'state'=>$status>=500?'warning':'error']);else echo '<p class="notice">'.h($message).'</p>';echo '<p><a href="/">Return to dashboard</a></p>';finish();}
@@ -370,7 +370,7 @@ try{
         $liveLabel=$liveEnabled?'Critical: '.SenderStore::modeLabel($channels['critical']).' · Digests: '.SenderStore::modeLabel($channels['digest']):'Disabled — verification transport only';
         pageStart('Recruitment Alerts — Administration');
         if($tab==='critical')echo '<script defer src="/assets/js/shared/match-lineup-model.js?v=2.16.11-pra-e2-admin"></script>';
-        echo '<script defer src="/assets/js/pages/emailalerts-pagination.js?v=2.16.11-pra-f"></script>';
+        echo '<script defer src="/assets/js/pages/emailalerts-pagination.js?v=2.16.12-pra-g32"></script>';
         echo '<p><a href="'.h(url()).'">Member subscription page</a> · <a href="/?ui=v3&amp;page=administration">Return to Administration</a></p>';
         if($preview)echo '<p class="notice">Candidate preview: isolated read-only display. Production registry and key are not accessed.</p>';
         echo '<nav id="pra-tabs" class="pra-tabs" aria-label="Recruitment administration"'.($post&&$tab==='critical'?' data-pra-review="1"':'').'>';
@@ -574,12 +574,7 @@ SHELL
     $p=$own['preferences']??Registry::defaults();
     pageStart('Personal Recruitment Alerts',true);
     echo '<p class="pra-identity">Signed in as <strong>'.h($user).'</strong> · <a href="/">Return to dashboard</a></p>';
-    $memberLive=false;
-    if(!$preview&&$store&&($own['status']??'')==='active'){
-        $memberSender=$store->sender();$p=$own['preferences'];
-        $memberLive=(($p['critical']||$p['frequency']==='critical')&&$memberSender->recipientAllowed('critical',$recordKey))||($p['frequency']!=='critical'&&$memberSender->recipientAllowed('digest',$recordKey));
-    }
-    echo '<p class="pra-intro">Receive personalized recommendations for matches where your participation can make a difference. '.($memberLive?'Your account is included in the currently enabled recruitment delivery scope.':'Recruitment email delivery is not enabled for your account yet.').'</p>';
+    echo '<p class="pra-intro">Receive personalized recommendations for matches where your participation can make a difference.</p>';
     if($preview)echo '<p class="notice">Candidate preview: no access to the production registry and no writes.</p>';
     $feedbackAction=$post&&is_string($_POST['action']??null)?$_POST['action']:'';
     if($message!==''){
@@ -588,13 +583,28 @@ SHELL
             memberFeedback($feedbackAction,$message,$state);
         }else echo '<p class="notice" role="status">'.h($message).'</p>';
     }
-    if($own)echo '<p class="pra-status">Status: <strong>'.h(labelStatus($own['status'])).'</strong></p>';
+    if($own&&!in_array($own['status'],['active','paused'],true))echo '<p class="pra-status">Status: <strong>'.h(labelStatus($own['status'])).'</strong></p>';
     if(!$preview&&$own&&in_array($own['status'],['active','paused'],true)){
-        $isPaused=$own['status']==='paused';
+        $isPaused=$own['status']==='paused';$action=$isPaused?'resume_notifications':'pause_notifications';
+        [$busy]=memberActionLabels($action);
         echo '<form class="pra-notification-toggle" method="post" action="/emailalerts/">';formToken($csrf);
-        echo '<input type="hidden" name="revision" value="'.h($own['revision']).'"><div><strong>Recruitment notifications</strong><p class="muted">'.($isPaused?'Paused — your verified address and preferences are preserved.':'Enabled — according to your saved preferences.').'</p></div>';
-        memberReceipt($isPaused?'pause_notifications':'resume_notifications');
-        memberButton($isPaused?'resume_notifications':'pause_notifications',$isPaused?'Resume notifications':'Pause notifications','class="secondary"');echo '</form>';
+        echo '<input type="hidden" name="revision" value="'.h($own['revision']).'"><div class="pra-notification-description"><strong>Recruitment notifications</strong><span class="pra-notification-state'.($isPaused?' is-paused':'').'">'.($isPaused?'Paused':'Enabled').'</span>';
+        if($isPaused)echo '<p class="muted">Your verified email and preferences are preserved.</p>';
+        else{
+            $memberSender=$store->sender();$memberLedger=$store->planning();
+            if($p['frequency']==='critical'){
+                echo '<p class="pra-next-digest">Administrator-triggered critical alerts only'.($memberSender->recipientAllowed('critical',$recordKey)?'':' · Delivery not currently enabled').'</p>';
+            }else{
+                $due=Planner::nextUnconsumedDue($own,time(),$memberLedger);
+                if($due!==null){
+                    $local=(new DateTimeImmutable('@'.$due))->setTimezone(new DateTimeZone($p['timezone']?:'UTC'))->format('D, j M Y H:i T');
+                    echo '<p class="pra-next-digest">Next scheduled digest: <time datetime="'.h(gmdate(DATE_ATOM,$due)).'" data-pra-member-due>'.h($local).'</time></p>';
+                }
+                if(!$memberLedger->automatic()||!$memberSender->recipientAllowed('digest',$recordKey))echo '<p class="muted">Digest delivery is not currently enabled for your account.</p>';
+            }
+        }
+        echo '</div><button type="submit" class="pra-notification-switch" role="switch" aria-label="Recruitment notifications" aria-checked="'.($isPaused?'false':'true').'" name="action" value="'.h($action).'" data-pra-action="1" data-pra-busy="'.h($busy).'" title="'.($isPaused?'Resume notifications':'Pause notifications').'">'.($isPaused?'Resume notifications':'Pause notifications').'</button>';
+        memberReceipt('pause_notifications');memberReceipt('resume_notifications');echo '</form>';
     }
     else echo '<span id="praNewSubscription" hidden></span>';
     // POST withdrawal deliberately skips Green; never render preferences afterwards

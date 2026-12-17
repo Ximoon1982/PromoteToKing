@@ -1,5 +1,15 @@
 (() => {
   'use strict';
+  // Upcoming digest instants use the viewer's browser zone and date-specific DST.
+  // Leave the explicit UTC fallback intact if Intl is unavailable.
+  try{
+    const fmt=new Intl.DateTimeFormat(undefined,{weekday:'short',year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZoneName:'short'});
+    const zone=fmt.resolvedOptions().timeZone;
+    document.querySelectorAll('time[data-pra-viewer-time]').forEach(el=>{
+      const date=new Date(el.dateTime);if(!Number.isNaN(date.getTime()))el.textContent=fmt.format(date);
+    });
+    document.querySelectorAll('[data-pra-viewer-zone]').forEach(el=>{el.textContent='(your local time · '+zone+')';});
+  }catch(_){}
   const size = 10;
   // Preserve the tab bar's position when navigating, including when the page
   // is embedded in the same-origin dashboard's content-height iframe.

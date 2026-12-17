@@ -109,3 +109,18 @@ main.pra-member{max-width:1060px;padding:12px 20px;font-size:15px;line-height:1.
 .pra-member .pra-tz-option[aria-selected=true]{font-weight:650}.pra-member [hidden]{display:none!important}.pra-member .pra-timezone-picker>label{font-size:.85rem}
 
 .pra-tz-results{touch-action:pan-y}.pra-member .pra-notification-toggle .pra-action-feedback{gap:4px 8px}
+
+/* G3.2: native form switch retains the confirmed state during POST. */
+.pra-member .pra-notification-toggle{gap:4px 12px;padding:7px 10px}
+.pra-member .pra-notification-description{flex:1;min-width:0}
+.pra-member .pra-notification-description p{margin:2px 0;font-size:.86rem}
+.pra-member .pra-notification-state{margin-left:9px;font-size:.86rem;font-weight:650;color:var(--pra-success)}
+.pra-member .pra-notification-state.is-paused{color:var(--muted)}
+.pra-member .pra-next-digest time{font-weight:650}
+[data-pra-public] button.pra-notification-switch{position:relative;flex:0 0 52px;width:52px;height:30px;min-height:30px;margin:0;padding:0;border:1px solid transparent;border-radius:20px;background:#777;color:white;font-size:0;line-height:1;vertical-align:middle}
+[data-pra-public] button.pra-notification-switch[aria-checked=true]{background:#26734d}
+[data-pra-public] button.pra-notification-switch::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0004}
+[data-pra-public] button.pra-notification-switch[aria-checked=true]::after{left:25px}
+[data-pra-public] button.pra-notification-switch[data-pra-pending]::before{position:absolute;width:12px;height:12px;top:7px;left:7px;margin:0;border-width:2px}
+[data-pra-public] button.pra-notification-switch[data-pra-pending][aria-checked=false]::before{left:29px}
+.pra-member .pra-notification-toggle>.pra-action-feedback{flex-basis:100%}
