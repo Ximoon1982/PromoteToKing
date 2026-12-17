@@ -200,7 +200,7 @@ if(document.body.dataset.ui==='v3')API.searchParams.set('ui','v3');
     if(state.fetching)note='Checking match recommendations…';
     else{
       if(state.effectiveWindow!==state.window)note=(note?note+' · ':'')+'No matching opportunities in '+state.window+'; showing '+state.effectiveWindow;
-      const unavailable=state.upcoming.filter(m=>!state.details.get(String(m.matchId))?.verified).length;
+      const unavailable=state.upcoming.filter(m=>{const d=state.details.get(String(m.matchId));return !d?.verified&&d?.recruitmentNeed?.reasonCode!=='opponent_membership';}).length;
       if(unavailable)note=(note?note+' · ':'')+unavailable+' match'+(unavailable===1?'':'es')+' temporarily unavailable';
     }
     hint.textContent=note;
@@ -227,6 +227,7 @@ if(document.body.dataset.ui==='v3')API.searchParams.set('ui','v3');
         if(profile.statsCheckedAt){
           state.notice='Ratings checked: '+String(profile.statsCheckedAt)+' UTC';
         }
+        if(catalog.membershipFresh===false)state.notice=(state.notice?state.notice+' · ':'')+'Club memberships awaiting Green refresh; personalized recommendations withheld.';
       }else{
         const catalog=await get(url('radar-catalog'));
         if(generation!==state.scanToken)return;

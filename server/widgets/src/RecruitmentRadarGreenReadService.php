@@ -102,6 +102,7 @@ final class RecruitmentRadarGreenReadService
     {
         $player=$username!==''?self::player($core,$username):null;
         $membership=$username!==''?PlayerClubMemberships::forUsername($core,$username,$now,$club):null;
+        if($membership!==null)$result['membershipFresh']=$membership['fresh'];
         $byId=[];foreach($result['matches'] as $m)$byId[(string)$m['matchId']]=$m;
         foreach($result['details'] as &$d){
             $d['recruitmentNeed']=RecruitmentNeed::forPlayer($byId[(string)$d['matchId']],$d,$player,$now);

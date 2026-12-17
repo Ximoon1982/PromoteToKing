@@ -88,10 +88,23 @@ final class Planner
      * assessments. No external API or full match assessment until retry. */
     private function detectRatingChanges(array $rows,array $assessments,int $now,float $deadline):void
     {
-        $probe=[];
+        $probe=[];$clubProbe=[];
         foreach($rows as $row){
             $a=$assessments[$row['record_key']]??null;$slot=self::slot($row,$now);
-            if($slot&&self::blocked($row,$slot,$a,$now)&&$a['rating_signature']!=='')$probe[$row['player_id']]=[$row['record_key'],$a['rating_signature']];
+            if($slot&&self::blocked($row,$slot,$a,$now)&&$a['rating_signature']!==''){
+                if(str_starts_with($a['rating_signature'],'clubs:'))$clubProbe[$row['player_id']]=[$row['record_key'],$a['rating_signature']];
+                else $probe[$row['player_id']]=[$row['record_key'],$a['rating_signature']];
+            }
+        }
+        if($clubProbe&&microtime(true)+.25<$deadline){
+            try{
+                $q=$this->green->prepare('SELECT chess_player_id,checked_at FROM p2k_g_player_club_snapshots WHERE chess_player_id IN ('.implode(',',array_fill(0,count($clubProbe),'?')).')');
+                $q->execute(array_keys($clubProbe));
+                foreach($q->fetchAll(PDO::FETCH_ASSOC) as $p){
+                    [$key,$previous]=$clubProbe[$p['chess_player_id']];
+                    if($p['checked_at']!==null&&$previous!=='clubs:'.(int)$p['checked_at'])$this->ratingChanged[$key]=true;
+                }
+            }catch(\Throwable){}
         }
         if(!$probe||microtime(true)+.25>=$deadline)return;
         try{
@@ -210,7 +223,9 @@ final class Planner
                 if($result['counts']['provisional']||$result['counts']['withheld']){
                     $why=[];foreach($result['diagnostics'] as $d)if(in_array($d['state'],['provisional','withheld'],true))$why=array_merge($why,$d['reasons']);
                     $why=array_values(array_unique($why));$missing=in_array('Player rating unavailable for this variant',$why,true);
-                    $assess('deferred',implode(' · ',array_slice($why,0,5))?:'Match eligibility information unresolved',$missing?3600:900,$missing?self::ratingSignature((int)$identity['classical'],(int)$identity['chess960']):'');
+                    $clubsMissing=in_array('Opposing club membership unverified',$why,true)&&empty($result['context']['clubMembershipFresh']);
+                    $signature=$clubsMissing?'clubs:'.(int)($result['context']['clubMembershipCheckedAt']??0):($missing?self::ratingSignature((int)$identity['classical'],(int)$identity['chess960']):'');
+                    $assess('deferred',implode(' · ',array_slice($why,0,5))?:'Match eligibility information unresolved',($clubsMissing||$missing)?3600:900,$signature);
                     $defer++;continue;
                 }
                 // Empty due periods are recorded as receipts, never digests.

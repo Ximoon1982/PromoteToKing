@@ -112,8 +112,8 @@ const remaining={candidates:unresolved,counts:{...localPre.counts,opponent:0}};
 status("Checking unresolved opposing-club memberships…","working",30);
 let verified;
 try{
-const members=await api("https://api.chess.com/pub/club/"+encodeURIComponent(opponentSlug)+"/members",ctl.signal,"no-store");
-if(!members||!["weekly","monthly","all_time"].every(k=>Array.isArray(members[k])))throw Error("Opponent roster incomplete.");
+const members=await api(`https://api.chess.com/pub/club/${encodeURIComponent(opponentSlug)}/members`,ctl.signal,"no-store");
+if(!members||!["weekly","monthly","all_time"].every(k=>Array.isArray(members[k]))){const incomplete=Error("Opponent roster incomplete.");incomplete.category="not-found";throw incomplete;}
 verified=C.excludeOpponent(remaining,flatten(members));
 }catch(e){
 if(ctl.signal.aborted||e?.deferred===true)throw e;

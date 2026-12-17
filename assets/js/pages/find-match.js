@@ -432,6 +432,16 @@
           return rawValue.toLowerCase().replace(/\/+$/, "");
         }
       }
+      async function loadPlayerMemberships(usernameKey,clubsUrl,signal,force=false) {
+        if(!force){
+          try{
+            const res=await fetch("server/team-points/public/player-clubs.php?username="+encodeURIComponent(usernameKey),{signal,credentials:"same-origin",cache:"no-store"});
+            const cached=await res.json();
+            if(res.ok&&cached?.fresh===true&&Array.isArray(cached.clubs))return cached;
+          }catch(error){if(signal.aborted)throw error;}
+        }
+        return loadJSON(clubsUrl,signal,{networkOnly:true});
+      }
       function buildPlayerClubMembershipSet(clubsResponse) {
         const memberships = new Set();
 
@@ -1390,15 +1400,7 @@
           setStatus(`Loading club memberships for ${username}...`);
           const profileUrl = `https://api.chess.com/pub/player/${encodeURIComponent(usernameKey)}`;
           const clubsUrl = `${profileUrl}/clubs`;
-          let clubsResponse = null;
-          if (!options.refreshMembership) {
-            try {
-              const res = await fetch("server/team-points/public/player-clubs.php?username="+encodeURIComponent(usernameKey),{signal:run.controller.signal,credentials:"same-origin",cache:"no-store"});
-              const cached = await res.json();
-              if(res.ok&&cached?.fresh===true&&Array.isArray(cached.clubs)) clubsResponse=cached;
-            } catch (error) { if(run.controller.signal.aborted)throw error; }
-          }
-          if(!clubsResponse)clubsResponse=await loadJSON(clubsUrl,run.controller.signal,{networkOnly:true});
+          const clubsResponse=await loadPlayerMemberships(usernameKey,clubsUrl,run.controller.signal,options.refreshMembership===true);
           if (!Array.isArray(clubsResponse?.clubs)) throw new Error("Incomplete player club membership response.");
           const playerClubMemberships = buildPlayerClubMembershipSet(clubsResponse);
           const promoteToKingClubId = normalizeClubReference(

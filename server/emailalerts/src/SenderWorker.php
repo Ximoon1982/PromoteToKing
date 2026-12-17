@@ -48,6 +48,12 @@ final class SenderWorker
         if(microtime(true)>=$deadline)return null;
         $result=Simulation::run($row,$green,$now,$catalog,$job['kind']==='critical',$identity);
         if(microtime(true)>=$deadline||$result['counts']===null)return null;
+        // A previously admitted message may be waiting for a refreshed snapshot.
+        // Never cancel its whole receipt merely because club data is transiently
+        // absent; never send unresolved matches. Normal expiry still applies.
+        if(!$result['matches'])foreach($result['diagnostics'] as $d){
+            if(in_array($d['state'],['provisional','withheld'],true)&&in_array('Opposing club membership unverified',$d['reasons'],true))return null;
+        }
         return array_values(array_filter($result['matches'],static fn($m)=>in_array((string)$m['matchId'],$ids,true)));
     }
     public static function maintenance(PDO $green,string $club,float $deadline,bool $fast=false):array

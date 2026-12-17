@@ -205,7 +205,7 @@ final class Simulation
             'matches'=>$matches,'provisional'=>$provisional,'diagnostics'=>$diagnostics,'counts'=>$counts,'reasonCounts'=>$reasonCounts,
             'context'=>['username'=>$identity['username'],'classical'=>$identity['classical'],'chess960'=>$identity['chess960'],'ratingCheckedAt'=>$stats===null?'Unknown':gmdate('Y-m-d H:i:s',$stats).' UTC',
                 'from'=>$local($now),'until'=>$local($until),'fromUtc'=>gmdate(DATE_ATOM,$now),'untilUtc'=>gmdate(DATE_ATOM,$until),
-                'freshnessTargetSeconds'=>$freshnessTarget,'matchMaxAgeSeconds'=>self::MATCH_MAX_AGE,'preferences'=>$p],
+                'freshnessTargetSeconds'=>$freshnessTarget,'matchMaxAgeSeconds'=>self::MATCH_MAX_AGE,'clubMembershipCheckedAt'=>$membership['checked_at'],'clubMembershipFresh'=>$membership['fresh'],'preferences'=>$p],
         ];
     }
 }

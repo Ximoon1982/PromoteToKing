@@ -22,6 +22,21 @@ final class Registry
         if($root===false||!is_dir($root))throw new RuntimeException('Web root unavailable.');
         return dirname($root).'/.p2k-emailalerts-'.substr(hash('sha256',$root),0,12);
     }
+    /** Optional priority hints for the existing active CLI Green worker.
+     * Read only stable IDs, never addresses, keys or consent content. No migration. */
+    public static function membershipRefreshPriorityIds(string $webRoot):array
+    {
+        try{
+            $root=self::privateRoot($webRoot);
+            foreach([$root,$root.'/registry'] as $dir)if(is_link($dir)||!is_dir($dir)||(fileperms($dir)&0777)!==0700)return [];
+            $path=$root.'/registry/subscriptions.sqlite';self::secureFile($path);
+            if(!defined('PDO::SQLITE_ATTR_OPEN_FLAGS')||!defined('PDO::SQLITE_OPEN_READONLY'))return [];
+            $db=new PDO('sqlite:'.$path,null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::SQLITE_ATTR_OPEN_FLAGS=>PDO::SQLITE_OPEN_READONLY]);
+            $db->exec('PRAGMA query_only=ON; PRAGMA busy_timeout=100');
+            $q=$db->prepare("SELECT player_id FROM subscriptions WHERE club=? AND status='active' AND onboarding=0 AND player_id IS NOT NULL ORDER BY username LIMIT 1000");
+            $q->execute([self::CLUB]);return array_map('strval',$q->fetchAll(PDO::FETCH_COLUMN));
+        }catch(\Throwable){return [];}
+    }
     private static function supported():void
     {
         if(!extension_loaded('pdo_sqlite')||!function_exists('sodium_crypto_aead_xchacha20poly1305_ietf_encrypt'))

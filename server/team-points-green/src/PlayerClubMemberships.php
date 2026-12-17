@@ -79,10 +79,15 @@ final class PlayerClubMemberships
     }
     /** Existing worker lock serializes acquisitions. Never mark failed data as
      * fresh or modify rating timestamps. Missing identities wait for profiles. */
-    public static function nextDue(PDO $db,int $now):?array
+    public static function nextDue(PDO $db,int $now,array $priority=[]):?array
     {
-        $q=$db->prepare("SELECT p.chess_player_id,p.username,p.username_key FROM p2k_g_players p LEFT JOIN p2k_g_player_club_snapshots s ON s.chess_player_id=p.chess_player_id WHERE p.current_member=1 AND p.chess_player_id IS NOT NULL AND COALESCE(p.account_status,'') NOT LIKE 'closed%' AND COALESCE(s.retry_after,0)<=? AND (s.checked_at IS NULL OR s.checked_at<? OR s.checked_at>?) ORDER BY CASE WHEN s.checked_at IS NULL THEN 0 ELSE 1 END,COALESCE(s.checked_at,0),p.id LIMIT 1");
-        $q->execute([$now,$now-self::MAX_AGE,$now+60]);return $q->fetch(PDO::FETCH_ASSOC)?:null;
+        $priority=array_slice(array_values(array_unique(array_filter(array_map('strval',$priority),static fn($id)=>preg_match('/^[1-9][0-9]{0,19}$/D',$id)===1))),0,1000);
+        // A provider throttle is not player-specific. Do not retry every other
+        // player while the existing snapshot ledger records an active 429.
+        $q=$db->prepare('SELECT 1 FROM p2k_g_player_club_snapshots WHERE last_http_status=429 AND retry_after>? LIMIT 1');$q->execute([$now]);if($q->fetchColumn())return null;
+        $first=$priority?'CASE WHEN p.chess_player_id IN ('.implode(',',array_fill(0,count($priority),'?')).') THEN 0 ELSE 1 END,':'';
+        $q=$db->prepare("SELECT p.chess_player_id,p.username,p.username_key FROM p2k_g_players p LEFT JOIN p2k_g_player_club_snapshots s ON s.chess_player_id=p.chess_player_id WHERE p.current_member=1 AND p.chess_player_id IS NOT NULL AND COALESCE(p.account_status,'') NOT LIKE 'closed%' AND COALESCE(s.retry_after,0)<=? AND (s.checked_at IS NULL OR s.checked_at<? OR s.checked_at>?) ORDER BY ".$first." CASE WHEN s.checked_at IS NULL THEN 0 ELSE 1 END,CASE WHEN s.checked_at IS NULL THEN COALESCE(p.joined_epoch,0) ELSE 0 END DESC,COALESCE(s.checked_at,0),p.id LIMIT 1");
+        $q->execute(array_merge([$now,$now-self::MAX_AGE,$now+60],$priority));return $q->fetch(PDO::FETCH_ASSOC)?:null;
     }
     public static function observe(PDO $db,array $player,int $status,?array $payload,string $ownClub,int $now):bool
     {

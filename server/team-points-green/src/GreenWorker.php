@@ -239,11 +239,24 @@ final class GreenWorker
     private bool $clubsLaneRan=false;
     private function refreshPlayerClubs():void
     {
-        if($this->clubsLaneRan||!$this->timeLeft(10.0))return;
-        $this->clubsLaneRan=true;$until=min($this->deadline-5.0,microtime(true)+7.0);
-        for($i=0;$i<4&&microtime(true)+4.8<$until;$i++){
-            $p=PlayerClubMemberships::nextDue($this->repo->core,time());if(!$p)break;
-            $r=$this->request('player_clubs','https://api.chess.com/pub/player/'.rawurlencode((string)$p['username']).'/clubs',4);
+        if($this->clubsLaneRan||!$this->timeLeft(18.0))return;
+        $this->clubsLaneRan=true;$until=min($this->deadline-10.0,microtime(true)+8.0);
+        $priority=[];
+        // Only the active CLI runtime can inspect the existing protected PRA
+        // registry; absence or access failure never blocks ordinary Green work.
+        if(PHP_SAPI==='cli'&&$this->repo->clubSlug==='promote-to-king'){
+            try{
+                $source=dirname(__DIR__,2).'/emailalerts/src/VerificationWorker.php';
+                if(is_file($source)){
+                    require_once $source;
+                    $root=\P2K\EmailAlerts\VerificationWorker::publicRoot();
+                    if($root)$priority=\P2K\EmailAlerts\Registry::membershipRefreshPriorityIds($root);
+                }
+            }catch(\Throwable){}
+        }
+        for($i=0;$i<4&&microtime(true)+3.8<$until;$i++){
+            $p=PlayerClubMemberships::nextDue($this->repo->core,time(),$priority);if(!$p)break;
+            $r=$this->request('player_clubs','https://api.chess.com/pub/player/'.rawurlencode((string)$p['username']).'/clubs',3);
             $ok=PlayerClubMemberships::observe($this->repo->core,$p,(int)$r['status'],is_array($r['json'])?$r['json']:null,$this->repo->clubSlug,time());
             $this->inc($ok?'player_clubs_updated':'player_clubs_deferred');
             if(!$ok&&((int)$r['status']===429||(int)$r['status']>=500||(int)$r['status']===0))break;
@@ -424,6 +437,9 @@ final class GreenWorker
             $coreSlice=max(12.0,min((float)$this->softTargetSeconds-10.0,(float)$this->softTargetSeconds*0.70));
             $this->deadline=min($globalDeadline,microtime(true)+$coreSlice);
             $beforeCore=$this->requestCount;
+            // Give the new small lane a predictable opportunity even if the
+            // match/board phases stay busy for many Quick invocations.
+            if($mode==='quick')$this->timed('player_clubs',fn()=>$this->refreshPlayerClubs());
             $this->timed('finite_cycle',function() use($mode){if($mode==='seeding')$this->runSeeding($this->repo->state());elseif($mode==='deep')$this->runDeep($this->repo->state());else $this->runQuick($this->repo->state());});
             $this->inc('finite_cycle_requests',$this->requestCount-$beforeCore);
             $this->deadline=$globalDeadline;

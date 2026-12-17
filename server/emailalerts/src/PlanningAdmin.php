@@ -262,7 +262,7 @@ final class PlanningAdmin
             $r=$ledger->run((int)$check['run_id']);$c=$ledger->counts((int)$r['id']);$d=$sender->counts($now,(int)$r['id'],'digest');
             echo '<p>Run <a href="'.\h(\adminUrl(['plan_run'=>$r['id']])).'">#'.\h($r['id']).'</a> · '.\h($r['checked']).' checked · '.\h($c['planned']??0).' eligible plans · '.\h($c['empty']??0).' empty periods · '.\h($r['deferred']).' deferred · '.\h($d['queued']).' queued · '.\h($d['accepted']).' SMTP accepted.</p>';
         }catch(\Throwable){}
-        echo '<p class="muted">No new planning runs are needed when no actionable due periods remain. Deferred missing-rating assessments can use a bounded local rating-change probe; other retries are time-bounded. No additional Chess.com calls.</p>';
+        echo '<p class="muted">No new planning runs are needed when no actionable due periods remain. Deferred missing-rating or club-membership assessments can use a bounded local Green change probe; other retries are time-bounded. No additional Chess.com calls.</p>';
         $page=\adminPageNumber('digest_schedule_page');$list=$registry->list('',$page,10);$last=max(1,(int)ceil($list['total']/10));if($page>$last)$list=$registry->list('',$last,10);
         $assessments=$ledger->digestAssessments(array_column($list['rows'],'record_key'));
         echo '<details id="pra-digest-schedule" open><summary>Subscriber schedules</summary><div class="scroll"><table><thead><tr><th>Subscriber</th><th>Frequency / delivery scope</th><th>Next scheduled digest <span data-pra-viewer-zone>(UTC)</span></th><th>Last digest assessment</th></tr></thead><tbody>';
