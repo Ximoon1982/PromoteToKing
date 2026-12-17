@@ -136,7 +136,9 @@ def main():
         page.locator("#p2kStatusText",has_text="Scan complete").wait_for()
         partial_calls=page.evaluate("window.__p2kCalls")
         assert sum("/pub/club/rivals/members" in x["url"] for x in partial_calls)==1
-        assert {x["url"].split("/")[-2] for x in partial_calls if x["url"].endswith("/clubs")}=={"offline","timeout","broken"}
+        partial_club_calls=[x for x in partial_calls if x["url"].endswith("/clubs")]
+        assert len(partial_club_calls)==3, partial_club_calls
+        assert {x["url"].split("/")[-2].lower() for x in partial_club_calls}=={"offline","timeout","broken"}, partial_club_calls
         assert page.locator(".p2k-result-card.p2k-good .p2k-result-card-value").inner_text()=="2"
         print("PASS G3.3 actual recruitment browser: full-cache zero club requests, mixed-cache only unresolved fallback")
         browser.close()
