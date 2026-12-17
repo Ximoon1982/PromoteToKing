@@ -205,7 +205,7 @@ const { state, byId, escapeHTML, number, setText, nativeLink, cellWithSub, statu
     if (window.P2K_DASHBOARD_INSIGHTS) return Promise.resolve(window.P2K_DASHBOARD_INSIGHTS);
     if (dashboardInsightsModulePromise) return dashboardInsightsModulePromise;
     dashboardInsightsModulePromise = loadFeatureScriptWithRetry(
-      "assets/js/pages/dashboard-insights.js?v=2.16.7-career",
+      "assets/js/pages/dashboard-insights.js?v=p2k-2.16.12-gao2-insights",
       () => typeof window.P2K_CREATE_DASHBOARD_INSIGHTS === "function",
       "Dashboard Insights module"
     ).then(() => {

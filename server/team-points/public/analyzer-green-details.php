@@ -14,7 +14,7 @@ try {
     $ids=explode(',',$raw);
     if(count($ids)>50||!preg_match('/^[1-9][0-9]{0,15}(?:,[1-9][0-9]{0,15})*$/D',$raw))throw new ApiException('Request 1–50 valid match IDs.',400,'INVALID_IDS');
     header('Cache-Control: no-store');
-    $rows=AcquisitionReuse::analyzerBatch(PublicReadDatabase::core(),$club,$ids,time());
+    $rows=AcquisitionReuse::analyzerBatch(PublicReadDatabase::core(),$club,$ids,time(),true);
     Http::json(['ok'=>true,'source'=>'green_analyzer_projection','matches'=>(object)$rows]);
 }catch(ApiException $e){Http::json(['ok'=>false,'error'=>['code'=>$e->errorCode,'message'=>$e->getMessage()]],$e->httpStatus);}
 catch(Throwable $e){Http::json(['ok'=>false,'error'=>['code'=>'GREEN_UNAVAILABLE','message'=>'Green match detail projection is temporarily unavailable.']],503);}

@@ -16,7 +16,7 @@ function slug(t){const raw=String(t?.["@id"]||t?.url||""),m=raw.match(/\/club\/(
 const chosen=()=>entries().find(([k])=>k===state.key),opponent=()=>entries().find(([k])=>k!==state.key),userSet=p=>new Set((p||[]).map(x=>String(x?.username||"").trim().toLowerCase()).filter(Boolean));
 function busy(v){n.load.disabled=v;n.scan.disabled=v;n.online.disabled=v;n.timeout.disabled=v;n.actions.style.display=v?"flex":"none"}
 function status(message,type="working",pct=null){n.status.style.display="block";n.status.classList.toggle("p2k-error",type==="error");n.status.classList.toggle("p2k-success",type==="success");n.text.textContent=message;n.track.style.display=pct==null?"none":"block";n.bar.style.width=`${Math.max(0,Math.min(100,pct||0))}%`}
-function progress(done,total,eligible,completionTimes,startedAt){const remaining=Math.max(0,total-done),pct=total?Math.round(done*100/total):100,eta=C.eta(completionTimes,remaining,performance.now()-startedAt);n.details.hidden=false;n.details.textContent=`${done.toLocaleString()} / ${total.toLocaleString()} verified · ${remaining.toLocaleString()} remaining · ${eligible.toLocaleString()} eligible · ${pct}% · ETA ${eta==null?"calculating…":eta?`${eta}s`:"complete"}`;status("Checking eligibility from Green and live data…","working",55+pct*.4)}
+function progress(done,total,eligible,completionTimes,startedAt){const remaining=Math.max(0,total-done),pct=total?Math.round(done*100/total):100,now=performance.now(),m=state.metrics;let eta=m?.etaValue??null;if(!m||m.etaPaintAt==null||now-m.etaPaintAt>=2000||remaining===0){eta=C.smoothedEta(completionTimes,remaining,now-startedAt,eta);if(m){m.etaValue=eta;m.etaPaintAt=now}}n.details.hidden=false;n.details.textContent=`${done.toLocaleString()} / ${total.toLocaleString()} verified · ${remaining.toLocaleString()} remaining · ${eligible.toLocaleString()} eligible · ${pct}% · ETA ${eta==null?"calculating…":eta?`${eta}s`:"complete"}`;status("Checking eligibility from Green and live data…","working",55+pct*.4)}
 function funnel(items){n.funnel.hidden=false;n.funnel.innerHTML=items.map((x,i)=>`${i?'<span aria-hidden="true">→</span> ':""}<strong>${Number(x[0]).toLocaleString()}</strong> ${esc(x[1])}`).join(" ")}
 async function countedAcquisition(signal,mode,fn){
  const m=state.metrics,active=m&&signal&&(m.signal===signal||m.enrichmentSignal===signal)&&mode!=="cache-only";
@@ -27,7 +27,7 @@ async function countedAcquisition(signal,mode,fn){
 function paintScanMetrics(m){
  if(!m||m!==state.metrics)return;
  n.details.hidden=false;
- n.details.textContent="Eligibility and optional game-load acquisition: "+m.requested+" live logical checks · "+m.succeeded+" successful · "+m.failed+" failed · "+m.interrupted+" deferred/cancelled. Does not count gateway-internal retries.";
+ n.details.textContent="Eligibility and optional game-load acquisition: "+m.requested+" live logical checks · "+m.succeeded+" successful · "+m.failed+" failed · "+m.interrupted+" deferred/cancelled. Does not count gateway-internal retries.";const e=m.enrichment;if(e)n.details.textContent+=" · Optional game-load enrichment: "+e.done+"/"+e.total+" settled · "+e.remaining+" remaining · "+e.cached+" browser cached · "+e.live+" acquired · "+e.failed+" failed"+(e.finished?(e.remaining?" · incomplete":" · complete"):"");
 }
 async function api(url,signal,cacheMode="network-only"){if(!window.P2K_API_CLIENT?.json)throw Error("The shared P2K API client is unavailable.");return countedAcquisition(signal,cacheMode,()=>window.P2K_API_CLIENT.json(url,{signal,attempts:window.P2K_SITE_CONFIG?.api?.defaultAttempts||3,cacheMode,trafficClass:"foreground"}))}
 async function local(url,signal){const r=await fetch(url,{credentials:"same-origin",cache:"no-store",signal}),d=await r.json();if(!r.ok||d?.ok===false)throw Error(d?.error?.message||`HTTP ${r.status}`);return d}
@@ -80,22 +80,44 @@ async function live(row,signal,criteria){const base=`https://api.chess.com/pub/p
  const record=stats?.chess_daily?.record||{};return{last_online:Number(profile?.last_online)||null,/* Canonical P2K recruitment timeout metric: Chess.com Daily record timeout_percent. */timeout_percent:Number.isFinite(Number(record.timeout_percent))?Number(record.timeout_percent):null,current_match_load:null,current_match_load_error:"Current match load is loading."}
  }catch(e){if(signal.aborted||e?.deferred===true)throw e;return{error:window.P2K_API_CLIENT?.userMessage?.(e)||e.message||"Current profile/statistics could not be verified; stale data was not accepted."}}}
 function verifyLive(row,details,criteria){if(details.activity_excluded===true)return{...row,decision:"excluded",reason:"Last online is outside the configured window.",last_online_age_hours:Math.max(0,(Date.now()/1000-details.last_online)/3600),live:details};return C.verify(row,details,criteria)}
-async function enrichLoads(rows,signal,token){if(!rows.length||!window.P2K_API_CLIENT?.processPriority)return;const batch=await window.P2K_API_CLIENT.processPriority(rows,async row=>{const base=`https://api.chess.com/pub/player/${encodeURIComponent(row.username)}`;try{
- const url=`${base}/games`;
- const cached=await window.P2K_API_CACHE?.get?.(url);
- if(cached&&C.freshStamp(Number(cached.fetchedAt)/1000,Date.now()/1000,3600)){
-   try{return{row,games:await api(url,signal,"cache-only"),source:"browser"}}catch(e){if(signal.aborted||e?.deferred===true)throw e;}
- }
- if(window.P2K_API_CLIENT.jsonDetailed){
-   const r=await countedAcquisition(signal,"network-only",async()=>{
-     const result=await window.P2K_API_CLIENT.jsonDetailed(url,{signal,cacheMode:"network-only",trafficClass:"foreground"});
-     if(result.cacheState==="STALE_IF_ERROR")throw Error("Current game load could not be refreshed.");
-     return result;
-   });
-   return {row,games:r.data,source:"live"};
- }
- return {row,games:await api(url,signal,"no-store"),source:"live"};
-}catch(error){if(signal.aborted||error?.deferred===true)throw error;return{row,error}}},{signal,getKey:r=>r.username_key,getPriority:r=>Number(r.rating)||0});if(signal.aborted||token!==state.scanToken)return;for(const item of batch.partialValues||[]){if(item.error)item.row.live.current_match_load_error=window.P2K_API_CLIENT?.userMessage?.(item.error)||item.error.message||"Current match load unavailable.";else{item.row.live.current_match_load=Array.isArray(item.games?.games)?item.games.games.length:null;item.row.live.current_match_load_error=item.row.live.current_match_load==null?"Current match load unavailable.":item.source==="browser"?"Browser observation (within one hour)":"Live observation";item.row.live.load_source=item.source}}$("p2kResultSearch")?.dispatchEvent(new Event("input"));paintScanMetrics(state.metrics)}
+async function enrichLoads(rows,signal,token){
+ if(!rows.length||!window.P2K_API_CLIENT?.processPriority)return;
+ const metric=state.metrics,e=metric.enrichment={total:rows.length,done:0,cached:0,live:0,failed:0,remaining:rows.length,finished:false};
+ let lastPaint=0;
+ const active=()=>!signal.aborted&&token===state.scanToken&&metric===state.metrics;
+ const paint=(force=false)=>{if(!active())return;if(force||performance.now()-lastPaint>=1000){lastPaint=performance.now();$("p2kResultSearch")?.dispatchEvent(new Event("input"));paintScanMetrics(metric)}};
+ const settle=(row,games,source,error=null)=>{
+   if(!active())return;
+   const load=Array.isArray(games?.games)?games.games.length:null;
+   row.live.current_match_load=load;
+   row.live.current_match_load_error=load==null?(error?window.P2K_API_CLIENT?.userMessage?.(error)||error.message||"Current match load unavailable.":"Current match load unavailable."):source==="browser"?"Browser observation (within one hour)":"Live observation";
+   if(load===null)e.failed++;else if(source==="browser")e.cached++;else e.live++;
+   row.live.load_source=source;e.done++;e.remaining=Math.max(0,e.total-e.done);paint();
+ };
+ paint(true);
+ try{
+ const batch=await window.P2K_API_CLIENT.processPriority(rows,async row=>{
+   const url=`https://api.chess.com/pub/player/${encodeURIComponent(row.username)}/games`;
+   try{
+     const cached=await window.P2K_API_CACHE?.get?.(url);
+     if(cached&&C.freshStamp(Number(cached.fetchedAt)/1000,Date.now()/1000,3600)){
+       try{const data=await api(url,signal,"cache-only");settle(row,data,"browser");return row}catch(error){if(signal.aborted||error?.deferred===true)throw error;}
+     }
+     if(window.P2K_API_CLIENT.jsonDetailed){
+       const r=await countedAcquisition(signal,"network-only",async()=>{
+         const result=await window.P2K_API_CLIENT.jsonDetailed(url,{signal,cacheMode:"network-only",trafficClass:"foreground"});
+         if(result.cacheState==="STALE_IF_ERROR")throw Error("Current game load could not be refreshed.");
+         return result;
+       });
+       settle(row,r.data,"live");
+     }else settle(row,await api(url,signal,"no-store"),"live");
+   }catch(error){if(signal.aborted||error?.deferred===true)throw error;settle(row,null,"live",error)}
+   return row;
+ },{signal,getKey:r=>r.username_key,getPriority:r=>Number(r.rating)||0});
+ if(active())for(const item of batch.failures||[])settle(item.item,null,"live",item.error);
+ }finally{if(active()){e.finished=true;paint(true)}}
+}
+
 const date=u=>u?new Date(u*1000).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"—";
 function render(result){
   state.result=result;
@@ -167,6 +189,6 @@ try{
   archiveError=e.message||String(e);
   pendingArchive(pending);
   if(stageError)archiveError+=". Browser recovery storage is unavailable ("+stageError+"); download the eligible CSV before leaving this page";
-}if(!archiveError)await loadHistory(1);status(archiveError?`Scan complete, but the recruitment CSV could not be archived: ${archiveError}. Use “Retry archiving last completed CSV” below; no rescan is needed.`:`Scan complete: ${rows.filter(r=>r.decision==="eligible").length} eligible, ${rows.filter(r=>r.decision==="unverified").length} unverified. Recruitment CSV archived. Match load continues as optional enrichment.`,archiveError?"error":"success",100);paintScanMetrics(state.metrics);const enrichmentRows=rows.filter(r=>r.decision==="eligible"&&r.live.current_match_load==null);if(enrichmentRows.length){const enrichmentCtl=new AbortController();state.enrichmentController=enrichmentCtl;state.metrics.enrichmentSignal=enrichmentCtl.signal;void enrichLoads(enrichmentRows,enrichmentCtl.signal,token).catch(error=>{if(!enrichmentCtl.signal.aborted)console.warn("P2K optional match-load enrichment failed",error)}).finally(()=>{if(state.enrichmentController===enrichmentCtl)state.enrichmentController=null})}}catch(e){status(ctl.signal.aborted?"Recruitment scan cancelled.":e.message||String(e),ctl.signal.aborted?"working":"error")}finally{if(state.controller===ctl)state.controller=null;busy(false)}}
+}if(!archiveError)await loadHistory(1);status(archiveError?`Scan complete, but the recruitment CSV could not be archived: ${archiveError}. Use “Retry archiving last completed CSV” below; no rescan is needed.`:`Scan complete: ${rows.filter(r=>r.decision==="eligible").length} eligible, ${rows.filter(r=>r.decision==="unverified").length} unverified. Recruitment CSV archived.`,archiveError?"error":"success",100);paintScanMetrics(state.metrics);const enrichmentRows=rows.filter(r=>r.decision==="eligible"&&r.live.current_match_load==null);if(enrichmentRows.length){const enrichmentCtl=new AbortController();state.enrichmentController=enrichmentCtl;state.metrics.enrichmentSignal=enrichmentCtl.signal;void enrichLoads(enrichmentRows,enrichmentCtl.signal,token).catch(error=>{if(!enrichmentCtl.signal.aborted)console.warn("P2K optional match-load enrichment failed",error)}).finally(()=>{if(state.enrichmentController===enrichmentCtl)state.enrichmentController=null})}}catch(e){status(ctl.signal.aborted?"Recruitment scan cancelled.":e.message||String(e),ctl.signal.aborted?"working":"error")}finally{if(state.controller===ctl)state.controller=null;busy(false)}}
 n.results.addEventListener("click",event=>{const button=event.target.closest?.("[data-profile]");if(!button||!n.results.contains(button))return;const username=button.dataset.profile||"";if(window.parent!==window)window.parent.postMessage({type:"p2k-open-player-profile",username},location.origin);else window.open(`https://www.chess.com/member/${encodeURIComponent(username)}`,"_blank","noopener")});n.historyBody?.addEventListener("click",event=>{const button=event.target.closest?.("[data-history-delete]");if(!button||!n.historyBody.contains(button))return;const id=button.dataset.historyDelete||"",name=button.dataset.historyName||"this recruitment";if(!id||!window.confirm(`Delete the stored CSV for “${name}”? This cannot be undone.`))return;button.disabled=true;void localPost("server/team-points/public/recruitment-history.php?action=delete",{id}).then(()=>loadHistory(state.historyPage)).catch(e=>{n.historyStatus.textContent=`Unable to delete recruitment archive: ${e.message||e}`;button.disabled=false})});if(n.historyRetry)n.historyRetry.onclick=()=>void retryPendingArchive();if(n.recoveryDownload)n.recoveryDownload.onclick=()=>{if(state.pendingArchive)downloadCsv(state.pendingArchive.csv,state.pendingArchive.match.id)};if(n.historyPrev)n.historyPrev.onclick=()=>void loadHistory(Math.max(1,state.historyPage-1));if(n.historyNext)n.historyNext.onclick=()=>void loadHistory(state.historyPage+1);void loadHistory(1);void restorePendingArchive();n.form.onsubmit=e=>{e.preventDefault();void load(n.input.value)};n.recruit.onsubmit=e=>{e.preventDefault();void scan()};n.cancel.onclick=()=>state.controller?.abort();signalReady();const p=new URLSearchParams(location.search);state.preferred=String(p.get("team")||window.P2K_SITE_CONFIG?.clubSlug||"promote-to-king").toLowerCase();state.locked=/^(1|true|yes)$/i.test(p.get("lockTeam")||"");state.autorun=/^(1|true|yes)$/i.test(p.get("autorun")||"");const initial=p.get("match")||p.get("id");if(p.get("embedded")){document.body.classList.add("p2k-recruit-embedded");if(initial)document.body.classList.add("p2k-recruit-parameterized")}if(initial){n.input.value=initial;void load(initial)}
 })();

@@ -3478,6 +3478,8 @@ $a=$this->analytics();$page=max(1,$page);$pageSize=max(10,min(50,$pageSize));$de
               WHERE m.club_slug=?";
         $q=$this->pdo->prepare($base);$q->execute(array_merge($eventParams,[$clubSlug,$clubSlug]));$all=$q->fetchAll()?:[];
         $live=[];try{$aq=$this->analytics()->prepare('SELECT username_key,total_points,arena_count,best_rank FROM p2k_lr_players WHERE club_slug=?');$aq->execute([$clubSlug]);foreach($aq->fetchAll()?:[] as $r)$live[(string)$r['username_key']]=$r;}catch(\Throwable){}
+        require_once dirname(__DIR__,2).'/team-points-green/src/StartedActivity.php';
+        $started=\P2K\Green\StartedActivity::rows($this->pdo,$clubSlug,time());
         $activitySnapshot=[];try{$aq=$this->analytics()->prepare('SELECT username_key,last_game_at,last_standard_game_at,last_chess960_game_at FROM p2k_an_player_totals WHERE club_slug=?');$aq->execute([$clubSlug]);foreach($aq->fetchAll()?:[] as $r)$activitySnapshot[(string)$r['username_key']]=$r;}catch(\Throwable){}
         $achievementCounts=[];$validAchievementKeys=$this->achievementCatalogSqlList();try{$aq=$this->analytics()->prepare("SELECT username_key,COUNT(*) achievement_count FROM p2k_an_achievement_unlocks WHERE club_slug=? AND achievement_key IN ({$validAchievementKeys}) GROUP BY username_key");$aq->execute([$clubSlug]);foreach($aq->fetchAll()?:[] as $r)$achievementCounts[(string)$r['username_key']]=(int)$r['achievement_count'];}catch(\Throwable){}
         $summary=['total_members'=>count($all),'current_members'=>0,'former_members'=>0,'active_members'=>0,'currently_playing'=>0,'team_points'=>0.0];$rows=[];
@@ -3486,7 +3488,7 @@ $a=$this->analytics();$page=max(1,$page);$pageSize=max(10,min(50,$pageSize));$de
             'daily_rating'=>$r['daily_rating']===null?null:(int)$r['daily_rating'],'chess960_rating'=>$r['chess960_rating']===null?null:(int)$r['chess960_rating'],'rating_updated_at'=>$r['rating_updated_at'],
             'last_standard_game_at'=>$a['last_standard_game_at']??null,'last_chess960_game_at'=>$a['last_chess960_game_at']??null,
             'points'=>$points,'matches'=>(int)$r['matches'],'games'=>$games,'wins'=>(int)$r['wins'],'draws'=>(int)$r['draws'],'losses'=>(int)$r['losses'],
-            'win_rate'=>$games?round(100*(int)$r['wins']/$games,1):0.0,'points_per_game'=>$games?round($points/$games,3):0.0,'first_activity'=>$r['first_activity'],'last_activity'=>$r['last_activity'],'activity_status'=>self::memberActivityStatus($a['last_game_at']??null),'current_matches'=>(int)$r['current_matches'],
+            'win_rate'=>$games?round(100*(int)$r['wins']/$games,1):0.0,'points_per_game'=>$games?round($points/$games,3):0.0,'first_activity'=>$r['first_activity'],'last_activity'=>$started[$key]['overall']??null,'last_completed_game_at'=>$a['last_game_at']??null,'last_started_match_at'=>$started[$key]['overall']??null,'last_standard_started_match_at'=>$started[$key]['standard']??null,'last_chess960_started_match_at'=>$started[$key]['chess960']??null,'standard_activity_status'=>self::memberActivityStatus($started[$key]['standard']??null),'chess960_activity_status'=>self::memberActivityStatus($started[$key]['chess960']??null),'activity_status'=>self::memberActivityStatus($started[$key]['overall']??null),'current_matches'=>(int)$r['current_matches'],
             'live_points'=>(float)($l['total_points']??0),'live_arenas'=>(int)($l['arena_count']??0),'live_best_rank'=>isset($l['best_rank'])&&$l['best_rank']!==null?(int)$l['best_rank']:null,'achievement_count'=>(int)($achievementCounts[$key]??0),'daily_rank'=>$this->hallRankForPoints($points)];
             $summary[$row['current_member']?'current_members':'former_members']++;if($games>0)$summary['active_members']++;if($row['current_matches']>0)$summary['currently_playing']++;$summary['team_points']+=$points;
             if($search!==''&&stripos($row['username'],$search)===false)continue;if($wanted!==[]&&!in_array($key,$wanted,true))continue;
@@ -3551,11 +3553,13 @@ $a=$this->analytics();$page=max(1,$page);$pageSize=max(10,min(50,$pageSize));$de
             foreach($cq->fetchAll(PDO::FETCH_ASSOC)?:[] as $r)$currentMatches[(string)$r['username_key']]=(int)$r['current_matches'];
         }
 
+        require_once dirname(__DIR__,2).'/team-points-green/src/StartedActivity.php';
+        $started=\P2K\Green\StartedActivity::rows($this->pdo,$clubSlug,time());
         $rows=[];
         foreach($members as $m){
             $key=(string)$m['username_key'];$p=$totals[$key]??[];$l=$live[$key]??[];
             $games=(int)($p['games']??0);$wins=(int)($p['wins']??0);$points=(float)($p['points']??0);
-            $lastActivity=$p['last_game_at']??null;
+            $lastActivity=$started[$key]['overall']??null;
             $row=[
                 'username_key'=>$key,'username'=>(string)$m['username'],'current_member'=>(bool)$m['current_member'],
                 'first_seen_at'=>$m['first_seen_at']??null,'last_seen_at'=>$m['last_seen_at']??null,
@@ -3566,7 +3570,7 @@ $a=$this->analytics();$page=max(1,$page);$pageSize=max(10,min(50,$pageSize));$de
                 'points'=>$points,'matches'=>(int)($p['matches']??0),'games'=>$games,'wins'=>$wins,
                 'draws'=>(int)($p['draws']??0),'losses'=>(int)($p['losses']??0),
                 'win_rate'=>$games?round(100*$wins/$games,1):0.0,'points_per_game'=>$games?round($points/$games,3):0.0,
-                'first_activity'=>$p['first_game_at']??null,'last_activity'=>$lastActivity,'activity_status'=>self::memberActivityStatus($lastActivity),
+                'first_activity'=>$p['first_game_at']??null,'last_activity'=>$lastActivity,'last_completed_game_at'=>$p['last_game_at']??null,'last_started_match_at'=>$started[$key]['overall']??null,'last_standard_started_match_at'=>$started[$key]['standard']??null,'last_chess960_started_match_at'=>$started[$key]['chess960']??null,'standard_activity_status'=>self::memberActivityStatus($started[$key]['standard']??null),'chess960_activity_status'=>self::memberActivityStatus($started[$key]['chess960']??null),'activity_status'=>self::memberActivityStatus($lastActivity),
                 'current_matches'=>(int)($currentMatches[$key]??0),'live_points'=>(float)($l['total_points']??0),
                 'live_arenas'=>(int)($l['arena_count']??0),'live_best_rank'=>$l['best_rank']??null,
                 'achievement_count'=>(int)($achievements[$key]??0),'daily_rank'=>$this->hallRankForPoints($points),

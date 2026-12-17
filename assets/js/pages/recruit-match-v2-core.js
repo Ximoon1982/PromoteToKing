@@ -124,6 +124,17 @@
     const throughput = windowSize / Math.max(1, elapsed - anchor);
     return Math.max(0, Math.ceil(remaining / throughput / 1000));
   }
+  function smoothedEta(completionTimes,remaining,elapsed,previous=null){
+    if(remaining<=0)return 0;
+    if(completionTimes.length<20||!Number.isFinite(elapsed)||elapsed<3000)return null;
+    const anchor=Math.max(0,elapsed-30000);
+    // The scan's historical throughput dominates short Green/live bursts.
+    const recent=completionTimes.filter(t=>Number.isFinite(t)&&t>anchor&&t<=elapsed).length;
+    const rate=.65*completionTimes.length/elapsed+.35*recent/Math.max(1,elapsed-anchor);
+    if(!(rate>0))return null;
+    const raw=remaining/rate/1000;
+    return Math.max(1,Math.round(previous==null?raw:.7*previous+.3*raw));
+  }
   function csv(rows, match) {
     const fields = ["username","profile_url","rating","rating_category","rating_updated_at","last_online","last_online_age_hours","timeout_rate","current_match_load","match_id","match_name","rating_min","rating_max"];
     const quote = value => `"${String(value ?? "").replace(/"/g, '""')}"`;
@@ -135,5 +146,5 @@
     ].map(quote).join(",")));
     return `\uFEFF${lines.join("\r\n")}\r\n`;
   }
-  return { parseMatchReference, ratingCategory, preselect, excludeOpponent, verify, prepareGreenCandidate, freshStamp, eta, csv };
+  return { parseMatchReference, ratingCategory, preselect, excludeOpponent, verify, prepareGreenCandidate, freshStamp, eta, smoothedEta, csv };
 });

@@ -120,12 +120,12 @@ final class AcquisitionReuse
 
     /** The Analyzer consumes only the projected fields below. Do not fabricate
      * PubAPI responses or make them available to other (eligibility) tools. */
-    public static function analyzerProjection(array $m,array $players,string $club,int $now):?array
+    public static function analyzerProjection(array $m,array $players,string $club,int $now,bool $extended=false):?array
     {
         $id=(string)($m['match_id']??'');$status=(string)($m['status']??'');
         $stamp=self::epoch($m['last_verified_at']??null);
         $opponent=PlayerClubMemberships::slug($m['opponent_url']??null);
-        if(!preg_match('/^[1-9][0-9]{0,15}$/D',$id)||($m['verified_club_slug']??null)!==$club||(int)($m['club_verified']??0)!==1||(int)($m['is_void']??1)!==0||($m['fact_source']??null)!=='api'||(int)($m['trusted_legacy']??1)!==0||((int)($m['last_http_status']??0)!==200&&!($status==='finished'&&(int)($m['last_http_status']??0)===404))||!preg_match('/^[a-f0-9]{64}$/D',(string)($m['payload_hash']??''))||($m['time_class']??null)!=='daily'||!in_array($status,['registered','in_progress','finished'],true)||!$opponent||$opponent===$club||!self::validStamp($stamp,$now,$status==='finished'?PHP_INT_MAX:self::ACTIVE_MATCH_MAX_AGE))return null;
+        if(!preg_match('/^[1-9][0-9]{0,15}$/D',$id)||($m['verified_club_slug']??null)!==$club||(int)($m['club_verified']??0)!==1||(int)($m['is_void']??1)!==0||($m['fact_source']??null)!=='api'||(int)($m['trusted_legacy']??1)!==0||((int)($m['last_http_status']??0)!==200&&!(($status==='finished'||($extended&&$status==='in_progress'))&&(int)($m['last_http_status']??0)===404))||!preg_match('/^[a-f0-9]{64}$/D',(string)($m['payload_hash']??''))||($m['time_class']??null)!=='daily'||!in_array($status,['registered','in_progress','finished'],true)||!$opponent||$opponent===$club||!self::validStamp($stamp,$now,$status==='finished'||($extended&&$status==='in_progress'&&(int)$m['last_http_status']===404)?PHP_INT_MAX:($extended&&$status==='in_progress'?3600:self::ACTIVE_MATCH_MAX_AGE)))return null;
         // Reject conflict between the match index and detail state.
         if(!empty($m['index_bucket'])&&$m['index_bucket']!==$status)return null;
         $boards=is_numeric($m['board_count']??null)?(int)$m['board_count']:null;
@@ -174,7 +174,38 @@ final class AcquisitionReuse
         return ['detail'=>$detail,'verified_at'=>$stamp,'prior_http_status'=>(int)$m['last_http_status']];
     }
 
-    public static function analyzerBatch(PDO $db,string $club,array $ids,int $now):array
+    /** Analyzer-only historical facts. Incomplete player sets never become
+     * complete rosters. Registration still requires the strict projection. */
+    public static function analyzerHistorical(array $m,array $players,string $club,int $now):?array
+    {
+        $full=self::analyzerProjection($m,$players,$club,$now,true);
+        if($full!==null)return $full;
+        $status=(string)($m['status']??'');$id=(string)($m['match_id']??'');
+        $stamp=self::epoch($m['last_verified_at']??null);
+        $opponent=PlayerClubMemberships::slug($m['opponent_url']??null);
+        if(!preg_match('/^[1-9][0-9]{0,15}$/D',$id)||($m['verified_club_slug']??null)!==$club||(int)($m['club_verified']??0)!==1||(int)($m['is_void']??1)!==0||($m['fact_source']??null)!=='api'||(int)($m['trusted_legacy']??1)!==0||!in_array((int)($m['last_http_status']??0),[200,404],true)||!preg_match('/^[a-f0-9]{64}$/D',(string)($m['payload_hash']??''))||($m['time_class']??null)!=='daily'||!in_array($status,['in_progress','finished'],true)||!$opponent||$opponent===$club||!self::validStamp($stamp,$now,PHP_INT_MAX)||(!empty($m['index_bucket'])&&$m['index_bucket']!==$status))return null;
+        $d=['id'=>(int)$id,'status'=>$status,'teams'=>['team1'=>['@id'=>'https://api.chess.com/pub/club/'.$club],'team2'=>['@id'=>'https://api.chess.com/pub/club/'.$opponent]]];
+        $start=$m['start_epoch']??null;if(is_numeric($start)&&(int)$start>0&&(int)$start<=$now)$d['start_time']=(int)$start;
+        $boards=$m['board_count']??null;
+        if(is_numeric($boards)&&(float)$boards===(float)(int)$boards&&(int)$boards>0&&(int)$boards<=10000){
+            $d['boards']=(int)$boards;
+            $a=$m['p2k_score']??null;$b=$m['opponent_score']??null;
+            if(is_numeric($a)&&is_numeric($b)&&(float)$a>=0&&(float)$b>=0&&(float)$a+(float)$b<=2*$boards+.001&&($status!=='finished'||abs((float)$a+(float)$b-2*$boards)<=.001)){
+                $d['teams']['team1']['score']=(float)$a;$d['teams']['team2']['score']=(float)$b;
+            }
+            $sides=[0=>[],1=>[]];$seen=[];$numbers=[0=>[],1=>[]];$valid=true;
+            foreach($players as $p){
+                $side=(int)($p['is_p2k']??-1);$key=(string)($p['username_key']??'');$name=(string)($p['username']??'');$n=(int)($p['board_no']??0);
+                if(!isset($sides[$side])||!preg_match('/^[a-z0-9_-]{1,120}$/D',$key)||strtolower($name)!==$key||isset($seen[$key])||$n<1||$n>$boards||isset($numbers[$side][$n])){$valid=false;break;}
+                $seen[$key]=true;$numbers[$side][$n]=true;$sides[$side][]=['username'=>$name,'rating'=>is_numeric($p['start_rating']??null)?(int)$p['start_rating']:null];
+            }
+            if($valid&&count($sides[0])===$boards&&count($sides[1])===$boards){$d['teams']['team1']['players']=$sides[1];$d['teams']['team2']['players']=$sides[0];}
+        }
+        if(!isset($d['boards'])&&!isset($d['start_time']))return null;
+        return ['detail'=>$d,'verified_at'=>$stamp,'prior_http_status'=>(int)$m['last_http_status'],'partial'=>true];
+    }
+
+    public static function analyzerBatch(PDO $db,string $club,array $ids,int $now,bool $extended=false):array
     {
         if(!$ids||count($ids)>50)throw new \InvalidArgumentException('Request 1–50 match IDs.');
         foreach($ids as $id)if(!preg_match('/^[1-9][0-9]{0,15}$/D',(string)$id))throw new \InvalidArgumentException('Invalid match ID.');
@@ -188,7 +219,7 @@ final class AcquisitionReuse
             if(!isset($groups[$id]))$groups[$id]=['match'=>$r,'players'=>[]];
             if($r['username_key']!==null)$groups[$id]['players'][]=$r;
         }
-        foreach($groups as $id=>$g){$p=self::analyzerProjection($g['match'],$g['players'],$club,$now);if($p!==null)$out[$id]=$p;}
+        foreach($groups as $id=>$g){$p=$extended?self::analyzerHistorical($g['match'],$g['players'],$club,$now):self::analyzerProjection($g['match'],$g['players'],$club,$now);if($p!==null)$out[$id]=$p;}
         return $out;
     }
 }

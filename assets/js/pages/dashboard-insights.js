@@ -14,7 +14,7 @@ function membersTableColumns() {
       { key: "points_per_game", type: "number", align: "right", render: row => Number(row.points_per_game || 0).toFixed(3) },
       { key: "current_matches", type: "number", align: "right", render: row => number(row.current_matches) },
       { key: "live_points", type: "number", align: "right", render: row => number(row.live_points) },
-      { key: "last_activity", type: "text", render: row => row.last_activity ? formatDateOnly(`${row.last_activity.replace(" ", "T")}Z`) : "—" }
+      { key: "last_activity", type: "text", render: row => cellWithSub(row.last_activity ? formatDateOnly(`${row.last_activity.replace(" ", "T")}Z`) : "—", row.last_completed_game_at ? "Last completed: "+formatDateOnly(`${row.last_completed_game_at.replace(" ", "T")}Z`) : "No recorded completed game") }
     ];
   }
 

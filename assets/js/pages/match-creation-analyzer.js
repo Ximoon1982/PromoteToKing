@@ -231,7 +231,7 @@
             const green=!cacheProbe?greenDetails.get(url):null;
             if(green){
               const age=Date.now()/1000-green.verified_at;
-              if(green.detail.status==="finished"||(age>=-60&&age<=300)){
+              if(!green.partial&&(green.detail.status==="finished"||(green.detail.status==="in_progress"&&green.prior_http_status===404)||(age>=-60&&age<=(green.detail.status==="in_progress"?3600:300)))){
                 matchDetailProvenance.set(url,green.prior_http_status===404?"GREEN_AFTER_404":"GREEN");return green.detail;
               }
             }
@@ -310,6 +310,7 @@
       }
 
       function normalizeBoards(value) {
+        if(value==null||value==="")return null;
         const boards = Number(value);
         return Number.isFinite(boards) && boards >= 0
           ? Math.round(boards)
@@ -438,6 +439,7 @@
       }
 
       function numericTeamScore(team) {
+        if(team?.score==null||team.score==="")return null;
         const score = Number(team?.score);
         return Number.isFinite(score) ? score : null;
       }
@@ -555,9 +557,12 @@
       }
 
       function createRecord(summary, status, detail, error = null) {
-        const opponent = extractOpponent(summary, detail);
-        const players = extractMatchPlayers(summary, detail);
-        const detailStartTime = Number(detail?.start_time);
+        const fallback=!detail&&error?greenDetails.get(summary?.["@id"]):null;
+        const historic=fallback?.partial===true?fallback:null;
+        const facts=detail||historic?.detail||null;
+        const opponent = extractOpponent(summary, facts);
+        const players = extractMatchPlayers(summary, facts);
+        const detailStartTime = Number(facts?.start_time);
         const summaryStartTime = Number(summary?.start_time);
         const startTime = Number.isFinite(detailStartTime) && detailStartTime > 0
           ? detailStartTime
@@ -576,18 +581,20 @@
           apiUrl: String(summary?.["@id"] || detail?.["@id"] || ""),
           webUrl: matchWebUrl(summary, detail),
           startTime,
-          boards: normalizeBoards(detail?.boards),
+          boards: normalizeBoards(facts?.boards),
+          greenHistoricalAt: historic?.verified_at??(detail&&["GREEN","GREEN_AFTER_404"].includes(matchDetailProvenance.get(summary?.["@id"]))?greenDetails.get(summary?.["@id"])?.verified_at??null:null),
+          greenPartial: Boolean(historic),
           registrationForecast: status==="registered" && detail ? (() => {
             const teams=matchTeams(detail);
             const own=teams.find(t=>opponentSlug(t?.["@id"]||t?.url).toLowerCase()===P2K_CLUB_SLUG);
             const other=teams.find(t=>t!==own&&opponentSlug(t?.["@id"]||t?.url).toLowerCase()===opponentSlug(summary?.opponent).toLowerCase())|| (own&&teams.length===2?teams.find(t=>t!==own):null);
             return globalThis.P2K_REGISTRATION_FORECAST.analyze(detail,own,other);
           })() : null,
-          p2kScore: extractP2KScore(detail),
-          opponentScore: extractOpponentScore(summary, detail),
+          p2kScore: extractP2KScore(facts),
+          opponentScore: extractOpponentScore(summary, facts),
           ownPlayers: players.own,
           opponentPlayers: players.opponent,
-          playerDataLoaded: Boolean(detail),
+          playerDataLoaded: Boolean(detail)||Boolean(historic&&matchTeams(facts).length===2&&matchTeams(facts).every(t=>Array.isArray(t.players))),
           opponentApiUrl: opponent.apiUrl,
           opponentWebUrl: opponent.webUrl,
           opponentName: opponent.name
@@ -2171,8 +2178,8 @@
           detailNote = `
             <div class="p2k-data-warning">
               ${failedCount} match detail request${failedCount === 1 ? "" : "s"} failed
-              and ${pendingCount} match detail${pendingCount === 1 ? " is" : "s are"} unavailable.
-              Board totals exclude those matches.
+              and ${pendingCount} match detail${pendingCount === 1 ? " is" : "s are"} pending.
+              Verified historical fields are retained; only unknown board counts are excluded.
             </div>
           `;
         }
@@ -2182,7 +2189,11 @@
           const cached=countSource("HIT","STALE","STALE_IF_ERROR"),fallback=countSource("STALE_IF_ERROR");
           const green=countSource("GREEN","GREEN_AFTER_404"),green404=countSource("GREEN_AFTER_404"),revalidated=countSource("REVALIDATED");
           const acquired=countSource("MISS","REFRESH"),unknown=loadedCount-cached-green-revalidated-acquired;
-          detailNote+=`<div class="p2k-detail-note">Detail coverage: ${cached} browser cached (${fallback} after acquisition error) · ${green} Green projections (${green404} with prior HTTP 404) · ${revalidated} HTTP 304 unchanged · ${acquired} acquired · ${unknown} source unclassified · ${failedCount} unavailable · ${pendingCount} pending.</div><div class="p2k-detail-note" id="p2kDetailAcquisitionCounters">${escapeHTML(acquisitionText(acquisitionStats))}</div>`;
+          const partial=allRecords.filter(r=>r.greenPartial).length;
+          const breakdown=[["Registration",records.registered],["Ongoing",records.inProgress],["Finished",records.finished]].map(([label,rs])=>`${label}: ${rs.filter(r=>r.detailSource==="GREEN"||r.detailSource==="GREEN_AFTER_404").length} full / ${rs.filter(r=>r.greenPartial).length} partial Green`).join(" · ");
+          const historical=allRecords.filter(r=>r.greenHistoricalAt&&r.status!=="finished");
+          if(historical.length)detailNote+=`<div class="p2k-detail-note">${historical.length} non-final matches use last verified Green data; oldest observation ${escapeHTML(new Date(Math.min(...historical.map(r=>r.greenHistoricalAt))*1000).toISOString())}. Scores may have changed.</div>`;
+          detailNote+=`<div class="p2k-detail-note">Green reuse by status: ${breakdown}. ${partial} incomplete match details retain verified historical fields.</div><div class="p2k-detail-note">Detail coverage: ${cached} browser cached (${fallback} after acquisition error) · ${green} Green projections (${green404} with prior HTTP 404) · ${revalidated} HTTP 304 unchanged · ${acquired} acquired · ${unknown} source unclassified · ${failedCount} unavailable · ${pendingCount} pending.</div><div class="p2k-detail-note" id="p2kDetailAcquisitionCounters">${escapeHTML(acquisitionText(acquisitionStats))}</div>`;
         }
         const showBoardAverage =
           recentDetailsComplete || pausedWithRecentData;

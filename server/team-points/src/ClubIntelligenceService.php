@@ -69,10 +69,10 @@ final class ClubIntelligenceService
         $r['points']=(float)($r['points']??0);
         foreach(['matches','games','wins','draws','losses','registered_boards','in_progress_boards'] as $k) $r[$k]=(int)($r[$k]??0);
         foreach(['league_points','standard_points','chess960_points','strength_adjusted_points'] as $k) $r[$k]=round((float)($r[$k]??0),2);
-        $last=$r['last_game_at']??$r['last_seen_at']??null;
+        $last=$r['last_started_match_at']??null;
         $days=self::ageDays(is_string($last)?$last:null);
-        $stdDays=self::ageDays(is_string($r['last_standard_game_at']??null)?$r['last_standard_game_at']:null);
-        $c960Days=self::ageDays(is_string($r['last_chess960_game_at']??null)?$r['last_chess960_game_at']:null);
+        $stdDays=self::ageDays(is_string($r['last_standard_started_match_at']??null)?$r['last_standard_started_match_at']:null);
+        $c960Days=self::ageDays(is_string($r['last_chess960_started_match_at']??null)?$r['last_chess960_started_match_at']:null);
         $loadCount=$r['in_progress_boards']+$r['registered_boards'];
         $ratingAge=self::ageDays(is_string($r['rating_updated_at']??null)?$r['rating_updated_at']:null);
         $fresh=$ratingAge===null?0:max(0,100-min(100,$ratingAge));
@@ -91,6 +91,14 @@ final class ClubIntelligenceService
         return $r;
     }
 
+    private function started(?string $key=null):array
+    {
+        require_once dirname(__DIR__,2).'/team-points-green/src/StartedActivity.php';
+        return \P2K\Green\StartedActivity::rows($this->core,$this->clubSlug,time(),$key);
+    }
+    private static function startedFields(array $r):array
+    {return ['last_started_match_at'=>$r['overall']??null,'last_standard_started_match_at'=>$r['standard']??null,'last_chess960_started_match_at'=>$r['chess960']??null];}
+
     private function memberRow(string $usernameKey): ?array
     {
         $m=$this->one($this->core,"SELECT member_id,username_key,username,current_member,daily_rating,chess960_rating,rating_updated_at,last_seen_at,first_seen_at FROM p2k_tp_members WHERE club_slug=? AND current_member=1 AND username_key=? LIMIT 1",[$this->clubSlug,$usernameKey]);
@@ -99,7 +107,7 @@ final class ClubIntelligenceService
         $total=$this->optionalOne($this->analytics,"SELECT username_key,points,matches,games,wins,draws,losses,last_game_at,last_standard_game_at,last_chess960_game_at FROM p2k_an_player_totals WHERE club_slug=? AND username_key=? LIMIT 1",[$this->clubSlug,$usernameKey]);
         $contrib=$this->optionalOne($this->core,"SELECT SUM(CASE WHEN mm.is_league=1 THEN g.points_x2 ELSE 0 END)/2.0 league_points,SUM(CASE WHEN LOWER(COALESCE(mm.rules,'')) IN ('chess','standard') THEN g.points_x2 ELSE 0 END)/2.0 standard_points,SUM(CASE WHEN LOWER(COALESCE(mm.rules,'')) IN ('chess960','960') THEN g.points_x2 ELSE 0 END)/2.0 chess960_points,SUM((g.points_x2/2.0)*LEAST(1.25,GREATEST(.75,COALESCE(mm.opponent_avg_rating,1500)/1500.0))) strength_adjusted_points FROM p2k_tp_games g JOIN p2k_tp_boards b ON b.board_id=g.board_id JOIN p2k_tp_match_metadata mm ON mm.club_slug=? AND mm.match_id=b.match_id WHERE b.member_id=? AND mm.is_void=0",[$this->clubSlug,(int)$m['member_id']]);
         $consistency=$this->optionalOne($this->analytics,"SELECT AVG(points_x2) avg_month_points_x2,STDDEV_POP(points_x2) sd_month_points_x2 FROM p2k_an_player_monthly WHERE club_slug=? AND username_key=? AND month_start>=DATE_FORMAT(UTC_DATE()-INTERVAL 5 MONTH,'%Y-%m-01')",[$this->clubSlug,$usernameKey]);
-        return $this->decorateMember($m,$load,$total,$contrib,$consistency);
+        return $this->decorateMember($m+self::startedFields($this->started($usernameKey)[$usernameKey]??[]),$load,$total,$contrib,$consistency);
     }
 
     public function memberRows(int $limit = 5000): array
@@ -136,10 +144,10 @@ final class ClubIntelligenceService
         $byContrib=[]; foreach($contrib as $r) $byContrib[(string)$r['username_key']]=$r;
         $byConsistency=[]; foreach($consistency as $r) $byConsistency[(string)$r['username_key']]=$r;
 
-        $rows=[];
+        $rows=[];$started=$this->started();
         foreach($members as $m){
             $key=(string)$m['username_key'];
-            $rows[]=$this->decorateMember($m,$byLoad[(int)$m['member_id']]??[],$byTotal[$key]??[],$byContrib[$key]??[],$byConsistency[$key]??[]);
+            $rows[]=$this->decorateMember($m+self::startedFields($started[$key]??[]),$byLoad[(int)$m['member_id']]??[],$byTotal[$key]??[],$byContrib[$key]??[],$byConsistency[$key]??[]);
         }
         usort($rows,static fn($a,$b)=>(float)$b['points']<=>(float)$a['points']?:strcmp((string)$a['username_key'],(string)$b['username_key']));
         if($limit>=5000)$this->memberRowsCache=$rows;
