@@ -13,6 +13,7 @@ final class SenderStore
     public const PILOT='@pid:97178750';
     public const INTERVAL=300;
     public const CRITICAL_VALIDITY=21600;
+    private const CLUB_DEFER_REASON='Awaiting Green club membership refresh';
     public function __construct(private PDO $db)
     {
         if((int)$db->query("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('pra_sender_controls','pra_sender_intents','pra_sender_jobs','pra_sender_matches','pra_sender_clock','pra_sender_modes','pra_sender_pilots','pra_sender_monitor','pra_critical_attempts')")->fetchColumn()===9&&!array_diff(['audience_count','valid_until'],array_column($db->query('PRAGMA table_info(pra_sender_intents)')->fetchAll(PDO::FETCH_ASSOC),'name')))return;
@@ -233,7 +234,7 @@ final class SenderStore
     {
         $this->cli();$last=(int)$this->db->query('SELECT last_attempt FROM pra_sender_clock WHERE id=1')->fetchColumn();
         if($last>$now-$interval)return null;
-        $job=$this->one("SELECT * FROM pra_sender_jobs WHERE state='queued' AND expires>? ORDER BY CASE WHEN kind='critical' THEN 0 ELSE 1 END,expires,created,plan_id LIMIT 1",[$now]);
+        $job=$this->one("SELECT * FROM pra_sender_jobs WHERE state='queued' AND expires>? AND (reason<>? OR updated<=?) ORDER BY CASE WHEN kind='critical' THEN 0 ELSE 1 END,expires,created,plan_id LIMIT 1",[$now,self::CLUB_DEFER_REASON,$now-300]);
         if(!$job)return null;
         $r=$this->validSource($job,$now);if(!$r)return null;
         $job['matches']=$this->sourceMatches($r);$job['message']=$r['message'];$job['due']=(int)$r['due'];$job['run_updated']=(int)$r['run_updated'];return $job;
@@ -243,6 +244,12 @@ final class SenderStore
         if($kind==='digest')return array_values($matches);
         if($kind!=='critical')throw new InvalidArgumentException('Invalid delivery channel.');
         return array_values(array_filter($matches,fn($m)=>!$this->one('SELECT 1 FROM pra_critical_attempts WHERE record_key=? AND match_id=? AND attempted>?',[$key,(string)$m['matchId'],$now-86400])));
+    }
+    /** A pre-claim unknown club list consumes no SMTP slot and cannot
+     * head-of-line block other queued recipients. Keep original expiry. */
+    public function deferClubMembership(int $id,int $now):void
+    {
+        $this->cli();$this->db->prepare("UPDATE pra_sender_jobs SET reason=?,updated=? WHERE plan_id=? AND state='queued'")->execute([self::CLUB_DEFER_REASON,$now,$id]);
     }
     public function cancel(int $id,string $reason,int $now):void
     {
@@ -254,7 +261,7 @@ final class SenderStore
     {
         $this->cli();return $this->write(function()use($id,$matches,$now,$interval){
             $j=$this->one("SELECT * FROM pra_sender_jobs WHERE plan_id=? AND state='queued'",[$id]);
-            if(!$j||!($r=$this->validSource($j,$now))||!$matches||(int)$this->db->query('SELECT last_attempt FROM pra_sender_clock WHERE id=1')->fetchColumn()>$now-$interval)return false;
+            if(!$j||($j['reason']===self::CLUB_DEFER_REASON&&(int)$j['updated']>$now-300)||!($r=$this->validSource($j,$now))||!$matches||(int)$this->db->query('SELECT last_attempt FROM pra_sender_clock WHERE id=1')->fetchColumn()>$now-$interval)return false;
             $allowed=array_map('strval',array_column($this->sourceMatches($r),'matchId'));$ids=array_map('strval',array_column($matches,'matchId'));
             if(count($ids)!==count($matches)||count(array_unique($ids))!==count($ids)||array_diff($ids,$allowed)||count($this->removeRecent($j['record_key'],$matches,$now,$j['kind']))!==count($matches))return false;
             foreach($ids as $mid)$this->db->prepare('INSERT INTO pra_sender_matches(record_key,match_id,plan_id,attempted) VALUES(?,?,?,?) ON CONFLICT(record_key,match_id) DO UPDATE SET plan_id=excluded.plan_id,attempted=excluded.attempted')->execute([$j['record_key'],$mid,$id,$now]);

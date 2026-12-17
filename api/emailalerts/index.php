@@ -411,6 +411,15 @@ try{
         echo '</section>';
         }
         if($tab==='diagnostics'){
+            if(!$preview){
+                echo '<section><h2>Green club-membership cache</h2><p class="muted">72-hour refresh target. Existing Green player worker; missing or stale membership evidence is not treated as eligibility.</p>';
+                try{
+                    $coverage=\P2K\Green\PlayerClubMemberships::coverage(GreenConfig::core(),time());
+                    $members=(int)$coverage['members'];$fresh=(int)$coverage['fresh'];
+                    echo '<dl><dt>Current members</dt><dd>'.h($members).'</dd><dt>Fresh complete club lists</dt><dd>'.h($fresh).' / '.h($members).' ('.h($members?number_format(100*$fresh/$members,1):'0.0').'%)</dd><dt>Not yet acquired</dt><dd>'.h($coverage['missing']).'</dd><dt>Stale</dt><dd>'.h($coverage['stale']).'</dd><dt>Stable player identity pending</dt><dd>'.h($coverage['identity_pending']).'</dd><dt>Retry cooldown</dt><dd>'.h($coverage['retry_wait']).'</dd><dt>Oldest successful snapshot (UTC)</dt><dd>'.h($coverage['oldest_checked_at']?gmdate('Y-m-d H:i',(int)$coverage['oldest_checked_at']):'—').'</dd></dl>';
+                }catch(Throwable){echo '<p>Cache not available yet — waiting for Green schema convergence or acquisition.</p>';}
+                echo '</section>';
+            }
             echo '<section><h2>Technical diagnostics &amp; installation</h2><dl><dt>SMTP configuration</dt><dd>'.h($transportStatus).'</dd><dt>Automatic verification worker</dt><dd>'.($verificationWorker['enabled']?'Enabled':'Paused').'</dd><dt>Last automatic attempt (UTC)</dt><dd>'.h($verificationWorker['last_attempt']?gmdate('Y-m-d H:i:s',$verificationWorker['last_attempt']):'Never').'</dd><dt>Last attempt result</dt><dd>'.h(str_replace('_',' ',$verificationWorker['last_status'])).'</dd></dl><p>Private SMTP configuration is operator-provisioned outside the public web root. Never display credentials or regenerate an existing encryption key. Install cumulative candidates through Release Control: preview, then promote. The dedicated worker processes verification and recruitment when healthy; maintenance provides the conservative fallback.</p>';
             if($store&&!$preview){
                 PlanningAdmin::deliverySummary($sender,time());

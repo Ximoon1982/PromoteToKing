@@ -48,7 +48,7 @@ final class PlayerClubMemberships
             $q=$db->prepare('SELECT s.checked_at,c.club_slug FROM p2k_g_player_club_snapshots s JOIN p2k_g_players p ON p.chess_player_id=s.chess_player_id AND p.current_member=1 LEFT JOIN p2k_g_player_clubs c ON c.chess_player_id=s.chess_player_id WHERE s.chess_player_id=?');
             $q->execute([$id]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
             if(!$rows)return self::unknown();
-            $stamp=$rows[0]['checked_at'];$clubs=array_values(array_filter(array_column($rows,'club_slug'),'is_string'));
+            $stamp=$rows[0]['checked_at'];$clubs=array_values(array_filter(array_column($rows,'club_slug'),'is_string'));sort($clubs,SORT_STRING);
             $fresh=self::fresh($stamp,$now)&&in_array(strtolower($ownClub),$clubs,true);
             return ['fresh'=>$fresh,'checked_at'=>$stamp===null?null:(int)$stamp,'clubs'=>$fresh?$clubs:[]];
         }catch(PDOException){return self::unknown();}

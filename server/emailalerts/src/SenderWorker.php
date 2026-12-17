@@ -34,8 +34,9 @@ final class SenderWorker
     }
     /** Fresh Green data; strictly intersect the immutable reviewed plan.
      * No additional recipient or match can be admitted. */
-    public static function revalidate(Registry $registry,PDO $green,array $job,int $now,float $deadline):?array
+    public static function revalidate(Registry $registry,PDO $green,array $job,int $now,float $deadline,?bool &$clubDeferred=null):?array
     {
+        $clubDeferred=false;
         if(microtime(true)>=$deadline)return null;
         $row=$registry->own($job['record_key']);
         if(!$row||!$registry->sender()->recipientAllowed($job['kind'],$row['record_key'])||$row['status']!=='active'||!$row['configured']||!$row['email_set']||!$row['consent_version']||$row['revision']!==(int)$job['revision'])return [];
@@ -52,7 +53,7 @@ final class SenderWorker
         // Never cancel its whole receipt merely because club data is transiently
         // absent; never send unresolved matches. Normal expiry still applies.
         if(!$result['matches'])foreach($result['diagnostics'] as $d){
-            if(in_array($d['state'],['provisional','withheld'],true)&&in_array('Opposing club membership unverified',$d['reasons'],true))return null;
+            if(in_array($d['state'],['provisional','withheld'],true)&&in_array('Opposing club membership unverified',$d['reasons'],true)){$clubDeferred=true;return null;}
         }
         return array_values(array_filter($result['matches'],static fn($m)=>in_array((string)$m['matchId'],$ids,true)));
     }
@@ -68,8 +69,11 @@ final class SenderWorker
             if(!$cfg)return $result('smtp_unavailable');
             $now=time();$sender->refresh($now);$job=$sender->next($now,$fast?0:SenderStore::INTERVAL);
             if(!$job)return $result('paused_or_idle');
-            $matches=self::revalidate($registry,$green,$job,$now,$deadline);
-            if($matches===null)return $result('freshness_deferred');
+            $clubDeferred=false;$matches=self::revalidate($registry,$green,$job,$now,$deadline,$clubDeferred);
+            if($matches===null){
+                if($clubDeferred){$sender->deferClubMembership((int)$job['plan_id'],time());return $result('club_membership_deferred');}
+                return $result('freshness_deferred');
+            }
             $matches=$sender->removeRecent($job['record_key'],$matches,time(),$job['kind']);
             $id=(int)$job['plan_id'];
             if(!$matches){$sender->cancel($id,$job['kind']==='critical'?'No qualifying matches remain, or recently called':'No qualifying matches remain',time());return $result('no_current_matches');}

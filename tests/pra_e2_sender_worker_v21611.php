@@ -80,8 +80,16 @@ if($action==='seed'){
     mustS(SenderWorker::revalidate($s,$g,$j,$now,microtime(true)+5)===[],'newly joined opponent removed from live plan');
     $g->exec("DELETE FROM p2k_g_player_clubs WHERE chess_player_id='97178750' AND club_slug='fixture-opponent'");
     $g->prepare("UPDATE p2k_g_player_club_snapshots SET checked_at=? WHERE chess_player_id='97178750'")->execute([$now-259201]);
-    mustS(SenderWorker::revalidate($s,$g,$j,$now,microtime(true)+5)===null,'stale clubs defer before SMTP rather than authorize');
+    $clubDeferred=false;
+    mustS(SenderWorker::revalidate($s,$g,$j,$now,microtime(true)+5,$clubDeferred)===null&&$clubDeferred,'stale clubs defer before SMTP rather than authorize');
+    mustS(SenderWorker::maintenance($g,Registry::CLUB,microtime(true)+11)['status']==='club_membership_deferred','actual sender defers before claim');
+    mustS($d->next($now+1,0)===null&&$d->counts($now+1,null,'critical')['queued']===1,'pre-claim wait retains queued intent');
+    mustS(!$d->claim((int)$j['plan_id'],$j['matches'],$now+1,0),'deferred job cannot be claimed early');
+    mustS($s->capacity($root)->status($now+1,24)['recruitment']===0,'no SMTP reservation on unknown club data');
+    // Simulate the five-minute pre-claim retry deadline without sleeping.
+    privateDb($root)->prepare("UPDATE pra_sender_jobs SET updated=? WHERE plan_id=?")->execute([$now-301,$j['plan_id']]);
     fixtureClubSeed($g,$now);
+    mustS($d->next($now,0)!==null,'refreshed snapshot can be reconsidered');
     denyS(fn()=>$s->delivery()->stageRun($run,'admin',$now),'live run cannot be manually held');
     denyS(fn()=>$s->recruitmentAddress((int)$j['plan_id'],SenderStore::PILOT,(int)$j['revision'],$now),'address inaccessible before claim');
     mustS($d->page(1)['total']===1&&$s->delivery()->counts($now)['held']===2,'held and live ledgers independent');

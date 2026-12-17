@@ -83,6 +83,7 @@ try{
     $s->save('@pid:123',['frequency'=>'daily','critical'=>'1','category'=>'all','variants'=>['standard','chess960'],'all_times'=>true,'timezone'=>'Asia/Tokyo','consent'=>'1','email'=>'member@example.invalid','revision'=>'0'],'alpha');
     $private=new PDO('sqlite:'.Registry::privateRoot($tmp.'/web').'/registry/subscriptions.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
     $private->exec("UPDATE subscriptions SET status='active',consented_at='2026-12-01T00:00:00Z'");
+    must33(Registry::membershipRefreshPriorityIds($tmp.'/web')===['123'],'read-only active subscriber priority hints');
     $p=new Planner($s,$db);$l=$p->ledger();$id=$p->start('digest',[],'','scheduler',$now);
     $r=$p->step($id,$now,microtime(true)+5);
     $a=$l->digestAssessments(['@pid:123'])['@pid:123'];
