@@ -50,8 +50,8 @@ def main():
         index,n=re.subn(re.escape(asset)+rb'(?:\?v=[^\x22\x27\s<>]*)?',lambda m:asset+b'?v='+key.encode(),index)
         assert n==1,asset
     files["payload/index.html"]=index
-    assert ui.count(b\'data-key="last_activity">Last activity\')==1
-    ui=ui.replace(b\'data-key="last_activity">Last activity\',b\'data-key="last_activity">Last started P2K match\')
+    assert ui.count(b'data-key="last_activity">Last activity')==1
+    ui=ui.replace(b'data-key="last_activity">Last activity',b'data-key="last_activity">Last started P2K match')
     files["payload/ui-v2.html"]=ui
     find=files["payload/FindMatch.htm"]
     find,n=re.subn(rb"assets/js/pages/find-match\.js(?:\?v=[^\x22\x27\s<>]*)?",lambda m:b"assets/js/pages/find-match.js?v="+key.encode(),find)
