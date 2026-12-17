@@ -242,14 +242,14 @@ final class GreenWorker
         if($this->clubsLaneRan||!$this->timeLeft(18.0))return;
         $this->clubsLaneRan=true;$until=min($this->deadline-10.0,microtime(true)+8.0);
         $priority=[];
-        // Only the active CLI runtime can inspect the existing protected PRA
-        // registry; absence or access failure never blocks ordinary Green work.
-        if(PHP_SAPI==='cli'&&$this->repo->clubSlug==='promote-to-king'){
+        // Authorized HTTP cron and active CLI can read protected priority IDs.
+        // The active release identity check excludes candidate previews.
+        if($this->repo->clubSlug==='promote-to-king'){
             try{
                 $source=dirname(__DIR__,2).'/emailalerts/src/VerificationWorker.php';
                 if(is_file($source)){
                     require_once $source;
-                    $root=\P2K\EmailAlerts\VerificationWorker::publicRoot();
+                    $root=\P2K\EmailAlerts\VerificationWorker::activeReleaseRoot();
                     if($root)$priority=\P2K\EmailAlerts\Registry::membershipRefreshPriorityIds($root);
                 }
             }catch(\Throwable){}

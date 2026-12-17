@@ -4,6 +4,8 @@ namespace P2K\EmailAlerts;
 
 use PDO;
 use P2K\Green\GreenConfig;
+use P2K\Green\PlayerClubMemberships;
+use P2K\TeamPoints\OAuthSession;
 use P2K\TeamPoints\PublicReadDatabase;
 require_once __DIR__.'/MessageAssets.php';
 require_once __DIR__.'/MessageImages.php';
@@ -16,16 +18,31 @@ final class DigestSimulator
     {
         return array_replace(Registry::defaults(),['frequency'=>'daily','timezone'=>'UTC']);
     }
-    public static function generate(PDO $green,string $username,array $preferences,string $webRoot,?PDO $profiles=null,?int $now=null):array
+    public static function generate(PDO $green,string $username,array $preferences,string $webRoot,?PDO $profiles=null,?int $now=null,?callable $acquire=null):array
     {
         $now=$now??time();
         $result=Simulation::digestForMember($green,$username,$preferences,$now);
+        $acquisition='';
+        if($acquire!==null&&!$result['context']['clubMembershipFresh']){
+            $target=PlayerClubMemberships::target($green,$result['context']['username']);
+            if($target){
+                try{
+                    $stamp=time();
+                    $r=$acquire('https://api.chess.com/pub/player/'.rawurlencode($target['username_key']).'/clubs');
+                    $status=(int)($r['status']??0);
+                    $payload=is_array($r['json']??null)?$r['json']:null;
+                    PlayerClubMemberships::observe($green,$target,$status,$payload,Registry::CLUB,$stamp);
+                    $result=Simulation::digestForMember($green,$username,$preferences,time());
+                    $acquisition=$result['context']['clubMembershipFresh']?'Club memberships refreshed in Green.':'Club membership acquisition unsuccessful (HTTP '.$status.'); eligibility remains unresolved.';
+                }catch(\Throwable){$acquisition='Club membership refresh failed or is unavailable; eligibility remains unresolved.';}
+            }
+        }
         $message=null;
         if($result['matches']){
             $logos=MessageAssets::logos($result['matches'],$green,$profiles);
             $message=MessageImages::renderPreview($webRoot,$result['context']['preferences']['frequency'],$result['context']['username'],$result['matches'],'',$logos);
         }
-        return ['result'=>$result,'message'=>$message,'elapsed_at'=>$now];
+        return ['result'=>$result,'message'=>$message,'elapsed_at'=>$now,'acquisition'=>$acquisition];
     }
     public static function render(string $csrf,string $adminCsrf,string $webRoot,bool $preview,bool $post):void
     {
@@ -39,7 +56,10 @@ final class DigestSimulator
                 if(!in_array($p['frequency'],['daily','weekly'],true))throw new \InvalidArgumentException('Choose a daily or weekly digest preview.');
                 $green=GreenConfig::core();$profiles=null;
                 try{$profiles=PublicReadDatabase::core();}catch(\Throwable){}
-                $output=self::generate($green,$username,$p,$webRoot,$profiles);
+                $output=self::generate($green,$username,$p,$webRoot,$profiles,null,static function(string $url):array{
+                    $batch=OAuthSession::batchForAuthorizedRequest([['id'=>'pra-clubs','url'=>$url]],1);
+                    return $batch['results'][0]??[];
+                });
             }catch(\InvalidArgumentException $e){http_response_code(400);$error=$e->getMessage();}
             catch(\Throwable){http_response_code(503);$error='Current Green data is unavailable. Retry after synchronization.';}
         }
@@ -65,6 +85,7 @@ final class DigestSimulator
         if(!$output)return;
         $r=$output['result'];$ctx=$r['context'];$cnt=$r['counts'];
         echo '<section id="pra-simulator-result"><h2>Simulation result — '.\h($ctx['username']).'</h2><p class="muted">Generated '.\h(gmdate('Y-m-d H:i:s',$output['elapsed_at'])).' UTC · Daily rating '.\h($ctx['classical']?:'Unavailable').' · Chess960 '.\h($ctx['chess960']?:'Unavailable').'</p><p>'.\h($ctx['from']).' – '.\h($ctx['until']).'</p><p class="muted">Ratings checked: '.\h($ctx['ratingCheckedAt']).' · Club memberships: '.\h($ctx['clubMembershipFresh']?'Fresh':'Missing or stale').($ctx['clubMembershipCheckedAt']?' ('.\h(gmdate('Y-m-d H:i:s',$ctx['clubMembershipCheckedAt'])).' UTC)':'').'</p>';
+        if($output['acquisition']!=='')echo '<p class="notice">'.\h($output['acquisition']).'</p>';
         echo '<div class="stats pra-simulation-stats">';
         foreach(['total'=>'Matches assessed','qualifying'=>'Included in digest','excluded'=>'Excluded','provisional'=>'Awaiting verification','withheld'=>'Other unresolved','refresh_overdue'=>'Refresh overdue'] as $key=>$label)echo '<div><strong>'.\h($cnt[$key]).'</strong>'.\h($label).'</div>';
         echo '</div>';
@@ -76,7 +97,7 @@ final class DigestSimulator
             $html=str_replace(' href=',' data-preview-href=',$msg['html']);
             echo '<iframe class="pra-simulator-email" title="Simulated recruitment email" sandbox="" referrerpolicy="no-referrer" srcdoc="'.\h($html).'"></iframe>';
             echo '<details class="pra-diagnostics"><summary>Plain-text email</summary><pre class="pra-simulator-text">'.\h($msg['text']).'</pre></details>';
-        }else echo '<p class="notice"><strong>No email would be generated.</strong> No matches currently qualify under these filters and freshness rules.</p>';
+        }else echo '<p class="notice"><strong>No email would be generated.</strong> '.(!$ctx['clubMembershipFresh']?'Club memberships could not be verified; recommendations are withheld.':'No matches currently qualify under these filters and freshness rules.').'</p>';
         if($r['diagnostics']){
             echo '<details class="pra-diagnostics"><summary>Eligibility diagnostics ('.\h(count($r['diagnostics'])).' matches)</summary><div class="scroll"><table><thead><tr><th>Match</th><th>State</th><th>Reasons</th><th>Match verified</th></tr></thead><tbody>';
             foreach($r['diagnostics'] as $d)echo '<tr><td><a href="'.\h($d['url']).'">'.\h($d['name']).'</a></td><td>'.\h($d['state']).'</td><td>'.\h(implode(' · ',$d['reasons'])).'</td><td>'.\h($d['lastVerifiedAt']).'</td></tr>';

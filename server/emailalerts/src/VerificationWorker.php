@@ -14,6 +14,11 @@ final class VerificationWorker
     public static function publicRoot():?string
     {
         if(PHP_SAPI!=='cli')return null;
+        return self::activeReleaseRoot();
+    }
+    /** Read-only release identity check for the authorized HTTP Green cron. */
+    public static function activeReleaseRoot():?string
+    {
         $config=(string)getenv('P2K_TP_CONFIG');
         if(!str_ends_with($config,'/server/team-points/config/config.local.php')||!is_file($config))return null;
         $root=realpath(dirname($config,4));if(!$root)return null;

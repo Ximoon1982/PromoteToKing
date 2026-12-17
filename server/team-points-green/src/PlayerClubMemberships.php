@@ -98,7 +98,7 @@ final class PlayerClubMemberships
             $q=$db->prepare('SELECT username_key,current_member FROM p2k_g_players WHERE chess_player_id=?'.$lock);$q->execute([$id]);$current=$q->fetch(PDO::FETCH_ASSOC);
             if(!$current||!(int)$current['current_member']||$current['username_key']!==$player['username_key']){$db->rollBack();return false;}
             $q=$db->prepare('SELECT checked_at,failures FROM p2k_g_player_club_snapshots WHERE chess_player_id=?'.$lock);$q->execute([$id]);$old=$q->fetch(PDO::FETCH_ASSOC);
-            if($old&&$old['checked_at']!==null&&(int)$old['checked_at']>$now){$db->rollBack();return false;}
+            if($old&&$old['checked_at']!==null&&(int)$old['checked_at']>=$now){$db->rollBack();return false;}
             if(!$old)$db->prepare('INSERT INTO p2k_g_player_club_snapshots(chess_player_id) VALUES(?)')->execute([$id]);
             if($clubs===null){
                 $fail=min(8,(int)($old['failures']??0)+1);
@@ -115,6 +115,20 @@ final class PlayerClubMemberships
             }
             $db->commit();return $clubs!==null;
         }catch(\Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+    }
+    public static function target(PDO $db,string $username):?array
+    {
+        $q=$db->prepare("SELECT chess_player_id,username_key FROM p2k_g_players WHERE username_key=? AND current_member=1 AND chess_player_id IS NOT NULL AND COALESCE(account_status,'') NOT LIKE 'closed%'");
+        $q->execute([strtolower($username)]);return $q->fetch(PDO::FETCH_ASSOC)?:null;
+    }
+    public static function status(PDO $db,string $id,int $now):string
+    {
+        $s=self::forPlayer($db,$id,$now);
+        if($s['fresh'])return 'Fresh · '.gmdate('Y-m-d H:i',$s['checked_at']).' UTC';
+        $q=$db->prepare('SELECT failures,last_http_status,retry_after FROM p2k_g_player_club_snapshots WHERE chess_player_id=?');$q->execute([$id]);$r=$q->fetch(PDO::FETCH_ASSOC);
+        $label=$s['checked_at']?'Expired · '.gmdate('Y-m-d H:i',$s['checked_at']).' UTC':'Not yet acquired';
+        if($r&&(int)$r['failures']>0)$label.=' · last acquisition failed (HTTP '.(int)$r['last_http_status'].')'.((int)$r['retry_after']>$now?' · retry '.gmdate('Y-m-d H:i',(int)$r['retry_after']).' UTC':'');
+        return $label;
     }
     public static function coverage(PDO $db,int $now):array
     {

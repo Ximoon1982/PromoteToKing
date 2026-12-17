@@ -36,7 +36,7 @@
     const club = encodeURIComponent(String(window.P2K_SITE_CONFIG?.clubSlug || "promote-to-king").toLowerCase());
     if (path === `/pub/club/${club}` || path === `/pub/club/${club}/matches` || path === `/pub/club/${club}/members`) return true;
     return /^\/pub\/match\/\d+\/?$/.test(path)
-      || /^\/pub\/player\/[^/]+\/(matches|stats)\/?$/.test(path)
+      || /^\/pub\/player\/[^/]+\/(matches|stats|clubs)\/?$/.test(path)
       || /^\/pub\/player\/[^/]+\/games\/20\d{2}\/(0[1-9]|1[0-2])\/?$/.test(path)
       || /^\/pub\/player\/[^/]+\/?$/.test(path);
   }
@@ -102,7 +102,7 @@
       body, keepalive: body.length < 60000
     }).then(async response => {
       let payload = null; try { payload = await response.json(); } catch (_) { payload = null; }
-      if (!response.ok || payload?.ok !== true || payload?.deferred === true) throw Object.assign(new Error(`Observation delivery HTTP ${response.status}`), { deferred: payload?.deferred === true });
+      if (!response.ok || payload?.ok !== true || payload?.deferred === true) throw Object.assign(new Error(`Observation delivery HTTP ${response.status}`), { deferred: payload?.deferred === true, greenBusy: payload?.reason === "green_busy" });
       counters.observationsSent = (counters.observationsSent || 0) + batch.length;
       counters.observationsAccepted = (counters.observationsAccepted || 0) + Number(payload?.accepted || 0);
       counters.observationWorkQueued = (counters.observationWorkQueued || 0) + Number(payload?.queued || 0);
@@ -118,13 +118,14 @@
           }))
         }}));
       } catch (_) {}
-    }).catch(() => {
+    }).catch(error => {
       counters.observationDeliveryFailures = (counters.observationDeliveryFailures || 0) + batch.length;
       // One bounded retry is enough: the normal workers remain fully sufficient.
       batch.reverse().forEach(item => {
         const attempts = Number(item.deliveryAttempts || 0) + 1;
-        if (attempts <= 1) observationQueue.unshift({ ...item, deliveryAttempts: attempts });
+        if (attempts <= (error?.greenBusy ? 5 : 1)) observationQueue.unshift({ ...item, deliveryAttempts: attempts });
       });
+      if (error?.greenBusy && observationQueue.length && !observationTimer) observationTimer=window.setTimeout(flushObservations,10000);
     }).finally(() => {
       if (observationQueue.length && !observationTimer) observationTimer = window.setTimeout(flushObservations, 100);
     });

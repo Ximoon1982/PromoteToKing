@@ -525,8 +525,12 @@ SHELL
         $listing=$store->list($search,$page,10);
         $page=min($page,max(1,(int)ceil($listing['total']/10)));
         if($page!==$listing['page'])$listing=$store->list($search,$page,10);
-        echo '<form class="search" method="get" action="/emailalerts/"><input type="hidden" name="pra_admin" value="1"><input type="hidden" name="tab" value="subscribers"><label>Chess.com username <input name="q" value="'.h($search).'" maxlength="80"></label><button>Search</button></form><p>'.h($listing['total']).' matching subscribers</p><div class="scroll"><table><thead><tr><th>Username / player ID</th><th>Status</th><th>Preferences</th><th>Updated (UTC)</th></tr></thead><tbody>';
-        foreach($listing['rows'] as $row)echo '<tr><td><a href="'.h(adminUrl(['q'=>$search,'page'=>$page,'user'=>$row['record_key'],'history_page'=>null],'pra-subscription-history')).'">'.h($row['username']).'</a><br><small>'.h($row['player_id']??'Legacy — not yet bound').'</small></td><td>'.h(labelStatus($row['status'])).'</td><td>'.h($row['configured']?prefText($row['preferences']):'Not configured').'</td><td>'.h($row['updated_at']).'</td></tr>';
+        echo '<form class="search" method="get" action="/emailalerts/"><input type="hidden" name="pra_admin" value="1"><input type="hidden" name="tab" value="subscribers"><label>Chess.com username <input name="q" value="'.h($search).'" maxlength="80"></label><button>Search</button></form><p>'.h($listing['total']).' matching subscribers</p><div class="scroll"><table><thead><tr><th>Username / player ID</th><th>Status</th><th>Preferences</th><th>Club memberships</th><th>Updated (UTC)</th></tr></thead><tbody>';
+        $clubDb=null;if(!$preview)try{$clubDb=GreenConfig::core();}catch(Throwable){}
+        foreach($listing['rows'] as $row){
+            $clubStatus='Unavailable';if($clubDb&&$row['player_id']!==null)try{$clubStatus=\P2K\Green\PlayerClubMemberships::status($clubDb,(string)$row['player_id'],time());}catch(Throwable){}
+            echo '<tr><td><a href="'.h(adminUrl(['q'=>$search,'page'=>$page,'user'=>$row['record_key'],'history_page'=>null],'pra-subscription-history')).'">'.h($row['username']).'</a><br><small>'.h($row['player_id']??'Legacy — not yet bound').'</small></td><td>'.h(labelStatus($row['status'])).'</td><td>'.h($row['configured']?prefText($row['preferences']):'Not configured').'</td><td>'.h($clubStatus).'</td><td>'.h($row['updated_at']).'</td></tr>';
+        }
         echo '</tbody></table></div>';
         adminPager($listing,'page','Subscriber registry','pra-subscribers');
         echo '</section>';

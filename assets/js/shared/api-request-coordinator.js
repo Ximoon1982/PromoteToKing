@@ -120,7 +120,8 @@
           // and stale-if-error must not turn it into a completed verification.
           if (normalized.deferred === true) throw normalized;
           if (isTransient(normalized)) noteTransientFailure(normalized);
-          if (cachedEntry && isTransient(normalized) && age <= Number(policy.staleIfErrorFor || policy.usableFor || 0)) {
+          const analyzer404=options.allowMatch404Fallback===true && Number(normalized.status)===404 && /^https:\/\/api\.chess\.com\/pub\/match\/\d+\/?$/.test(normalizedUrl);
+          if (cachedEntry && (isTransient(normalized)||analyzer404) && age <= Number(policy.staleIfErrorFor || policy.usableFor || 0)) {
             counters.staleIfErrorFallbacks += 1;
             const warning = {
               url: normalizedUrl, category: normalized.category,

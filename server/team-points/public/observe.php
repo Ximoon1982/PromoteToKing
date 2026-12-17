@@ -22,6 +22,7 @@ try {
     // v2.10.6 Green cutover guard. Once browser ingest ownership is Green,
     // stale ACAMR/client-refresh tabs must not continue mutating Blue. The
     // Green Accelerator is the browser background writer in Green-primary.
+    $greenPrimary=false;
     try {
         $greenConfigPath=dirname(__DIR__,2).'/team-points-green/src/GreenConfig.php';
         if(is_file($greenConfigPath)){
@@ -30,7 +31,7 @@ try {
             $q=$gcore->prepare('SELECT client_ingest_target,migration_phase FROM p2k_g_state WHERE club_slug=? LIMIT 1');
             $q->execute([\P2K\Green\GreenConfig::clubSlug()]);$greenState=$q->fetch(PDO::FETCH_ASSOC)?:[];
             if((string)($greenState['client_ingest_target']??'')==='green'){
-                Http::json(['ok'=>true,'accepted'=>0,'updated'=>0,'queued'=>0,'disabled'=>true,'reason'=>'green_primary_uses_green_accelerator','migration_phase'=>(string)($greenState['migration_phase']??'green_primary')]);
+                $greenPrimary=true;
             }
         }
     } catch (Throwable $greenGuardFailure) {
@@ -46,6 +47,10 @@ try {
     $ip=(string)($_SERVER['REMOTE_ADDR']??'unknown');$rate=$limiter->consume($ip,300,60);
     if(!$rate['allowed'])Http::json(['ok'=>true,'accepted'=>0,'deferred'=>true,'reason'=>'rate_limited','retry_after_seconds'=>$rate['retry_after_seconds']]);
 
+    if($greenPrimary){
+        require_once dirname(__DIR__,2).'/team-points-green/src/AttestedObservations.php';
+        Http::json(\P2K\Green\AttestedObservations::ingest($gcore,$storage,$club,$observations));
+    }
     $claimStore=new AcamrClaimStore($storage);$claimStore->cleanup(25,25,86400,8);
     $verifyClaim=static fn(string $token,string $url,string $kind):array=>$claimStore->verify($token,$url,$kind);
 

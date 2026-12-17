@@ -175,15 +175,17 @@
         return window.CLUB_ANALYSIS_FAILURE_UI?.attach?.(statusText, failures, { title });
       }
 
+      const matchDetailProvenance=new Map();
       async function loadJSON(url, runId = null, signal = null, cacheProbe = false) {
         throwIfCancelled(runId);
         if (!window.P2K_API_CLIENT) throw new Error("P2K_API_CLIENT is not loaded.");
         try {
-          return await window.P2K_API_CLIENT.json(url, {
-            signal,
-            attempts: REQUEST_ATTEMPTS,
-            cacheProbe
-          });
+          const api=window.P2K_API_CLIENT;
+          if(/^https:\/\/api\.chess\.com\/pub\/match\/\d+\/?$/.test(url)&&typeof api.jsonDetailed==="function"){
+            const r=await api.jsonDetailed(url,{signal,attempts:REQUEST_ATTEMPTS,cacheProbe,allowMatch404Fallback:true});
+            matchDetailProvenance.set(url,r.cacheState||"UNKNOWN");return r.data;
+          }
+          return await api.json(url,{signal,attempts:REQUEST_ATTEMPTS,cacheProbe});
         } catch (error) {
           if (signal?.aborted || error?.category === "cancelled") throw new CancelledError();
           throw error;
@@ -515,6 +517,7 @@
           detail,
           error,
           detailState: detail ? "loaded" : error ? "failed" : "pending",
+          detailSource: detail ? (matchDetailProvenance.get(summary?.["@id"])||"UNKNOWN") : null,
           name: String(summary?.name || detail?.name || "Unnamed match").trim() || "Unnamed match",
           apiUrl: String(summary?.["@id"] || detail?.["@id"] || ""),
           webUrl: matchWebUrl(summary, detail),
@@ -2118,6 +2121,11 @@
           `;
         }
 
+        if(analysisState.phase!=="basic"){
+          const cached=allRecords.filter(r=>r.detailState==="loaded"&&["HIT","STALE","STALE_IF_ERROR"].includes(r.detailSource)).length;
+          const fallback=allRecords.filter(r=>r.detailSource==="STALE_IF_ERROR").length;
+          detailNote+=`<div class="p2k-detail-note">Detail coverage: ${loadedCount-cached} newly loaded or source unclassified · ${cached} cached (${fallback} after acquisition error) · ${failedCount} unavailable · ${pendingCount} pending.</div>`;
+        }
         const showBoardAverage =
           recentDetailsComplete || pausedWithRecentData;
         const averageBoardsDisplay = showBoardAverage
