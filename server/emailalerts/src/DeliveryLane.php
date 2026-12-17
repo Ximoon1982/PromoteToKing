@@ -76,12 +76,17 @@ final class DeliveryLane
                 if(!$cfg){$status='smtp_unavailable';break;}
                 $p=$capacity->profile($cfg,time());sodium_memzero($cfg['password']);$cfg=null;
                 $capacity->observe($p,time());$fast=$p['fast'];
-                $paced=!$fast&&!$registry->automaticDeliveryDue(time());
-                $limited=!$capacity->available(time(),$p['limit'],$fast);
-                if($paced||$limited){
-                    require_once __DIR__.'/SenderWorker.php';
-                    $waiting=VerificationWorker::pending(Registry::CLUB,$fast,true)||SenderWorker::pending(Registry::CLUB,$fast,true);
-                    if(!$sent)$status=$waiting?($paced?'rate_limited':'capacity_limited'):'idle';
+                // Retain the established shared G2 cooldown semantics.
+                if(!$fast&&!$registry->automaticDeliveryDue(time())){if(!$sent)$status='rate_limited';$healthy=true;break;}
+                if(!$capacity->available(time(),$p['limit'],$fast)){
+                    if(!$sent){
+                        $status='capacity_limited';
+                        if($fast){
+                            require_once __DIR__.'/SenderWorker.php';
+                            $waiting=VerificationWorker::pending(Registry::CLUB,true,true)||SenderWorker::pending(Registry::CLUB,true,true);
+                            if(!$waiting)$status='idle';
+                        }
+                    }
                     $healthy=true;break;
                 }
                 if(VerificationWorker::pending(Registry::CLUB,$fast))$next='verification';

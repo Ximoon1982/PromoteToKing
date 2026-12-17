@@ -252,7 +252,15 @@ if($action==='assert_g3_batch'){
     $p=$s->capacity($root)->performance($now,400);
     mustS($p['total']===7,'all seven SMTP reservations counted');
     $d->setMode('all','paused',[],'admin',$now);
-    echo "PASS G3 two real sequential TLS deliveries in one bounded tick\n";exit;
+    $cfg=\P2K\EmailAlerts\VerificationTransport::config($root);
+    $capacity=$s->capacity($root);
+    $capacity->configure($cfg,'2020-01-01',1,$now,'admin');
+    mustS(!$capacity->available($now,1,true),'fixture really has no capacity');
+    require_once $app.'/server/emailalerts/src/DeliveryLane.php';
+    $idle=\P2K\EmailAlerts\DeliveryLane::tick($root,static function(){throw new RuntimeException('Idle must not connect Green');},microtime(true)+15);
+    mustS($idle['status']==='idle'&&$idle['channel']==='none','no eligible work is idle under fast policy even when reservations are exhausted');
+    $capacity->configure($cfg,'2020-01-01',400,$now,'admin');sodium_memzero($cfg['password']);
+    echo "PASS G3 two real sequential TLS deliveries in one bounded tick; G3.6 idle diagnostic without Green or SMTP\n";exit;
 }
 if($action==='g3_scale'){
     $now=strtotime('next Monday 08:05:00 UTC');$stamp=gmdate('Y-m-d H:i:s',$now);
