@@ -8,7 +8,7 @@ function setup(PDO $db):void{
     if($db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){
         $sql=file_get_contents(dirname(__DIR__).'/server/team-points-green/sql/core-schema.sql');
         foreach(['p2k_g_players','p2k_g_recruitment_facts','p2k_g_matches','p2k_g_match_players'] as $name){
-            must(preg_match('/CREATE TABLE IF NOT EXISTS '.preg_quote($name,'/').' \([^;]+;/s',$sql,$m)===1,'actual schema '.$name);
+            must(preg_match('/CREATE TABLE IF NOT EXISTS '.preg_quote($name,'/').' \(.*?^\s*\) ENGINE=[^;]+;/ms',$sql,$m)===1,'actual schema '.$name);
             $db->exec(str_replace('CREATE TABLE IF NOT EXISTS','CREATE TEMPORARY TABLE',$m[0]));
         }
     }else{
