@@ -154,10 +154,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert st==200 and "Verified — configure notifications" in body and "Save subscription preferences" in body
         assert 'data-pra-result="success"' in body and "✓ Verified" in body
         assert req("beta",data={**data,"revision":"2","email":""},short=True)[0]==200
-        assert 'Status: <strong>Active' in req("beta",short=True)[1]
+        assert 'role="switch" aria-label="Recruitment notifications" aria-checked="true"' in req("beta",short=True)[1]
         assert req("beta",data={**data,"revision":"3","csrf":"wrong"},short=True)[0]==403
         assert req("beta",data={**data,"revision":"3"},origin="http://evil",short=True)[0]==403
-        assert "Status: <strong>Active" in req("beta")[1]
+        assert 'role="switch" aria-label="Recruitment notifications" aria-checked="true"' in req("beta")[1]
         # Stage a synthetic current, completed digest for the real active fixture.
         # Neither the planning preview nor the held queue can send anything.
         delivery_seed=r'''require $argv[1].'/server/emailalerts/src/Registry.php';
@@ -180,11 +180,11 @@ with tempfile.TemporaryDirectory() as tmp:
         code=link[-64:]
         st,body=req(query="?unsubscribe=1",green_down=True)
         assert st==200 and "Confirm unsubscribe" in body and code not in body
-        assert "Status: <strong>Active" in req("beta")[1]
+        assert 'role="switch" aria-label="Recruitment notifications" aria-checked="true"' in req("beta")[1]
         withdraw={"action":"unsubscribe_link","unsubscribe_code":code}
         assert req(query="?unsubscribe=1",data=withdraw,preview=True)[0]==403
         assert req(query="?unsubscribe=1",data=withdraw,origin="http://evil")[0]==403
-        assert "Status: <strong>Active" in req("beta")[1]
+        assert 'role="switch" aria-label="Recruitment notifications" aria-checked="true"' in req("beta")[1]
         st,body=req(query="?unsubscribe=1",data=withdraw,green_down=True)
         assert st==200 and "You have unsubscribed" in body and code not in body
         assert 'data-pra-result="success"' in body and "✓ Unsubscribed" in body

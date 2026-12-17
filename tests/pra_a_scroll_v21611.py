@@ -280,7 +280,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 route.continue_()
             member.route("**/emailalerts/",delay_save)
             member.get_by_role("button",name="Save subscription preferences").click(no_wait_after=True)
-            member.get_by_text("Status: Active",exact=True).wait_for()
+            member.locator('button[role="switch"][aria-checked="true"]').wait_for()
             member.unroute("**/emailalerts/",delay_save)
             assert len(requests)==1 and "action=save" in requests[0]
             saved=member.locator('button[data-pra-state="success"][value="save"]')
@@ -341,16 +341,38 @@ with tempfile.TemporaryDirectory() as tmp:
             assert member.locator('input[name="frequency"][value="custom"]').is_checked()
             assert member.locator("#praDigestHour").input_value()=="9"
             assert not member.locator('input[name="time_controls[]"][value="14"]').is_checked()
-            member.get_by_role("button",name="Pause notifications",exact=True).click()
-            member.get_by_text("Status: Paused",exact=True).wait_for()
+            member.locator('button[role="switch"][aria-checked="true"]').click()
+            member.locator('button[role="switch"][aria-checked="false"]').wait_for()
             assert member.locator('[data-pra-result=success]').is_visible()
-            member.get_by_role("button",name="Resume notifications",exact=True).click()
-            member.get_by_text("Status: Active",exact=True).wait_for()
+            assert member.locator('[data-pra-member-due]').count()==0
+            member.locator('button[role="switch"][aria-checked="false"]').click()
+            member.locator('button[role="switch"][aria-checked="true"]').wait_for()
             assert member.locator('#praTimezone').input_value()=="Asia/Tokyo" and member.locator('input[name="frequency"][value="custom"]').is_checked()
+            assert member.locator('[data-pra-member-due]').count()==1
+            assert "09:00 JST" in member.locator('[data-pra-member-due]').inner_text()
+            assert member.get_by_text("Status: Active",exact=True).count()==0
+            assert member.get_by_text("Your account is included in the currently enabled recruitment delivery scope.",exact=False).count()==0
+            headers={"X-Fixture-User":"admin","X-Fixture-Admin":"admin"}
+            values=[]
+            for zone in ("Europe/Luxembourg","America/Chicago"):
+                viewer=b.new_page(timezone_id=zone,extra_http_headers=headers)
+                viewer.goto(origin+"/emailalerts/?pra_admin=1&tab=digests")
+                viewer.wait_for_function("(zone)=>document.querySelector('[data-pra-viewer-zone]').textContent.includes(zone)",arg=zone)
+                row=viewer.locator('#pra-digest-schedule tr').filter(has_text="alpha")
+                t=row.locator('time[data-pra-viewer-time]')
+                assert t.count()==1
+                stamp=t.get_attribute("datetime")
+                actual=t.inner_text()
+                expected=t.evaluate("e=>new Intl.DateTimeFormat(undefined,{weekday:'short',year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZoneName:'short'}).format(new Date(e.dateTime))")
+                assert actual==expected
+                values.append((stamp,actual))
+                viewer.close()
+            assert values[0][0]==values[1][0] and values[0][1]!=values[1][1]
+            print("PASS G3.2 real toggle and member-local vs browser-local digest due instants")
             print("PASS G3.1 offset, country and seasonal abbreviation searches, custom schedule, selected controls and member pause/resume")
             member.goto(origin+"/api/emailalerts/?verify=1#verify="+alpha_token)
             member.get_by_text("This link cannot be used with the current account",exact=False).wait_for()
-            member.get_by_text("Status: Active",exact=True).wait_for()
+            member.locator('button[role="switch"][aria-checked="true"]').wait_for()
             member.close()
             # Anonymous GET/link scanning cannot confirm; explicit login carries the fragment in this tab only.
             guest=b.new_page()
@@ -381,7 +403,7 @@ with tempfile.TemporaryDirectory() as tmp:
             unsubscribe.wait_for_function("() => document.querySelector('#praUnsubscribeCode').value.length===64 && !location.hash")
             check=b.new_page(extra_http_headers={"X-Fixture-User":"alpha"})
             check.goto(origin+"/api/emailalerts/")
-            check.get_by_text("Status: Active",exact=True).wait_for()
+            check.locator('button[role="switch"][aria-checked="true"]').wait_for()
             check.close()
             unsubscribe.get_by_role("button",name="Confirm unsubscribe").click()
             unsubscribe.get_by_text("You have unsubscribed. Your stored email address has been removed.",exact=True).wait_for()
