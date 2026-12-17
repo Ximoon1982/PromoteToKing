@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import json, os, threading, time
+import json, os, threading, time, shutil
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 
@@ -41,7 +41,7 @@ def main():
       {"username":"Low","username_key":"low","rating":900}]}
     try:
       with sync_playwright() as p:
-        browser=p.chromium.launch(headless=True)
+        browser=p.chromium.launch(headless=True, executable_path=shutil.which('google-chrome') or shutil.which('chromium'))
         page=browser.new_page()
         page.add_init_script(init)
         page.route("**/assets/js/shared/**",lambda route: route.fulfill(status=200,content_type="application/javascript",body=""))
@@ -116,6 +116,29 @@ def main():
         assert not any("/player/broken/stats" in x["url"] or x["url"].endswith("/player/broken") for x in failed_calls)
         assert page.locator(".p2k-result-card.p2k-good .p2k-result-card-value").inner_text()=="2"
         assert page.locator(".p2k-result-card.p2k-bad .p2k-result-card-value").inner_text()=="1"
+        # A fresh complete Green pool eliminates all membership network requests.
+        pool_state["rows"]={**pool,"rows":[{**r,"opponent_membership":r["username_key"]=="opponent"} for r in pool["rows"]]}
+        page.reload(wait_until="networkidle")
+        page.wait_for_selector("#p2kSettingsPanel:not([hidden])")
+        page.evaluate("window.__failRoster=true;window.__p2kCalls=[]")
+        page.click("#p2kScanButton")
+        page.locator("#p2kStatusText",has_text="Scan complete").wait_for()
+        cached_calls=page.evaluate("window.__p2kCalls")
+        assert not any("/members" in x["url"] or x["url"].endswith("/clubs") for x in cached_calls)
+        assert not any("/player/opponent" in x["url"] for x in cached_calls)
+        assert page.locator(".p2k-result-card.p2k-good .p2k-result-card-value").inner_text()=="2"
+        # Partial cache: only unresolved preselected candidates use private-roster fallback.
+        pool_state["rows"]={**pool,"rows":[{**r,"opponent_membership":(r["username_key"]=="opponent" if r["username_key"] in ("opponent","eligible","eligible2") else None)} for r in pool["rows"]]}
+        page.reload(wait_until="networkidle")
+        page.wait_for_selector("#p2kSettingsPanel:not([hidden])")
+        page.evaluate("window.__failRoster=true;window.__p2kCalls=[]")
+        page.click("#p2kScanButton")
+        page.locator("#p2kStatusText",has_text="Scan complete").wait_for()
+        partial_calls=page.evaluate("window.__p2kCalls")
+        assert sum("/pub/club/rivals/members" in x["url"] for x in partial_calls)==1
+        assert {x["url"].split("/")[-2] for x in partial_calls if x["url"].endswith("/clubs")}=={"offline","timeout","broken"}
+        assert page.locator(".p2k-result-card.p2k-good .p2k-result-card-value").inner_text()=="2"
+        print("PASS G3.3 actual recruitment browser: full-cache zero club requests, mixed-cache only unresolved fallback")
         browser.close()
     finally:
       server.shutdown()

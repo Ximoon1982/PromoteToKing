@@ -21,6 +21,7 @@ try{
          $db->prepare("INSERT INTO p2k_g_player_aliases VALUES(?,?,'2020-01-01 00:00:00')")->execute([$id,$name]);
      }
  }
+ fixtureClubSeed($db,$now);
  // Test-only verified statuses; there is deliberately NO application method
  // to activate an unverified recipient in PRA-C.
  $private=new PDO('sqlite:'.Registry::privateRoot($tmp.'/web').'/registry/subscriptions.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);

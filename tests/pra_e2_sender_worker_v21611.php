@@ -6,6 +6,7 @@ use P2K\Green\RegistrationRoster;
 $root=$argv[1];$action=$argv[2];$runtime=$root.'/runtime';$app=$runtime.'/release-control/runtime-trees/fixture/app';
 require $app.'/server/team-points/src/Repository.php';
 require $app.'/server/emailalerts/src/SenderWorker.php';
+require_once __DIR__.'/fixtures/green_club_membership_fixture.php';
 putenv('P2K_TP_CONFIG='.$root.'/server/team-points/config/config.local.php');
 function mustS(bool $ok,string $why):void{if(!$ok)throw new RuntimeException('FAIL sender '.$why);}
 function denyS(callable $fn,string $why):void{try{$fn();}catch(InvalidArgumentException|RuntimeException){return;}throw new RuntimeException('FAIL sender '.$why);}
@@ -58,7 +59,7 @@ if($action==='seed'){
         $q=$g->prepare('SELECT username_key,is_p2k,start_rating FROM p2k_g_match_players WHERE match_id=?');$q->execute([$mid]);
         $g->prepare('UPDATE p2k_g_matches SET registration_roster_hash=? WHERE match_id=?')->execute([RegistrationRoster::signature($q->fetchAll(PDO::FETCH_ASSOC)),$mid]);
     }
-    $now=time();$zone='UTC';
+    $now=time();fixtureClubSeed($g,$now-30);$zone='UTC';
     foreach(['UTC','Pacific/Kiritimati','Pacific/Honolulu'] as $z)if((int)(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone($z))->format('G')>=8){$zone=$z;break;}
     $p=['frequency'=>'daily','critical'=>'1','category'=>'all','variants'=>['standard'],'all_times'=>true,'timezone'=>$zone,'consent'=>'1','email'=>'member@example.invalid','revision'=>'0'];
     foreach([['97178750','ximoon'],['102','other']] as [$id,$name]){
@@ -74,6 +75,13 @@ if($action==='seed'){
     $d->refresh($now);mustS($d->page(1)['total']===0,'no old held jobs after enable');
     $run=campaign($s,$g,['900','901'],$now,true);
     $j=currentJob($s,$now);mustS((int)$j['run_id']===$run&&count($j['matches'])===2,'live plan not suppressed by abandoned held planning');
+    // A changed opposing club membership must be honored before transport.
+    $g->exec("INSERT INTO p2k_g_player_clubs VALUES('97178750','fixture-opponent')");
+    mustS(SenderWorker::revalidate($s,$g,$j,$now,microtime(true)+5)===[],'newly joined opponent removed from live plan');
+    $g->exec("DELETE FROM p2k_g_player_clubs WHERE chess_player_id='97178750' AND club_slug='fixture-opponent'");
+    $g->prepare("UPDATE p2k_g_player_club_snapshots SET checked_at=? WHERE chess_player_id='97178750'")->execute([$now-259201]);
+    mustS(SenderWorker::revalidate($s,$g,$j,$now,microtime(true)+5)===null,'stale clubs defer before SMTP rather than authorize');
+    fixtureClubSeed($g,$now);
     denyS(fn()=>$s->delivery()->stageRun($run,'admin',$now),'live run cannot be manually held');
     denyS(fn()=>$s->recruitmentAddress((int)$j['plan_id'],SenderStore::PILOT,(int)$j['revision'],$now),'address inaccessible before claim');
     mustS($d->page(1)['total']===1&&$s->delivery()->counts($now)['held']===2,'held and live ledgers independent');
@@ -177,6 +185,7 @@ if($action==='seed_production'){
     mustS($d->controls()['digest']['mode']==='paused','independent digest mode');
     mustS((int)privateDb($root)->query("SELECT enabled FROM pra_sender_controls WHERE kind='critical'")->fetchColumn()===0,'old E2 sender cannot accidentally transmit broader scope on rollback');
     $g->exec("INSERT INTO p2k_g_players VALUES('103','pending',1,'basic',1750,1750,datetime('now')); INSERT INTO p2k_g_player_aliases VALUES('103','pending','2020-01-01 00:00:00')");
+    fixtureClubSeed($g,$now);
     $s->save('@pid:103',['frequency'=>'critical','critical'=>'1','category'=>'all','variants'=>['standard'],'all_times'=>true,'timezone'=>'UTC','consent'=>'1','email'=>'pending@example.invalid','revision'=>'0'],'pending');
     $prod=campaign($s,$g,['901'],$now,true);
     $d->refresh($now);
@@ -241,6 +250,7 @@ if($action==='g3_scale'){
         $s->save($key,['frequency'=>$i%2?'weekly':'daily','critical'=>'1','category'=>'all','variants'=>['standard'],'all_times'=>true,'timezone'=>'UTC','consent'=>'1','email'=>$name.'@example.invalid','revision'=>'0'],$name);
         if($i%10!==0){$s->requestVerification($key,$now-60);$j=$s->claimVerification($key,$now-59);$s->finishVerification($key,$j['attempt'],true,$now-58);$s->confirmVerification($key,$j['token'],$now-57);}
     }
+    fixtureClubSeed($g,$now);
     // Mix custom local schedules into the existing 1200-member regression, retaining all original gates.
     $private=privateDb($root);
     $private->exec("UPDATE subscriptions SET preferences=json_set(preferences,'$.frequency','custom','$.digest_days',json('[1,3,5]'),'$.digest_hour',8) WHERE CAST(player_id AS INTEGER) BETWEEN 2000 AND 3196 AND CAST(player_id AS INTEGER)%3=0");

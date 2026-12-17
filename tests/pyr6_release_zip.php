@@ -38,6 +38,11 @@ try{
  if(str_starts_with((string)($meta['build_id']??''),'p2k-pra-g3-feedback-'))must(is_file($runtime.'/release-control/previews/'.$id.'/app/assets/js/pages/emailalerts-feedback.js'),'Public feedback script missing');
  if(str_contains((string)($meta['build_id']??''),'g3-1'))must(is_file($runtime.'/release-control/previews/'.$id.'/app/server/emailalerts/src/Performance.php'),'Historical performance missing');
  if(str_contains((string)($meta['build_id']??''),'g3-2'))must(is_file($runtime.'/release-control/previews/'.$id.'/app/assets/js/pages/emailalerts-feedback.js')&&is_file($runtime.'/release-control/previews/'.$id.'/app/server/emailalerts/src/Performance.php'),'G3.2 inherited member feedback/telemetry missing');
+ if(str_contains((string)($meta['build_id']??''),'g3-3')){
+     foreach(['server/team-points-green/src/PlayerClubMemberships.php','server/team-points-green/src/GreenWorker.php','server/team-points/public/player-clubs.php','server/team-points/public/recruitment-pool.php','assets/js/pages/recruit-match.js','RecruitMatch.html'] as $path){
+         must(hash_file('sha256',$runtime.'/release-control/previews/'.$id.'/app/'.$path)===hash_file('sha256',dirname(__DIR__).'/'.$path),'Green club membership preview bytes differ: '.$path);
+     }
+ }
  // A GitHub-style outer ZIP containing the actual installer must be rejected.
  $outer=$tmp.'/outer.zip';$z=new ZipArchive();must($z->open($outer,ZipArchive::CREATE|ZipArchive::OVERWRITE)===true,'Outer test creation failed');$z->addFile($archive,basename($archive));$z->close();$rejected=false;
  try{$installer->installZipPath($outer,'qualification');}catch(RuntimeException $e){$rejected=str_contains($e->getMessage(),'exactly one package root');}

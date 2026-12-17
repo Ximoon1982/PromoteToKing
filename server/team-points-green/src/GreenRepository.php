@@ -40,6 +40,8 @@ final class GreenRepository
     ];
     private const RUNTIME_SCHEMA_INDEXES = [
         'p2k_g_matches'=>['idx_g_match_current','idx_g_match_eligibility','idx_g_match_discovered','idx_g_match_rating_cap'],
+        'p2k_g_player_club_snapshots'=>['idx_g_club_snapshot_due'],
+        'p2k_g_player_clubs'=>['idx_g_club_players'],
     ];
 
     public function __construct(PDO $core, PDO $analytics, string $clubSlug)
@@ -163,6 +165,8 @@ final class GreenRepository
     {
         $this->core->exec("CREATE TABLE IF NOT EXISTS p2k_g_player_club_snapshots (\n  chess_player_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,\n  checked_at BIGINT UNSIGNED NULL,\n  retry_after BIGINT UNSIGNED NOT NULL DEFAULT 0,\n  failures INT UNSIGNED NOT NULL DEFAULT 0,\n  last_http_status SMALLINT UNSIGNED NOT NULL DEFAULT 0,\n  KEY idx_g_club_snapshot_due (retry_after,checked_at)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         $this->core->exec("CREATE TABLE IF NOT EXISTS p2k_g_player_clubs (\n  chess_player_id BIGINT UNSIGNED NOT NULL,\n  club_slug VARCHAR(160) NOT NULL,\n  PRIMARY KEY(chess_player_id,club_slug),\n  KEY idx_g_club_players (club_slug,chess_player_id)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        if(!$this->indexExists('p2k_g_player_club_snapshots','idx_g_club_snapshot_due'))$this->core->exec('ALTER TABLE p2k_g_player_club_snapshots ADD INDEX idx_g_club_snapshot_due(retry_after,checked_at)');
+        if(!$this->indexExists('p2k_g_player_clubs','idx_g_club_players'))$this->core->exec('ALTER TABLE p2k_g_player_clubs ADD INDEX idx_g_club_players(club_slug,chess_player_id)');
         if(!$this->columnExists('p2k_g_players','title'))$this->core->exec("ALTER TABLE p2k_g_players ADD COLUMN title VARCHAR(8) NULL AFTER account_status");
         if(!$this->columnExists('p2k_g_players','title_checked_at'))$this->core->exec("ALTER TABLE p2k_g_players ADD COLUMN title_checked_at DATETIME NULL AFTER title");
         $columns=[

@@ -120,7 +120,7 @@ with tempfile.TemporaryDirectory() as d:
     for name in ('Registry.php','Identity.php','VerificationTransport.php','VerificationWorker.php','SmtpCapacity.php','Performance.php','DeliveryLane.php','SenderWorker.php','SenderStore.php','Planner.php','PlanningStore.php','DeliveryStore.php','Simulation.php','MemberReason.php','MessageRenderer.php','MessageAssets.php','MessageImages.php'):
         rel=Path('server/emailalerts/src')/name
         dst=app2/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
-    for rel in ('server/widgets/src/RecruitmentNeed.php','server/widgets/src/RecruitmentRadarGreenReadService.php','server/team-points-green/src/RegistrationRoster.php','server/team-points/src/Repository.php'):
+    for rel in ('server/widgets/src/RecruitmentNeed.php','server/widgets/src/RecruitmentRadarGreenReadService.php','server/team-points-green/src/RegistrationRoster.php','server/team-points-green/src/PlayerClubMemberships.php','server/team-points/src/Repository.php'):
         dst=app2/rel;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/rel,dst)
     (control2/'state.json').write_text(json.dumps({'mode':'slots','public_release':'fixture'}))
     conf2=physical2/'server/team-points/config/config.local.php';conf2.parent.mkdir(parents=True)

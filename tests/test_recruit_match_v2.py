@@ -25,7 +25,8 @@ def test_recruitment_v2_does_not_scan_live_before_db_filter():
     scan = js[js.index("async function scan") :]
     assert scan.index("C.preselect") < scan.index("processPriority")
     assert "pub/club/${encodeURIComponent(opponentSlug)}/members" in scan
-    assert "fallbackOpponentMembership(localPre,opponentSlug,ctl.signal)" in scan
+    assert "fallbackOpponentMembership(remaining,opponentSlug,ctl.signal)" in scan
+    assert "opponent_membership===false" in scan and "opponent_membership===true" in scan
     assert "pub/player/${encodeURIComponent(row.username)}" in js
 
 def test_recruitment_pool_remains_current_member_db_source():

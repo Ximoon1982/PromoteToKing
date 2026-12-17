@@ -15,6 +15,7 @@ try{
     $db->prepare('UPDATE p2k_g_matches SET last_verified_at=?')->execute([$stamp]);
     $db->prepare("INSERT INTO p2k_g_players VALUES(?,?,?,1,'basic',0,0,?)")->execute(['124','unrated','unrated',$stamp]);
     $db->prepare("INSERT INTO p2k_g_player_aliases VALUES(?,?,'2020-01-01 00:00:00')")->execute(['124','unrated']);
+    fixtureClubSeed($db,$now);
     $s=Registry::initialize($tmp.'/web');$s->setEnrollment(true,'admin');
     $prefs=['frequency'=>'custom','digest_days'=>['1','3','5'],'digest_hour'=>'9','category'=>'all','critical'=>'1','variants'=>['standard','chess960'],'all_times'=>true,'timezone'=>'Europe/Paris','consent'=>'1','email'=>'sample@example.invalid','revision'=>'0'];
     foreach([['digest_days'=>[]],['digest_days'=>['8']],['digest_hour'=>'24'],['digest_hour'=>'9.5']] as $invalid)deny31(fn()=>Registry::preferences(array_replace($prefs,$invalid)));

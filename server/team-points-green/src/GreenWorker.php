@@ -254,13 +254,16 @@ final class GreenWorker
                 }
             }catch(\Throwable){}
         }
-        for($i=0;$i<4&&microtime(true)+3.8<$until;$i++){
-            $p=PlayerClubMemberships::nextDue($this->repo->core,time(),$priority);if(!$p)break;
-            $r=$this->request('player_clubs','https://api.chess.com/pub/player/'.rawurlencode((string)$p['username']).'/clubs',3);
-            $ok=PlayerClubMemberships::observe($this->repo->core,$p,(int)$r['status'],is_array($r['json'])?$r['json']:null,$this->repo->clubSlug,time());
-            $this->inc($ok?'player_clubs_updated':'player_clubs_deferred');
-            if(!$ok&&((int)$r['status']===429||(int)$r['status']>=500||(int)$r['status']===0))break;
-        }
+        $reserve=3.15+max(.25,(int)($this->config['app']['request_spacing_ms']??650)/1000);
+        try{
+            for($i=0;$i<4&&microtime(true)+$reserve<$until;$i++){
+                $p=PlayerClubMemberships::nextDue($this->repo->core,time(),$priority);if(!$p)break;
+                $r=$this->request('player_clubs','https://api.chess.com/pub/player/'.rawurlencode((string)$p['username']).'/clubs',3);
+                $ok=PlayerClubMemberships::observe($this->repo->core,$p,(int)$r['status'],is_array($r['json'])?$r['json']:null,$this->repo->clubSlug,time());
+                $this->inc($ok?'player_clubs_updated':'player_clubs_deferred');
+                if(!$ok&&((int)$r['status']===429||(int)$r['status']>=500||(int)$r['status']===0))break;
+            }
+        }catch(\Throwable $error){$this->inc('player_clubs_lane_errors');error_log('Green membership lane deferred: '.substr($error->getMessage(),0,200));}
     }
 
     private function runQuick(array $state): void

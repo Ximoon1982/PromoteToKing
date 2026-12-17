@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require dirname(__DIR__).'/server/emailalerts/src/Registry.php';
+require_once __DIR__.'/fixtures/green_club_membership_fixture.php';
 require dirname(__DIR__).'/server/emailalerts/src/Identity.php';
 require dirname(__DIR__).'/server/emailalerts/src/Simulation.php';
 require dirname(__DIR__).'/server/team-points-green/src/GreenRepository.php';
@@ -60,6 +61,7 @@ CREATE TABLE p2k_g_match_players(match_id INT,username_key TEXT,is_p2k INT,start
 ALTER TABLE p2k_g_matches ADD COLUMN registration_roster_hash TEXT;");
 $stamp=gmdate('Y-m-d H:i:s',$now);
 $db->prepare("INSERT INTO p2k_g_players VALUES('123','alpha','Alpha',1,'basic',1750,1800,?)")->execute([$stamp]);
+fixtureClubSeed($db,$now);
 $db->exec("INSERT INTO p2k_g_player_aliases VALUES('123','alpha','2020-01-01 00:00:00'),('123','oldalpha','2020-01-01 00:00:00')");
 $db->prepare("INSERT INTO p2k_g_state VALUES('promote-to-king',?,1,1200)")->execute([$stamp]);
 // Attest the complete synthetic upstream roster just as a successful Green acquisition does.
@@ -68,7 +70,7 @@ $attest=static function(int $id)use($db):void{
  $db->prepare('UPDATE p2k_g_matches SET registration_roster_hash=? WHERE match_id=?')->execute([\P2K\Green\RegistrationRoster::signature($q->fetchAll(PDO::FETCH_ASSOC)),$id]);
 };
 $put=static function(int $id,array $over=[],array $ours=[['p1',1400]],array $other=[['q1',1600],['q2',1500]])use($db,$now,$stamp,$attest){
- $v=array_replace(['match_id'=>$id,'web_url'=>'https://www.chess.com/club/matches/'.$id,'name'=>'TCMAC fixture '.$id,'opponent_name'=>'Opponent '.$id,'opponent_url'=>'','start_epoch'=>$now+3600+$id,
+ $v=array_replace(['match_id'=>$id,'web_url'=>'https://www.chess.com/club/matches/'.$id,'name'=>'TCMAC fixture '.$id,'opponent_name'=>'Opponent '.$id,'opponent_url'=>'https://www.chess.com/club/opponent-'.$id,'start_epoch'=>$now+3600+$id,
  'rules'=>'chess','time_control'=>'1/259200','max_rating'=>null,'max_rating_state'=>'open','last_verified_at'=>$stamp,'board_count'=>2,'min_rating'=>0,'min_team_players'=>0,'max_team_players'=>0,
  'registration_locked'=>0,'club_verified'=>1,'verified_club_slug'=>'promote-to-king','is_void'=>0,'time_class'=>'daily','index_time_class'=>'daily','status'=>'registered','index_bucket'=>'registered'],$over);
  $db->prepare('INSERT INTO p2k_g_matches('.implode(',',array_keys($v)).') VALUES('.implode(',',array_fill(0,count($v),'?')).')')->execute(array_values($v));
