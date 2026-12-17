@@ -6,6 +6,8 @@ use PDO;
 require_once __DIR__.'/RecruitmentNeed.php';
 require_once dirname(__DIR__,2).'/team-points-green/src/RegistrationRoster.php';
 use P2K\Green\RegistrationRoster;
+require_once dirname(__DIR__,2).'/team-points-green/src/PlayerClubMemberships.php';
+use P2K\Green\PlayerClubMemberships;
 
 /**
  * DB-only Recruitment Radar. Green's existing CRON owns ALL Chess.com traffic.
@@ -93,10 +95,24 @@ final class RecruitmentRadarGreenReadService
         $username=self::username($username);
         $now=$now??time();
         $result=self::assemble($core,$club,self::rows($core,$club,$now,$now+86400*self::MAX_WINDOW_DAYS),$username);
+        return self::personalize($core,$club,$username,$now,$result);
+    }
+
+    private static function personalize(PDO $core,string $club,string $username,int $now,array $result):array
+    {
         $player=$username!==''?self::player($core,$username):null;
+        $membership=$username!==''?PlayerClubMemberships::forUsername($core,$username,$now,$club):null;
         $byId=[];foreach($result['matches'] as $m)$byId[(string)$m['matchId']]=$m;
         foreach($result['details'] as &$d){
             $d['recruitmentNeed']=RecruitmentNeed::forPlayer($byId[(string)$d['matchId']],$d,$player,$now);
+            if($membership!==null){
+                $opponent=PlayerClubMemberships::opponent($membership,$d['opponentSlug']);
+                if($opponent!==false){
+                    $reason=$opponent===true?'Member of opposing club':'Opposing club membership unverified';
+                    $d['recruitmentNeed']=array_replace($d['recruitmentNeed'],['eligible'=>false,'priority'=>false,'verified'=>false,'reason'=>$reason,'reasonCode'=>$opponent===true?'opponent_membership':'opponent_membership_unknown']);
+                    $d['verified']=false;$d['reason']=$reason;
+                }
+            }
         }
         unset($d);
         return $result;
@@ -115,10 +131,9 @@ final class RecruitmentRadarGreenReadService
         $ids=array_values(array_unique(array_filter(array_map('intval',$ids),static fn(int $n):bool=>$n>0)));
         if(count($ids)>self::LEGACY_BATCH_MAX)throw new \InvalidArgumentException('Too many matches in one batch.');
         $now=$now??time();
-        return ['ok'=>true,'rows'=>self::assemble(
-            $core,$club,self::rows($core,$club,$now,$now+86400*self::MAX_WINDOW_DAYS,$ids),
-            self::username($username)
-        )['details']];
+        $username=self::username($username);
+        $result=self::assemble($core,$club,self::rows($core,$club,$now,$now+86400*self::MAX_WINDOW_DAYS,$ids),$username);
+        return ['ok'=>true,'rows'=>self::personalize($core,$club,$username,$now,$result)['details']];
     }
 
     private static function assemble(PDO $core,string $club,array $records,string $username,bool $private=false):array
@@ -142,7 +157,7 @@ final class RecruitmentRadarGreenReadService
             if($private)$matches[count($matches)-1]['opponentUrl']=(string)($m['opponent_url']??'');
             $maxState=strtolower((string)($m['max_rating_state']??'unknown'));
             $details[$id]=[
-                'matchId'=>$id,'verified'=>($m['last_verified_at']??null)!==null,
+                'matchId'=>$id,'opponentSlug'=>PlayerClubMemberships::slug($m['opponent_url']??null),'verified'=>($m['last_verified_at']??null)!==null,
                 'rules'=>(string)($m['rules']??''),
                 'timeControl'=>(string)($m['time_control']??''),
                 'minRating'=>$m['min_rating']===null?0:(int)$m['min_rating'],

@@ -1390,7 +1390,15 @@
           setStatus(`Loading club memberships for ${username}...`);
           const profileUrl = `https://api.chess.com/pub/player/${encodeURIComponent(usernameKey)}`;
           const clubsUrl = `${profileUrl}/clubs`;
-          const clubsResponse = await loadJSON(clubsUrl, run.controller.signal, { networkOnly: true });
+          let clubsResponse = null;
+          if (!options.refreshMembership) {
+            try {
+              const res = await fetch("server/team-points/public/player-clubs.php?username="+encodeURIComponent(usernameKey),{signal:run.controller.signal,credentials:"same-origin",cache:"no-store"});
+              const cached = await res.json();
+              if(res.ok&&cached?.fresh===true&&Array.isArray(cached.clubs)) clubsResponse=cached;
+            } catch (error) { if(run.controller.signal.aborted)throw error; }
+          }
+          if(!clubsResponse)clubsResponse=await loadJSON(clubsUrl,run.controller.signal,{networkOnly:true});
           if (!Array.isArray(clubsResponse?.clubs)) throw new Error("Incomplete player club membership response.");
           const playerClubMemberships = buildPlayerClubMembershipSet(clubsResponse);
           const promoteToKingClubId = normalizeClubReference(
@@ -1746,9 +1754,9 @@
         matchSearchInput.focus();
       });
 
-      searchButton.addEventListener("click", () => { void searchMatches(); });
+      searchButton.addEventListener("click", () => { void searchMatches({refreshMembership: processedCache?.usernameKey===normalizeUsername(usernameInput.value.trim())}); });
       usernameInput.addEventListener("keydown", event => {
-        if (event.key === "Enter") void searchMatches();
+        if (event.key === "Enter") void searchMatches({refreshMembership: processedCache?.usernameKey===normalizeUsername(usernameInput.value.trim())});
       });
       document.querySelectorAll(
         'input[name="p2kMatchType"], input[name="p2kRegistrationStatus"], input[name="p2kRecommendationFilter"], input[name="p2kSortMode"]'
@@ -1757,7 +1765,7 @@
       window.P2K_ANALYSIS_COORDINATOR?.register?.("find", {
         isBusy: () => Boolean(activeSearch),
         canRefresh: () => Boolean(processedCache?.usernameKey && usernameInput.value.trim()),
-        refresh: ({ synchronized = false } = {}) => searchMatches({ synchronized })
+        refresh: ({ synchronized = false } = {}) => searchMatches({ synchronized, refreshMembership: !synchronized })
       });
       function reportHeight() {
         if (window.parent === window) return;

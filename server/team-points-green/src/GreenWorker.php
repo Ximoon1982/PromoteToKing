@@ -17,11 +17,12 @@ final class GreenHttp
         $this->timeoutSeconds=max(4,min(18,$timeoutSeconds));
     }
 
-    public function get(string $url): array
+    public function get(string $url,?int $timeoutOverride=null): array
     {
         $now=microtime(true);$wait=($this->spacingMs/1000)-($now-$this->lastAt);if($wait>0)usleep((int)round($wait*1_000_000));
+        $timeout=$timeoutOverride===null?$this->timeoutSeconds:max(1,min($this->timeoutSeconds,$timeoutOverride));
         $ch=curl_init($url);if($ch===false)throw new RuntimeException('Unable to initialize cURL.');
-        curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>true,CURLOPT_CONNECTTIMEOUT=>min(6,$this->timeoutSeconds),CURLOPT_TIMEOUT=>$this->timeoutSeconds,CURLOPT_HTTPHEADER=>['Accept: application/json','User-Agent: PromoteToKing/2.10.4 GreenMigration (+https://www.promotetoking.org/)']]);
+        curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>true,CURLOPT_CONNECTTIMEOUT=>min(6,$timeout),CURLOPT_TIMEOUT=>$timeout,CURLOPT_HTTPHEADER=>['Accept: application/json','User-Agent: PromoteToKing/2.10.4 GreenMigration (+https://www.promotetoking.org/)']]);
         $body=curl_exec($ch);$err=curl_error($ch);$status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);curl_close($ch);$this->lastAt=microtime(true);
         if($body===false)return ['status'=>$status?:0,'json'=>null,'body'=>'','error'=>$err?:'network'];
         $json=null;try{$decoded=json_decode((string)$body,true,512,JSON_THROW_ON_ERROR);if(is_array($decoded))$json=$decoded;}catch(\Throwable $ignored){}
@@ -63,9 +64,9 @@ final class GreenWorker
     private function inc(string $key,int $n=1): void {$this->achieved[$key]=(int)($this->achieved[$key]??0)+$n;}
     private function outcome(int $status,string $error=''): string { if($error!=='')return 'network';if($status===200)return '200';if($status===304)return '304';if($status===404)return '404';if($status===410)return '410';if($status===429)return '429';if($status>=500)return '5xx';return 'other'; }
 
-    private function request(string $type,string $url): array
+    private function request(string $type,string $url,?int $timeout=null): array
     {
-        $r=$this->http->get($url);$this->requestCount++;$metricSource=(string)($this->context['metric_source']??'worker');$this->repo->metric($this->cycle,$type,$metricSource,$this->outcome((int)$r['status'],(string)$r['error']));return $r;
+        $r=$this->http->get($url,$timeout);$this->requestCount++;$metricSource=(string)($this->context['metric_source']??'worker');$this->repo->metric($this->cycle,$type,$metricSource,$this->outcome((int)$r['status'],(string)$r['error']));return $r;
     }
 
     private function ensureCycle(array $state): array
@@ -233,6 +234,22 @@ final class GreenWorker
         }
     }
 
+    /** Separate bounded player-data lane; never delays a Quick cycle transition
+     * on transient errors or changes the existing stats freshness timestamp. */
+    private bool $clubsLaneRan=false;
+    private function refreshPlayerClubs():void
+    {
+        if($this->clubsLaneRan||!$this->timeLeft(10.0))return;
+        $this->clubsLaneRan=true;$until=min($this->deadline-5.0,microtime(true)+7.0);
+        for($i=0;$i<4&&microtime(true)+4.8<$until;$i++){
+            $p=PlayerClubMemberships::nextDue($this->repo->core,time());if(!$p)break;
+            $r=$this->request('player_clubs','https://api.chess.com/pub/player/'.rawurlencode((string)$p['username']).'/clubs',4);
+            $ok=PlayerClubMemberships::observe($this->repo->core,$p,(int)$r['status'],is_array($r['json'])?$r['json']:null,$this->repo->clubSlug,time());
+            $this->inc($ok?'player_clubs_updated':'player_clubs_deferred');
+            if(!$ok&&((int)$r['status']===429||(int)$r['status']>=500||(int)$r['status']===0))break;
+        }
+    }
+
     private function runQuick(array $state): void
     {
         $stage=(string)$state['stage'];$cycleStart=(string)($state['cycle_started_at']??gmdate('Y-m-d H:i:s'));
@@ -278,6 +295,7 @@ final class GreenWorker
             $this->repo->stage('quick_stats');$stage='quick_stats';
         }
         if($stage==='quick_stats'){
+            $this->timed('player_clubs',fn()=>$this->refreshPlayerClubs());
             $seconds=max(3600,(int)(($this->config['app']['stats_refresh_seconds']??259200)));
             $sp=$this->repo->quickStatsProgress($seconds,$cycleStart);$this->repo->recordPhaseProgress('quick_stats','Quick Stats','running',(int)$sp['completed'],(int)$sp['total'],['due'=>(int)$sp['due'],'cutoff'=>(string)$sp['cutoff']]);
             while($this->timeLeft()&&($u=$this->repo->nextStatsDueForCycle($seconds,$cycleStart))!==null){if(!$this->fetchStats($u))break;}
@@ -417,6 +435,8 @@ final class GreenWorker
             if(in_array($gabState,['running','error'],true)){if($gabState==='error')(new GreenAnalyticsBootstrap($this->repo))->resumeTransientErrorIfSafe();if((string)($this->repo->state()['gab_status']??'not_started')==='running'&&$this->timeLeft(10.0))$this->runGabWithStatementBudget();}
             $beforeGffl=$this->requestCount;$this->timed('gffl',function(){foreach($this->repo->gfflPlan(4) as $debt){if(!$this->timeLeft(7.0))break;$this->fetchMatch((int)$debt['match_id'],'gffl_match_detail');$this->inc('gffl_matches_served');}});$this->inc('gffl_requests',$this->requestCount-$beforeGffl);
             $beforeMaintenance=$this->requestCount;$this->timed('current_maintenance',fn()=>$this->maintainCurrentMatches((string)($this->repo->state()['stage']??''),4));$this->inc('current_maintenance_requests',$this->requestCount-$beforeMaintenance);
+
+            if($mode==='quick')$this->timed('player_clubs',fn()=>$this->refreshPlayerClubs());
 
             // Tail pass: if the finite phase returned early because work was momentarily
             // blocked, sidecar observations may have retired/unblocked debt. Use any

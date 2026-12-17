@@ -423,3 +423,20 @@ CREATE TABLE IF NOT EXISTS p2k_g_observation_metrics (
 
 INSERT IGNORE INTO p2k_g_state(club_slug,mode,stage,worker_target,client_ingest_target)
 VALUES('promote-to-king','seeding','not_started','blue','blue');
+
+-- Current player club snapshots, independent of rating freshness.
+CREATE TABLE IF NOT EXISTS p2k_g_player_club_snapshots (
+  chess_player_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+  checked_at BIGINT UNSIGNED NULL,
+  retry_after BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  failures INT UNSIGNED NOT NULL DEFAULT 0,
+  last_http_status SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  KEY idx_g_club_snapshot_due (retry_after,checked_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS p2k_g_player_clubs (
+  chess_player_id BIGINT UNSIGNED NOT NULL,
+  club_slug VARCHAR(160) NOT NULL,
+  PRIMARY KEY(chess_player_id,club_slug),
+  KEY idx_g_club_players (club_slug,chess_player_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

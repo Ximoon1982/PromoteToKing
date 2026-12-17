@@ -7,6 +7,7 @@ use PDO;
 use RuntimeException;
 
 require_once __DIR__.'/RegistrationRoster.php';
+require_once __DIR__.'/PlayerClubMemberships.php';
 
 final class GreenRepository
 {
@@ -20,7 +21,7 @@ final class GreenRepository
     private const RUNTIME_SCHEMA_TABLES = [
         'p2k_g_state','p2k_g_matches','p2k_g_quick_board_cycle_items',
         'p2k_g_gab_lanes','p2k_g_gab_external_work','p2k_g_gffl_match_debt',
-        'p2k_g_phase_progress','p2k_g_member_events',
+        'p2k_g_phase_progress','p2k_g_member_events','p2k_g_player_club_snapshots','p2k_g_player_clubs',
     ];
     private const RUNTIME_SCHEMA_COLUMNS = [
         'p2k_g_matches'=>[
@@ -160,6 +161,8 @@ final class GreenRepository
 
     private function upgradeCoreSchema(): void
     {
+        $this->core->exec("CREATE TABLE IF NOT EXISTS p2k_g_player_club_snapshots (\n  chess_player_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,\n  checked_at BIGINT UNSIGNED NULL,\n  retry_after BIGINT UNSIGNED NOT NULL DEFAULT 0,\n  failures INT UNSIGNED NOT NULL DEFAULT 0,\n  last_http_status SMALLINT UNSIGNED NOT NULL DEFAULT 0,\n  KEY idx_g_club_snapshot_due (retry_after,checked_at)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $this->core->exec("CREATE TABLE IF NOT EXISTS p2k_g_player_clubs (\n  chess_player_id BIGINT UNSIGNED NOT NULL,\n  club_slug VARCHAR(160) NOT NULL,\n  PRIMARY KEY(chess_player_id,club_slug),\n  KEY idx_g_club_players (club_slug,chess_player_id)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         if(!$this->columnExists('p2k_g_players','title'))$this->core->exec("ALTER TABLE p2k_g_players ADD COLUMN title VARCHAR(8) NULL AFTER account_status");
         if(!$this->columnExists('p2k_g_players','title_checked_at'))$this->core->exec("ALTER TABLE p2k_g_players ADD COLUMN title_checked_at DATETIME NULL AFTER title");
         $columns=[
@@ -1682,7 +1685,7 @@ final class GreenRepository
         elseif($mode==='quick'&&$stage==='quick_profiles'){$percent=(float)($quickProfileProgress['percent']??0.0);}
         elseif($mode==='quick'&&$stage==='quick_stats'){$percent=(float)($quickStatsProgress['percent']??0.0);}
         elseif($mode==='deep'){$from=(int)($s['deep_scan_from']??0);$to=(int)($s['deep_scan_to']??0);$cur=(int)($s['deep_scan_cursor']??$from);$percent=$to>$from?max(0,min(100,100*($cur-$from)/($to-$from))):0;}
-        return ['mode'=>$mode,'stage'=>$stage,'progress_percent'=>$percent,'findings'=>$findings,'matches'=>$matches,'boards'=>$boards,'players'=>$players,'quick_board_cycle'=>$quickBoardCycle,'quick_profile_progress'=>$quickProfileProgress,'quick_stats_progress'=>$quickStatsProgress,'active_matches_remaining_this_cycle'=>$activeRemaining,'deep_remaining_ids'=>$deepRemaining];
+        return ['mode'=>$mode,'stage'=>$stage,'progress_percent'=>$percent,'findings'=>$findings,'matches'=>$matches,'boards'=>$boards,'players'=>$players,'quick_board_cycle'=>$quickBoardCycle,'quick_profile_progress'=>$quickProfileProgress,'quick_stats_progress'=>$quickStatsProgress,'player_club_membership_coverage'=>PlayerClubMemberships::coverage($this->core,time()),'active_matches_remaining_this_cycle'=>$activeRemaining,'deep_remaining_ids'=>$deepRemaining];
     }
 
 

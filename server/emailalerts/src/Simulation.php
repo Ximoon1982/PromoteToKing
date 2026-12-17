@@ -5,6 +5,7 @@ use PDO;
 use DateTimeImmutable;
 use DateTimeZone;
 use P2K\Widgets\RecruitmentNeed;
+use P2K\Green\PlayerClubMemberships;
 use P2K\Widgets\RecruitmentRadarGreenReadService as Radar;
 require_once dirname(__DIR__,2).'/widgets/src/RecruitmentRadarGreenReadService.php';
 
@@ -95,6 +96,7 @@ final class Simulation
         if($row['status']==='suspended_membership')return $empty('Reconcile membership before simulation.');
         $stats=self::timestamp($identity['stats_checked_at']);
         $statsFresh=$stats!==null&&$stats<=$now+60&&$stats>=$now-self::RATING_MAX_AGE;
+        $membership=PlayerClubMemberships::forPlayer($db,(string)$identity['player_id'],$now,Registry::CLUB);
         $p=$row['preferences'];
         $catalog=$catalog??Radar::privateCatalog($db,Registry::CLUB,$now);
         $freshnessTarget=array_key_exists('praFreshnessTarget',$catalog)?$catalog['praFreshnessTarget']:self::freshnessTarget($db);
@@ -119,7 +121,8 @@ final class Simulation
                 $need=RecruitmentNeed::forPlayer($m,$d,$identity,$now);
                 if($memo!==null&&!$d['alreadyRegistered']&&count($memo)<4096)$memo[$cacheKey]=$need;
             }
-            $radarPriority=$need['priority'];
+            $opponentMembership=PlayerClubMemberships::opponent($membership,$d['opponentSlug']??($m['opponentUrl']??null));
+            $modelPriority=$need['priority'];$radarPriority=$modelPriority&&$opponentMembership===false;
             if($radarPriority)$counts['radar_priority']++;
             $variant=RecruitmentNeed::variant($d);
             $limits=RecruitmentNeed::limits($d);
@@ -132,6 +135,8 @@ final class Simulation
             $candidateRating=$variant===null?null:($identity[$variant==='chess960'?'chess960':'classical']??null);
             if($critical&&$variant!==null&&(!is_numeric($candidateRating)||!is_finite((float)$candidateRating)||$candidateRating<=0))$issues[]='Player rating unavailable for this variant';
             $hard=[];
+            if($opponentMembership===true)$hard[]='Member of opposing club';
+            elseif($opponentMembership===null)$issues[]='Opposing club membership unverified';
             if($critical){if(empty($p['critical'])&&$p['frequency']!=='critical')$hard[]='Critical calls not selected';}
             elseif($p['frequency']==='critical')$hard[]='Critical-only subscription: no automatic digest';
             if($p['category']!=='all'&&$p['category']!==$m['category'])$hard[]='Match category not selected';
@@ -157,7 +162,7 @@ final class Simulation
             // otherwise unresolved evidence is not a negative fit decision.
             if($hard){$state='excluded';$reasons=array_merge($hard,$issues);}
             elseif($issues){
-                $state=($radarPriority||$critical)?'provisional':'withheld';$reasons=$issues;
+                $state=($modelPriority||$critical)?'provisional':'withheld';$reasons=$issues;
             }elseif($radarPriority||$critical){$state='qualifying';$reasons=[$reason];}
             else{$state='excluded';$reasons=[$need['reason']];}
             $counts[$state]++;
