@@ -1,0 +1,106 @@
+name: PRA manual — authenticated member screenshots
+on:
+  push:
+    branches: ['docs/pra-manual-render-20261218']
+    paths: ['.github/workflows/pra-manual-render-20261218.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+      - name: Render actual PRA member template with synthetic preferences
+        run: |
+          mkdir -p /tmp/pra-manual/site screenshots
+          ln -s "$PWD/assets" /tmp/pra-manual/site/assets
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, subprocess
+          source = Path('api/emailalerts/index.php').read_text()
+          functions = source[source.index('function h('):source.index('$admin=($_GET')]
+          begin = source.index("$p=$own['preferences']??Registry::defaults();")
+          end = source.index('}catch(ApiException $e)', begin)
+          body = source[begin:end]
+          # Only replace the due instant normally read from private runtime state.
+          needle = 'Planner::nextUnconsumedDue($own,time(),$memberLedger)'
+          assert body.count(needle) == 1
+          body = body.replace(needle, "(getenv('PRA_EXAMPLE')==='expanded'?strtotime('2026-12-18T17:00:00Z'):strtotime('2026-12-21T08:00:00Z'))")
+          prelude = """<?php
+          declare(strict_types=1);
+          use P2K\\EmailAlerts\\{Registry,Planner};
+          require getcwd().'/server/emailalerts/src/Registry.php';
+          require getcwd().'/server/emailalerts/src/Planner.php';
+          $user='SamplePromoter'; $csrf='documentation-example'; $preview=false; $post=false; $admin=false; $message='';
+          $diag=['enrollment_enabled'=>true]; $transportStatus='Ready — manual pilot only';
+          $recordKey='example';
+          $store=new class {
+              public function sender(){ return new class { public function recipientAllowed(...$unused){return true;} }; }
+              public function planning(){ return new class { public function automatic(){return true;} }; }
+          };
+          $preferences=Registry::defaults();
+          if(getenv('PRA_EXAMPLE')==='expanded'){
+              $preferences=array_replace($preferences,['frequency'=>'custom','digest_days'=>[1,3,5],'digest_hour'=>18,'critical'=>true,'all_times'=>false,'time_controls'=>[2,3,5],'timezone'=>'Europe/Luxembourg','digest_max_matches'=>5,'digest_window_days'=>10]);
+          }
+          $own=['status'=>'active','revision'=>1,'email_set'=>true,'preferences'=>$preferences];
+          """
+          fixture=Path('/tmp/pra-manual/fixture.php')
+          fixture.write_text(prelude+functions+body)
+          subprocess.run(['php','-l',str(fixture)],check=True)
+          for mode in ('default','expanded'):
+              result=subprocess.run(['php',str(fixture)],env=dict(os.environ,PRA_EXAMPLE=mode),check=True,capture_output=True)
+              html=result.stdout.decode()
+              assert 'SamplePromoter' in html and 'data-pra-delivery-options' in html and '</main></body></html>' in html, result.stderr.decode()
+              Path('/tmp/pra-manual/site',mode+'.html').write_text(html)
+          PY
+      - name: Install Chromium and capture the two views
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install --with-deps chromium
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory /tmp/pra-manual/site >/tmp/pra-manual/server.log 2>&1 &
+          python3 - <<'PY'
+          from playwright.sync_api import sync_playwright
+          import time, urllib.request
+          for i in range(50):
+              try:
+                  urllib.request.urlopen('http://127.0.0.1:8765/default.html',timeout=1).close()
+                  break
+              except Exception: time.sleep(.2)
+          with sync_playwright() as p:
+              browser=p.chromium.launch()
+              for mode in ('default','expanded'):
+                  page=browser.new_page(viewport={'width':1000,'height':650},device_scale_factor=1.5,color_scheme='light',timezone_id='Europe/Luxembourg')
+                  # No requests outside the local fixture server.
+                  page.route('**/*',lambda route: route.continue_() if route.request.url.startswith('http://127.0.0.1:8765/') else route.abort())
+                  page.goto('http://127.0.0.1:8765/'+mode+'.html',wait_until='networkidle')
+                  assert page.locator('header img').evaluate('(img)=>img.complete && img.naturalWidth>0'), 'Missing logo'
+                  assert page.locator('input[name=digest_max_matches]').input_value()==('5' if mode=='expanded' else '10')
+                  assert page.locator('input[name=digest_window_days]').input_value()==('10' if mode=='expanded' else '7')
+                  assert page.locator('[data-pra-delivery-options]').evaluate('(d)=>!d.open'), 'Options must be folded by default'
+                  if mode=='expanded':
+                      if not page.locator('#praAdvancedSchedule').evaluate('(d)=>d.open'):
+                          page.locator('#praAdvancedSchedule > summary').click()
+                      if not page.locator('#praTimeControls').evaluate('(d)=>d.open'):
+                          page.locator('#praTimeControls > summary').click()
+                      page.locator('[data-pra-delivery-options] > summary').click()
+                      assert page.locator('[data-pra-delivery-summary]').inner_text()=='Up to 5 matches · 10 days'
+                      assert page.locator('input[name=digest_max_matches]').is_visible()
+                  else:
+                      assert page.locator('[data-pra-delivery-summary]').inner_text()=='Up to 10 matches · 7 days'
+                  page.evaluate('document.activeElement?.blur(); window.scrollTo(0,0)')
+                  page.screenshot(path='screenshots/'+mode+'.png',full_page=True,animations='disabled')
+                  page.close()
+              browser.close()
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PRA-manual-member-screenshots
+          path: screenshots/*.png
+          if-no-files-found: error
+          retention-days: 7
