@@ -563,7 +563,7 @@ SHELL
                         echo '<p><strong>'.h($ctx['username']).'</strong> · Daily '.h($ctx['classical']).' · Chess960 '.h($ctx['chess960']).' · Ratings checked '.h($ctx['ratingCheckedAt']).'</p>';
                         echo '<p class="muted">Window: '.h($ctx['from']).' → '.h($ctx['until']).'<br>UTC: '.h($ctx['fromUtc']).' → '.h($ctx['untilUtc']).'<br>'.h(prefText($ctx['preferences'])).'</p>';
                         echo '<div class="stats pra-simulation-stats">';
-                        foreach(['total'=>'Upcoming matches','radar_priority'=>'Radar priority (same scoring model)','qualifying'=>'PRA qualifying','included'=>'Included in digest','provisional'=>'Radar candidates awaiting verification','withheld'=>'Other unresolved matches','excluded'=>'Excluded'] as $key=>$label)echo '<div><strong>'.h($cnt[$key]).'</strong>'.h($label).'</div>';
+                        foreach(['total'=>'Upcoming matches','radar_priority'=>'Radar priority (same snapshot)','qualifying'=>'PRA qualifying','included'=>'Included in digest','provisional'=>'Radar candidates awaiting verification','withheld'=>'Other unresolved matches','excluded'=>'Excluded'] as $key=>$label)echo '<div><strong>'.h($cnt[$key]).'</strong>'.h($label).'</div>';
                         echo '</div><p class="muted">Green acquisition target: '.h($ctx['freshnessTargetSeconds']===null?'Unavailable':round($ctx['freshnessTargetSeconds']/60,1).' min').' · '.h($cnt['refresh_overdue']).' observations beyond that target. Recruitment delivery still requires match verification within 24 hours and ratings within 72 hours. No new acquisition is triggered.</p>';
                     }
                     if($simulation['matches'])echo '<h4>Selected digest matches</h4>';
