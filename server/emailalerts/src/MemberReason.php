@@ -62,46 +62,51 @@ final class MemberReason
         $x=(int)round($a*100);$y=(int)round($b*100);
         return "Your participation could increase our estimated chances of winning from {$x}% to {$y}%.";
     }
-    /** Critical calls may be deliberately selected outside Radar priority.
-     * Complete, verified registration counts are still useful even when
-     * registered ratings are missing. Counts are registrations, not eligible
-     * rating-filtered boards or hypothetical recruits. */
-    public static function criticalLineup(array $d,array $limits,bool $completeRatings):string
+    /** A manually selected match may have no Radar recommendation. A verified
+     * registration shortage still supports a qualitative recruitment reason,
+     * without implying a competitive improvement from missing rating data. */
+    public static function criticalReason(array $d,array $limits):string
     {
         if(empty($d['verified'])||empty($d['rosterComplete'])||!is_int($d['oursCount']??null)||!is_int($d['opponentCount']??null))return '';
         $ours=$d['oursCount'];$other=$d['opponentCount'];
         if($ours<0||$other<0)return '';
         $min=max(0,(int)($limits['minimumPlayers']??0));$max=max(0,(int)($limits['maximumPlayers']??0));
-        $text="Current registrations: P2K {$ours}, opponent {$other}.";
-        if($ours<$min){$gap=$min-$ours;$text.=' We need '.$gap.' more '.($gap===1?'registration':'registrations').' to reach the match minimum.';}
-        elseif($max>0&&$ours>=$max)$text.=' Our lineup has reached the maximum team size.';
-        else{
-            $gap=max(0,min($other,$max?:PHP_INT_MAX)-$ours);
-            if($gap>0)$text.=' There is room for '.$gap.' more '.($gap===1?'registration':'registrations').' against the opponent’s current lineup.';
-        }
-        if(!$completeRatings)$text.=' Some registered player ratings are missing, so a personalized rating-based estimate is unavailable.';
-        return $text;
+        if($max>0&&$ours>=$max)return '';
+        if($ours<$min)return 'Minimum lineup shortage';
+        if($ours<min($other,$max?:PHP_INT_MAX))return 'Lineup expansion (size only)';
+        return '';
+    }
+    /** Exactly the same benefit wording for digest and critical emails. */
+    private static function analysisDetail(string $reason):string
+    {
+        if(str_starts_with($reason,'Minimum lineup shortage'))return 'Help us reach the minimum number of players.';
+        if(str_starts_with($reason,'Lineup improvement (full team)'))return 'Your rating could strengthen our lineup even though the team is full.';
+        if(str_starts_with($reason,'Lineup expansion (size only)'))return 'Help us field a larger team.';
+        if(str_starts_with($reason,'Lineup expansion'))return 'Help us field a stronger, larger team.';
+        if(str_starts_with($reason,'Lineup improvement'))return 'Your rating could strengthen our lineup.';
+        return '';
     }
     public static function describe(array $m,bool $critical=false):string
     {
         $reason=(string)($m['reason']??'');$odds=$m['winOdds']??null;
         $manual=$critical||!empty($m['manualCritical'])||$reason==='Administrator-requested reinforcement';
         $purpose=$manual?'The club administration has requested reinforcements for this match.':'';
-        $detail='';
-        if(str_starts_with($reason,'Minimum lineup shortage'))$detail='Help us reach the minimum number of players.';
-        elseif(str_starts_with($reason,'Lineup improvement (full team)'))$detail='Your rating could strengthen our lineup even though the team is full.';
-        elseif(str_starts_with($reason,'Lineup expansion'))$detail='Help us field a stronger, larger team.';
-        elseif(str_starts_with($reason,'Lineup improvement'))$detail='Your rating could strengthen our lineup.';
-        elseif($manual&&is_array($odds)&&($odds['evidence']??null)==='complete-registration-v1'){
-            $n=$odds['boardsBefore']??null;$n2=$odds['boardsAfter']??null;
-            $gain=$odds['scoreShareGain']??null;
-            if(is_int($odds['ourEligibleBefore']??null)&&$odds['ourEligibleBefore']<($odds['minimumPlayers']??0))$detail='Help us reach the minimum number of players.';
-            elseif(is_int($n)&&is_int($n2)&&$n2>$n)$detail='Your participation could add a paired board to our lineup.';
-            elseif(is_numeric($gain)&&$gain>0.005)$detail=!empty($odds['full'])?'Your rating could strengthen our lineup even though the team is full.':'Your rating could strengthen our lineup.';
-        }
-        elseif(!$manual)$detail='Your participation would strengthen our lineup.';
+        $detail=self::analysisDetail($reason);
+        if($detail===''&&$manual){
+            // Manual eligibility is independent of Radar relevance. Reuse the
+            // same qualitative reasons when the actual lineup supports them.
+            $fallback=(string)($m['criticalReason']??'');
+            if(is_array($odds)&&($odds['evidence']??null)==='complete-registration-v1'){
+                $n=$odds['boardsBefore']??null;$n2=$odds['boardsAfter']??null;
+                $gain=$odds['scoreShareGain']??null;
+                $strengthen=is_numeric($gain)&&$gain>0.005;
+                if(is_int($odds['ourEligibleBefore']??null)&&$odds['ourEligibleBefore']<($odds['minimumPlayers']??0))$fallback='Minimum lineup shortage';
+                elseif(is_int($n)&&is_int($n2)&&$n2>$n)$fallback=$strengthen?'Lineup expansion':'Lineup expansion (size only)';
+                elseif($strengthen)$fallback=!empty($odds['full'])?'Lineup improvement (full team)':'Lineup improvement';
+            }
+            $detail=self::analysisDetail($fallback);
+        }elseif($detail==='')$detail='Your participation would strengthen our lineup.';
         $percentage=is_array($odds)?self::probabilityText($odds):'';
-        $lineup=$manual&&is_string($m['criticalLineup']??null)?$m['criticalLineup']:'';
-        return implode(' ',array_filter([$purpose,$detail,$lineup,$percentage],static fn($v)=>$v!==''));
+        return implode(' ',array_filter([$purpose,$detail,$percentage],static fn($v)=>$v!==''));
     }
 }

@@ -290,9 +290,12 @@ final class Simulation
             if($state==='qualifying'){
                 require_once __DIR__.'/MemberReason.php';
                 $entry['manualCritical']=$critical;
-                if($critical)$entry['criticalLineup']=MemberReason::criticalLineup($d,$limits,$completeRatings);
+                if($manualOnly)$entry['criticalReason']=MemberReason::criticalReason($d,$limits);
                 $oddsKey='win:'.($critical?'critical:':'digest:').$cacheKey;
-                $odds=!$completeRatings?null:($memo!==null&&array_key_exists($oddsKey,$memo)?$memo[$oddsKey]:MemberReason::project($d,$limits,(float)($identity[$variant==='chess960'?'chess960':'classical']??0),$need,$critical));
+                // Radar-qualified matches must have the identical digest benefit.
+                // Only an explicitly selected manual-only call uses the independent
+                // actual-lineup estimate; it does not change automatic selection.
+                $odds=!$completeRatings?null:($memo!==null&&array_key_exists($oddsKey,$memo)?$memo[$oddsKey]:MemberReason::project($d,$limits,(float)($identity[$variant==='chess960'?'chess960':'classical']??0),$need,$manualOnly));
                 if($memo!==null&&count($memo)<4096)$memo[$oddsKey]=$odds;
                 if($odds!==null)$entry['winOdds']=$odds;
                 $matches[]=$entry;
