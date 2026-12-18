@@ -47,7 +47,7 @@ def card(p,count):
 with sync_playwright() as pw:
  executable=os.environ.get('CHROMIUM') or shutil.which('chromium') or shutil.which('google-chrome')
  browser=pw.chromium.launch(executable_path=executable,headless=True,args=['--no-sandbox'])
- ctx=browser.new_context(timezone_id='Europe/Berlin');p=setup(ctx,True)
+ ctx=browser.new_context(timezone_id='Europe/Berlin',bypass_csp=True);p=setup(ctx,True)
  errors=[];p.on('pageerror',lambda e: errors.append(str(e)))
  analyze(p);card(p,3);before=re.search(r'P2K victory probability:\s*[\d.]+%',p.locator('#p2kResults').inner_text()).group(); first=p.evaluate(f'async()=> (await P2K_API_CACHE.get({URL!r})).fetchedAt')
  # A second click inside TTL must not return the old match or old predictions.
