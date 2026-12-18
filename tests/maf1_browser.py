@@ -49,9 +49,9 @@ with sync_playwright() as pw:
  browser=pw.chromium.launch(executable_path=executable,headless=True,args=['--no-sandbox'])
  ctx=browser.new_context(timezone_id='Europe/Berlin');p=setup(ctx,True)
  errors=[];p.on('pageerror',lambda e: errors.append(str(e)))
- analyze(p);card(p,3);before=p.locator('#p2kResults').inner_text(); first=p.evaluate(f'async()=> (await P2K_API_CACHE.get({URL!r})).fetchedAt')
+ analyze(p);card(p,3);before=re.search(r'P2K victory probability:\s*[\d.]+%',p.locator('#p2kResults').inner_text()).group(); first=p.evaluate(f'async()=> (await P2K_API_CACHE.get({URL!r})).fetchedAt')
  # A second click inside TTL must not return the old match or old predictions.
- p.evaluate('mock.n=5');analyze(p);card(p,5);assert p.locator('#p2kResults').inner_text()!=before
+ p.evaluate('mock.n=5');analyze(p);card(p,5);assert re.search(r'P2K victory probability:\s*[\d.]+%',p.locator('#p2kResults').inner_text()).group()!=before
  assert p.evaluate(f'mock.modes.filter(x=>x[0]==={URL!r}).every(x=>x[1]==="network-only")')
  second=p.evaluate(f'async()=> (await P2K_API_CACHE.get({URL!r})).fetchedAt');assert second>first
  # Conditional unchanged still advances verification; stale fallback does not.
@@ -63,7 +63,7 @@ with sync_playwright() as pw:
  # Distinct persistent pages: A has 5, B has 5 in memory; A obtains 7 and
  # B joins while A is in flight. B must read the actual new persisted payload.
  q=setup(ctx)
- q.evaluate(f'async()=> (await P2K_API_CACHE.get({URL!r})).fetchedAt');p.bring_to_front();p.evaluate('mock.n=7;mock.delay=500;window.active=P2K_API_CLIENT.jsonDetailed("'+URL+'",{cacheMode:"network-only"})');q.wait_for_function('P2K_API_CACHE.diagnostics().remoteInFlight>0');q.evaluate('window.joined=P2K_API_CLIENT.jsonDetailed("'+URL+'",{cacheMode:"network-only"})');assert p.evaluate('async()=>(await active).data.teams.team1.players.length')==7
+ q.evaluate(f'async()=> (await P2K_API_CACHE.get({URL!r})).fetchedAt');p.bring_to_front();p.evaluate('()=>{mock.n=7;mock.delay=1000;window.active=P2K_API_CLIENT.jsonDetailed("'+URL+'",{cacheMode:"network-only"});}');q.wait_for_function('P2K_API_CACHE.diagnostics().remoteInFlight>0');q.evaluate('()=>{window.joined=P2K_API_CLIENT.jsonDetailed("'+URL+'",{cacheMode:"network-only"});}');assert p.evaluate('async()=>(await active).data.teams.team1.players.length')==7
  joined=q.evaluate('async()=>{const r=await joined;return {n:r.data.teams.team1.players.length,at:r.fetchedAt,requests:mock.requests.length}}');assert joined['n']==7 and joined['at']>third and joined['requests']==0,joined
  # Subsequent peer refresh invalidates even a passive tab's memory cache.
  p.evaluate('mock.n=8;mock.delay=0');p.evaluate('async()=>await P2K_API_CLIENT.jsonDetailed("'+URL+'",{cacheMode:"network-only"})');q.wait_for_function(f'async()=>JSON.parse((await P2K_API_CACHE.get({URL!r})).body).teams.team1.players.length===8')
