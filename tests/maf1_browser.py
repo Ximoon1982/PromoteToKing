@@ -59,8 +59,9 @@ with sync_playwright() as pw:
  p.evaluate('mock.fail=true');analyze(p);card(p,5);expect(p.locator('.p2k-match-verification')).to_contain_text('Refresh failed; cached data retained');expect(p.locator('#p2kStatusText')).to_contain_text('1 match uses older cached data');assert p.evaluate(f'async()=> (await P2K_API_CACHE.get({URL!r})).fetchedAt')==third
  # Synchronization retains recent-cache economy, does not initiate same request.
  p.evaluate('mock.fail=false; mock.unchanged=false; window.beforeSync=mock.requests.length');p.evaluate('async()=>await syncAnalysis({synchronized:true})');card(p,5);assert p.evaluate('mock.requests.length-beforeSync')==2
+ p.evaluate(f'async()=>{{await P2K_API_CACHE.put(snapshot(5,Date.now()-360000));mock.n=6;window.beforeSync=mock.requests.length}}');p.evaluate('async()=>await syncAnalysis({synchronized:true})');card(p,6);assert p.evaluate('mock.requests.length-beforeSync')==3
  assert not errors,errors
- # Distinct persistent pages: A has 5, B has 5 in memory; A obtains 7 and
+ # Distinct persistent pages: A has 6, B has 6 in memory; A obtains 7 and
  # B joins while A is in flight. B must read the actual new persisted payload.
  q=setup(ctx)
  q.evaluate(f'async()=> (await P2K_API_CACHE.get({URL!r})).fetchedAt');p.bring_to_front();p.evaluate('()=>{mock.n=7;mock.delay=1000;window.active=P2K_API_CLIENT.jsonDetailed("'+URL+'",{cacheMode:"network-only"});}');q.wait_for_function('P2K_API_CACHE.diagnostics().remoteInFlight>0');q.evaluate('()=>{window.joined=P2K_API_CLIENT.jsonDetailed("'+URL+'",{cacheMode:"network-only"});}');assert p.evaluate('async()=>(await active).data.teams.team1.players.length')==7

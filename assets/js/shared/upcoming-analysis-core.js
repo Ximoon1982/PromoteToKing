@@ -1118,14 +1118,11 @@
     if (signal.aborted) throw new CancellationError();
     // Explicit Analyze/Retry await a foreground conditional revalidation, even
     // inside the normal five-minute cache TTL. Synchronized analyses may reuse
-    // recent data; if stale, await the refresh already started by the coordinator.
+    // recent data; otherwise await a single foreground revalidation.
     const options = { signal, attempts: REQUEST_ATTEMPTS };
-    let acquired = await window.P2K_API_CLIENT.jsonDetailed(url, {
-      ...options, cacheMode: synchronized ? "default" : "network-only"
+    const acquired = await window.P2K_API_CLIENT.jsonDetailed(url, {
+      ...options, cacheMode: synchronized ? "revalidate-stale" : "network-only"
     });
-    if (synchronized && acquired.cacheState === "STALE") {
-      acquired = await window.P2K_API_CLIENT.jsonDetailed(url, { ...options, cacheMode: "network-only" });
-    }
     if (signal.aborted) throw new CancellationError();
     return withMatchVerification(analyzeMatch(acquired.data), acquired);
   }

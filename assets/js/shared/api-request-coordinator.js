@@ -68,9 +68,15 @@
         const policy = cache?.policyFor?.(normalizedUrl, cachedEntry) || {
           freshFor: 0, usableFor: 0, staleIfErrorFor: 0, networkPreferred: false
         };
-        const cacheMode = policy.networkPreferred && requestedMode === "default" ? "network-only" : requestedMode;
+        let cacheMode = policy.networkPreferred && requestedMode === "default" ? "network-only" : requestedMode;
         if (cacheMode === "no-store") cachedEntry = null;
         let age = cachedEntry ? Date.now() - Number(cachedEntry.fetchedAt || 0) : Infinity;
+        // Synchronized interactive analyses may reuse a fresh entry, but must
+        // await a single foreground revalidation when it is old. Do not start
+        // a stale-while-revalidate task and a second concurrent foreground task.
+        if (cacheMode === "revalidate-stale") {
+          cacheMode = !policy.networkPreferred && cachedEntry && age <= Math.min(policy.freshFor, policy.usableFor) ? "default" : "network-only";
+        }
 
         if (cacheMode === "cache-only") {
           if (!cachedEntry || age > policy.usableFor) {
