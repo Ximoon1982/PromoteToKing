@@ -127,3 +127,11 @@ main.pra-member{max-width:1060px;padding:12px 20px;font-size:15px;line-height:1.
 
 /* G3.4 read-only digest preview, isolated from the member page. */
 .pra-simulator-email{display:block;width:100%;height: min(78vh,900px);min-height:360px;border:1px solid var(--border);border-radius:8px;background:#fff}.pra-simulator-text{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}.pra-simulator-email:focus{outline:2px solid var(--accent)}
+
+/* PRA-DO: accessible native horizontal delivery gauges, collapsed by default. */
+.pra-delivery-options{margin:10px 0;padding:8px 0;border-top:1px solid var(--border)}
+.pra-delivery-options summary{font-size:.92rem}.pra-delivery-options summary .muted{margin-left:4px;font-weight:400}
+.pra-delivery-gauges{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:12px}
+.pra-delivery-gauge label{display:block;font-size:.9rem;font-weight:600}.pra-delivery-gauge label>span{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}.pra-delivery-gauge output{color:var(--accent);font-weight:750;font-variant-numeric:tabular-nums}
+.pra-delivery-gauge input[type=range]{display:block;appearance:auto;width:100%;height:34px;padding:0;margin:3px 0 0;background:transparent;border:none;accent-color:var(--accent);cursor:pointer}.pra-delivery-gauge input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.pra-delivery-ticks{display:flex;justify-content:space-between;padding:0 7px;font-size:.8rem;color:var(--muted);font-variant-numeric:tabular-nums}
+@media(max-width:600px){.pra-delivery-gauges{grid-template-columns:minmax(0,1fr);gap:10px}.pra-delivery-gauge input[type=range]{height:40px}}

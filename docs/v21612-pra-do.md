@@ -1,0 +1,6 @@
+
+PRA-DO — Digest Options (version remains 2.16.12)
+- Member settings and admin simulator: closed-by-default Delivery options with accessible native ranges (5–10 matches, 5–10 days, step 1), defaults 10 / 7. Existing JSON preferences require no migration. Existing saved revision gate remains authoritative.
+- Digest planning shares a bounded 10-day Green catalogue per slice, filters individual subscriber windows, then sorts qualifying matches by existing priority/time and includes the selected maximum. Critical and public Radar stay at 7 days; no new API acquisition paths. The actual digest simulator and final revalidation use the same selection; final revalidation only removes from the authorized plan. Diagnostics distinguish eligible from selected.
+- Admin: display actual delivery options; align technical SMTP status with the verification workspace; never round incomplete membership coverage up to 100.0%. Missing-rating retry semantics are unchanged because the Green cache alone does not establish a definitive unrated state.
+- Qualification: same release branch, cumulative RCP1 baseline, actual Release Control archive test. Upload the inner candidate ZIP, preview, then promote only after review. No cron, schema, transport, consent, or physical root procedure changes.

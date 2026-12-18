@@ -120,10 +120,11 @@ final class RecruitmentRadarGreenReadService
     }
 
     /** Internal PRA read only. Registration names are never returned by public routes. */
-    public static function privateCatalog(PDO $core,string $club,?int $now=null):array
+    public static function privateCatalog(PDO $core,string $club,?int $now=null,int $windowDays=self::MAX_WINDOW_DAYS):array
     {
+        if($windowDays<5||$windowDays>10)throw new \InvalidArgumentException('Invalid private recruitment window.');
         $now=$now??time();
-        return self::assemble($core,$club,self::rows($core,$club,$now,$now+86400*self::MAX_WINDOW_DAYS),'',true);
+        return self::assemble($core,$club,self::rows($core,$club,$now,$now+86400*$windowDays),'',true);
     }
 
     /** Legacy route remains DB-only for already cached iframe scripts. */

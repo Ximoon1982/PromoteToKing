@@ -56,7 +56,7 @@ final class DigestSimulator
         \formToken($csrf,$adminCsrf);
         echo '<div class="search"><label>Chess.com username<input name="username" type="text" required maxlength="80" autocomplete="off" value="'.\h($username).'" placeholder="Enter a member username"></label><label>Digest type<select name="frequency">';
         foreach(['daily'=>'Daily','weekly'=>'Weekly'] as $value=>$label)echo '<option value="'.$value.'"'.($p['frequency']===$value?' selected':'').'>'.$label.'</option>';
-        echo '</select></label><button name="action" value="simulate_digest">Simulate digest now</button></div><details class="pra-diagnostics"><summary>Simulation preferences</summary><p class="muted">Temporary filters for this test only. Default: all matches, both variants, all time controls, UTC. No saved member preferences are read or changed.</p><div class="search"><label>Match category<select name="category">';
+        echo '</select></label><button name="action" value="simulate_digest">Simulate digest now</button></div><details class="pra-diagnostics"><summary>Simulation preferences</summary><p class="muted">Temporary filters for this test only. Default: all matches, both variants, all time controls, UTC, up to 10 matches over 7 days. No saved member preferences are read or changed.</p><div class="search"><label>Match category<select name="category">';
         foreach(['all'=>'League and friendly','league'=>'League only','friendly'=>'Friendly only'] as $v=>$label)echo '<option value="'.$v.'"'.($p['category']===$v?' selected':'').'>'.$label.'</option>';
         echo '</select></label><label>Display time zone<select name="timezone">';
         $zones=array_unique(array_merge(['UTC'],\DateTimeZone::listIdentifiers(\DateTimeZone::ALL_WITH_BC)));
@@ -67,13 +67,13 @@ final class DigestSimulator
         \check('all_times','1','All time controls',$p['all_times']);
         echo '<div class="choices">';
         foreach(Registry::CONTROLS as $days)\check('time_controls[]',(string)$days,$days.($days===1?' day per move':' days per move'),in_array($days,$p['time_controls'],true));
-        echo '</div><p class="muted">Uncheck all time controls to test only the selected individual controls.</p></details></form></section>';
+        echo '</div><p class="muted">Uncheck all time controls to test only the selected individual controls.</p></details>';\deliveryOptions($p);echo '</form></section>';
         if(!$output)return;
         $r=$output['result'];$ctx=$r['context'];$cnt=$r['counts'];
         echo '<section id="pra-simulator-result"><h2>Simulation result — '.\h($ctx['username']).'</h2><p class="muted">Generated '.\h(gmdate('Y-m-d H:i:s',$output['elapsed_at'])).' UTC · Daily rating '.\h($ctx['classical']?:'Unavailable').' · Chess960 '.\h($ctx['chess960']?:'Unavailable').'</p><p>'.\h($ctx['from']).' – '.\h($ctx['until']).'</p><p class="muted">Ratings checked: '.\h($ctx['ratingCheckedAt']).' · Club memberships: '.\h($ctx['clubMembershipFresh']?'Fresh':'Missing or stale').($ctx['clubMembershipCheckedAt']?' ('.\h(gmdate('Y-m-d H:i:s',$ctx['clubMembershipCheckedAt'])).' UTC)':'').'</p>';
         if($output['acquisition']!=='')echo '<p class="notice">'.\h($output['acquisition']).'</p>';
         echo '<div class="stats pra-simulation-stats">';
-        foreach(['total'=>'Matches assessed','qualifying'=>'Included in digest','excluded'=>'Excluded','provisional'=>'Awaiting verification','withheld'=>'Other unresolved','refresh_overdue'=>'Refresh overdue'] as $key=>$label)echo '<div><strong>'.\h($cnt[$key]).'</strong>'.\h($label).'</div>';
+        foreach(['total'=>'Matches assessed','qualifying'=>'Qualifying matches','included'=>'Included in digest','excluded'=>'Excluded','provisional'=>'Awaiting verification','withheld'=>'Other unresolved','refresh_overdue'=>'Refresh overdue'] as $key=>$label)echo '<div><strong>'.\h($cnt[$key]).'</strong>'.\h($label).'</div>';
         echo '</div>';
         if($output['message']){
             $msg=$output['message'];
@@ -86,7 +86,7 @@ final class DigestSimulator
         }else echo '<p class="notice"><strong>No email would be generated.</strong> '.(!$ctx['clubMembershipFresh']?'Club memberships could not be verified; recommendations are withheld.':'No matches currently qualify under these filters and freshness rules.').'</p>';
         if($r['diagnostics']){
             echo '<details class="pra-diagnostics"><summary>Eligibility diagnostics ('.\h(count($r['diagnostics'])).' matches)</summary><div class="scroll"><table><thead><tr><th>Match</th><th>State</th><th>Reasons</th><th>Match verified</th></tr></thead><tbody>';
-            foreach($r['diagnostics'] as $d)echo '<tr><td><a href="'.\h($d['url']).'">'.\h($d['name']).'</a></td><td>'.\h($d['state']).'</td><td>'.\h(implode(' · ',$d['reasons'])).'</td><td>'.\h($d['lastVerifiedAt']).'</td></tr>';
+            foreach($r['diagnostics'] as $d)echo '<tr><td><a href="'.\h($d['url']).'">'.\h($d['name']).'</a></td><td>'.\h($d['state']==='qualifying'?(!empty($d['included'])?'Included in digest':'Qualifying — beyond digest limit'):$d['state']).'</td><td>'.\h(implode(' · ',$d['reasons'])).'</td><td>'.\h($d['lastVerifiedAt']).'</td></tr>';
             echo '</tbody></table></div></details>';
         }
         echo '</section>';

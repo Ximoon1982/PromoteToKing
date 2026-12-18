@@ -288,7 +288,7 @@ final class PlanningAdmin
         if($selected)try{$run=$ledger->run($selected);}catch(\InvalidArgumentException){$selected=null;}
         echo '<section><h2>'.($critical?'Critical alerts':'Notification planning — Digests').'</h2><p class="notice">'.($controls[$critical?'critical':'digest']['enabled']?\h(SenderStore::modeLabel($controls[$critical?'critical':'digest'])):'Live delivery paused. Preview and held staging only.').' <a href="'.\h(\adminUrl(['tab'=>'settings','plan_run'=>null,'campaign_select'=>null])).'">Delivery settings</a></p>';
         if(!$critical){
-            echo '<dl><dt>Automatic digest planning</dt><dd>'.($ledger->automatic()?'Enabled':'Paused').'</dd><dt>Schedule</dt><dd>Daily 08:00 / weekly Monday 08:00 / custom weekdays and hour, subscriber time zone (UTC fallback)</dd><dt>Recruitment window</dt><dd>Next seven days</dd></dl>';
+            echo '<dl><dt>Automatic digest planning</dt><dd>'.($ledger->automatic()?'Enabled':'Paused').'</dd><dt>Schedule</dt><dd>Daily 08:00 / weekly Monday 08:00 / custom weekdays and hour, subscriber time zone (UTC fallback)</dd><dt>Recruitment window</dt><dd>Next 5–10 days per subscriber (default 7)</dd><dt>Matches per digest</dt><dd>Up to 5–10 per subscriber (default 10)</dd></dl>';
             self::action('plan_automatic',$ledger->automatic()?'Pause automatic planning':'Enable automatic planning',$csrf,$adminCsrf,['enabled'=>$ledger->automatic()?'0':'1']);
             echo '<div class="pra-plan-actions">';
             self::action('plan_start','Preview digests now',$csrf,$adminCsrf,['kind'=>'digest_preview']);

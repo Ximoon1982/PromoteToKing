@@ -117,9 +117,9 @@ final class Planner
             }
         }catch(\Throwable){}
     }
-    public function catalogue(int $now):array
+    public function catalogue(int $now,int $windowDays=Radar::MAX_WINDOW_DAYS):array
     {
-        $c=Radar::privateCatalog($this->green,Registry::CLUB,$now);
+        $c=Radar::privateCatalog($this->green,Registry::CLUB,$now,$windowDays);
         $c['praFreshnessTarget']=Simulation::freshnessTarget($this->green);
         return $c;
     }
@@ -170,7 +170,7 @@ final class Planner
         if(!in_array($r['status'],['building','authorizing','reviewing'],true))return $r;
         if(microtime(true)>=$deadline)return $r;
         if(!Identity::rosterFresh($this->green,$now))throw new InvalidArgumentException('Green membership roster is unavailable or stale; planning deferred.');
-        $catalog=$this->catalogue($now);
+        $catalog=$this->catalogue($now,$r['kind']==='critical'?Radar::MAX_WINDOW_DAYS:Registry::DIGEST_OPTION_MAX);
         if($r['kind']==='critical')$catalog=self::subset($catalog,$r['selection']);
         $memo=[];
         if($r['status']!=='building'){
@@ -237,7 +237,7 @@ final class Planner
             }else{
                 $status=$pending?'preview_pending':match($r['kind']){'critical'=>'candidate','digest_preview'=>'preview_active',default=>'planned'};
             }
-            $assess($status,$status==='empty'?'No qualifying matches — no email':($status==='planned'?count($matches).' qualifying match(es)':'Awaiting verification'));
+            $assess($status,$status==='empty'?'No qualifying matches — no email':($status==='planned'?count($matches).($result['counts']['qualifying']>count($matches)?' selected of '.$result['counts']['qualifying'].' qualifying match(es)':' qualifying match(es)'):'Awaiting verification'));
             $items[]=['record_key'=>$row['record_key'],'revision'=>$row['revision'],'slot'=>$slot['key']??null,'due'=>$slot['due']??$now,
                 'status'=>$status,'matches'=>$matches,'reason'=>$status==='empty'?'No qualifying matches; no digest':($pending?'Pending verification — preview only':'Planning only; separate live authorization required'),'dedupe'=>$dedupe];
         }

@@ -43,7 +43,7 @@ final class SenderWorker
         $identity=Identity::resolve($green,$row['player_id'],null,$now);
         if(!$identity['roster_fresh'])return null;
         if(!$identity['current_member'])return [];
-        $catalog=(new Planner($registry,$green))->catalogue($now);
+        $catalog=(new Planner($registry,$green))->catalogue($now,$job['kind']==='critical'?\P2K\Widgets\RecruitmentRadarGreenReadService::MAX_WINDOW_DAYS:Registry::digestOptions($row['preferences'])['digest_window_days']);
         $ids=array_map('strval',array_column($job['matches'],'matchId'));
         foreach(['matches','details'] as $k)$catalog[$k]=array_values(array_filter($catalog[$k],static fn($m)=>in_array((string)$m['matchId'],$ids,true)));
         if(microtime(true)>=$deadline)return null;

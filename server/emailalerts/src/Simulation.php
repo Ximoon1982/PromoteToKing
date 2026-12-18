@@ -207,7 +207,14 @@ final class Simulation
         $statsFresh=$stats!==null&&$stats<=$now+60&&$stats>=$now-self::RATING_MAX_AGE;
         $prepared=MembershipPreparation::prepare($db,$identity,$now,$acquire,$deadline);
         $membership=$prepared['snapshot'];
-        $catalog=$catalog??Radar::privateCatalog($db,Registry::CLUB,$now);
+        $options=Registry::digestOptions($p);
+        $p+=$options;
+        $days=$critical?Radar::MAX_WINDOW_DAYS:$options['digest_window_days'];
+        $until=$now+86400*$days;
+        $catalog=$catalog??Radar::privateCatalog($db,Registry::CLUB,$now,$days);
+        // Planner slices share a ten-day catalogue; each subscriber sees only
+        // their own forward window. Critical calls retain the seven-day scope.
+        $catalog['matches']=array_values(array_filter($catalog['matches'],static fn($m)=>(int)$m['startTime']>$now&&(int)$m['startTime']<=$until));
         $freshnessTarget=array_key_exists('praFreshnessTarget',$catalog)?$catalog['praFreshnessTarget']:self::freshnessTarget($db);
         $details=[];foreach($catalog['details'] as $d)$details[(string)$d['matchId']]=$d;
         $matches=[];$provisional=[];$diagnostics=[];$reasonCounts=[];
@@ -308,9 +315,16 @@ final class Simulation
         usort($matches,$sort);usort($provisional,$sort);
         usort($diagnostics,static fn($a,$b)=>(int)$b['radarPriority']<=>(int)$a['radarPriority']);
         arsort($reasonCounts);
-        $until=$now+86400*Radar::MAX_WINDOW_DAYS;
+        // Preserve the full eligibility diagnostics; only the actual digest
+        // list is limited after priority ranking. Critical selections are not capped here.
+        if(!$critical)$matches=array_slice($matches,0,$options['digest_max_matches']);
+        $counts['included']=count($matches);
+        $included=array_fill_keys(array_map('strval',array_column($matches,'matchId')),true);
+        foreach($diagnostics as &$diagnostic)$diagnostic['included']=isset($included[(string)$diagnostic['matchId']]);
+        unset($diagnostic);
+        $selectionNote=$counts['qualifying']>$counts['included']?' (top '.$counts['included'].' included)':'';
         return [
-            'reason'=>$counts['qualifying'].($counts['qualifying']===1?' qualifying match; ':' qualifying matches; ').$counts['provisional'].($counts['provisional']===1?' Radar candidate':' Radar candidates').' awaiting verification; '.$counts['withheld'].($counts['withheld']===1?' other match':' other matches').' with unresolved data; '.$counts['excluded'].' excluded. Simulation only — pending verification is not authorization to send.',
+            'reason'=>$counts['qualifying'].($counts['qualifying']===1?' qualifying match':' qualifying matches').$selectionNote.'; '.$counts['provisional'].($counts['provisional']===1?' Radar candidate':' Radar candidates').' awaiting verification; '.$counts['withheld'].($counts['withheld']===1?' other match':' other matches').' with unresolved data; '.$counts['excluded'].' excluded. Simulation only — pending verification is not authorization to send.',
             'matches'=>$matches,'provisional'=>$provisional,'diagnostics'=>$diagnostics,'counts'=>$counts,'reasonCounts'=>$reasonCounts,'membershipAcquisition'=>$prepared['diagnostic'],
             'context'=>['username'=>$identity['username'],'classical'=>$identity['classical'],'chess960'=>$identity['chess960'],'ratingCheckedAt'=>$stats===null?'Unknown':gmdate('Y-m-d H:i:s',$stats).' UTC',
                 'from'=>$local($now),'until'=>$local($until),'fromUtc'=>gmdate(DATE_ATOM,$now),'untilUtc'=>gmdate(DATE_ATOM,$until),

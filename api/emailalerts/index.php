@@ -41,7 +41,7 @@ function adminPager(array $listing,string $name,string $label,string $anchor,arr
 function pageStart(string $title,bool $compact=false):void{
     $public=!($GLOBALS['admin']??false);
     $feedbackScript=$public?'<script defer src="/assets/js/pages/emailalerts-feedback.js?v=2.16.12-pra-g3-feedback"></script>':'';
-    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.12-pra-g34"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script>'.$feedbackScript.'</head><body><main'.($compact?' class="pra-member"':'').($public?' data-pra-public="1"':'').'><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.12-pra-do"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script><script defer src="/assets/js/pages/emailalerts-delivery-options.js?v=2.16.12-pra-do"></script>'.$feedbackScript.'</head><body><main'.($compact?' class="pra-member"':'').($public?' data-pra-public="1"':'').'><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
 }
 function finish():never{echo '</main></body></html>';exit;}
 function notice(string $message,int $status=200):never{http_response_code($status);pageStart('Personal Recruitment Alerts');if(!($GLOBALS['admin']??false)&&($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&$status>=400)memberFeedbackText(['message'=>$message,'state'=>$status>=500?'warning':'error']);else echo '<p class="notice">'.h($message).'</p>';echo '<p><a href="/">Return to dashboard</a></p>';finish();}
@@ -91,7 +91,19 @@ function praAdminTabs():array{
 }
 function labelStatus(string $s):string{return match($s){'pending_verification'=>'Pending verification','paused'=>'Paused','unsubscribed'=>'Unsubscribed','active'=>'Active','verified_unconfigured'=>'Verified — configure notifications','suspended_membership'=>'Suspended — no longer a member',default=>$s};}
 function prefText(array $p):string{
-    return ($p['frequency']==='custom'?Planner::scheduleLabel($p):ucfirst($p['frequency'])).($p['critical']&&$p['frequency']!=='critical'?' + critical calls':'').' · '.match($p['category']){'league'=>'League only','friendly'=>'Friendly only',default=>'League and friendly'}.' · '.implode(' / ',array_map(static fn($v)=>$v==='chess960'?'Chess960':'Standard',$p['variants'])).' · '.($p['all_times']?'All time controls':implode(', ',$p['time_controls']).' d/m').' · '.($p['timezone']?:'UTC');
+    $options=Registry::digestOptions($p);
+    return ($p['frequency']==='custom'?Planner::scheduleLabel($p):ucfirst($p['frequency'])).($p['critical']&&$p['frequency']!=='critical'?' + critical calls':'').' · '.match($p['category']){'league'=>'League only','friendly'=>'Friendly only',default=>'League and friendly'}.' · '.implode(' / ',array_map(static fn($v)=>$v==='chess960'?'Chess960':'Standard',$p['variants'])).' · '.($p['all_times']?'All time controls':implode(', ',$p['time_controls']).' d/m').' · '.($p['timezone']?:'UTC').($p['frequency']==='critical'?'':' · Up to '.$options['digest_max_matches'].' matches / '.$options['digest_window_days'].' days');
+}
+function deliveryOptions(array $p):void{
+    $options=Registry::digestOptions($p);
+    echo '<details class="pra-delivery-options" data-pra-delivery-options><summary>Delivery options <span class="muted" data-pra-delivery-summary>Up to '.h($options['digest_max_matches']).' matches · '.h($options['digest_window_days']).' days</span></summary><div class="pra-delivery-gauges">';
+    foreach(['digest_max_matches'=>['Maximum matches per digest','matches'],'digest_window_days'=>['Upcoming match window','days']] as $name=>[$label,$unit]){
+        $value=$options[$name];
+        echo '<div class="pra-delivery-gauge"><label><span>'.h($label).' <output data-pra-delivery-value>'.h($value.' '.$unit).'</output></span><input type="range" name="'.h($name).'" min="5" max="10" step="1" value="'.h($value).'" data-pra-unit="'.h($unit).'" aria-valuetext="'.h($value.' '.$unit).'"></label><div class="pra-delivery-ticks" aria-hidden="true">';
+        for($i=5;$i<=10;$i++)echo '<span>'.$i.'</span>';
+        echo '</div></div>';
+    }
+    echo '</div><p class="muted">Applies to digests only. Only qualifying matches are included.</p></details>';
 }
 function radio(string $name,string $value,string $label,string $current):void{
     echo '<label class="choice"><input type="radio" name="'.h($name).'" value="'.h($value).'"'.($value===$current?' checked':'').'> '.h($label).'</label>';
@@ -432,11 +444,11 @@ try{
                 try{
                     $coverage=\P2K\Green\PlayerClubMemberships::coverage(GreenConfig::core(),time());
                     $members=(int)$coverage['members'];$fresh=(int)$coverage['fresh'];
-                    echo '<dl><dt>Current members</dt><dd>'.h($members).'</dd><dt>Fresh complete club lists</dt><dd>'.h($fresh).' / '.h($members).' ('.h($members?number_format(100*$fresh/$members,1):'0.0').'%)</dd><dt>Not yet acquired</dt><dd>'.h($coverage['missing']).'</dd><dt>Stale</dt><dd>'.h($coverage['stale']).'</dd><dt>Stable player identity pending</dt><dd>'.h($coverage['identity_pending']).'</dd><dt>Retry cooldown</dt><dd>'.h($coverage['retry_wait']).'</dd><dt>Oldest successful snapshot (UTC)</dt><dd>'.h($coverage['oldest_checked_at']?gmdate('Y-m-d H:i',(int)$coverage['oldest_checked_at']):'—').'</dd></dl>';
+                    echo '<dl><dt>Current members</dt><dd>'.h($members).'</dd><dt>Fresh complete club lists</dt><dd>'.h($fresh).' / '.h($members).' ('.h($members?($fresh===$members?'100.0':number_format(min(99.9,100*$fresh/$members),1)):'0.0').'%)</dd><dt>Not yet acquired</dt><dd>'.h($coverage['missing']).'</dd><dt>Stale</dt><dd>'.h($coverage['stale']).'</dd><dt>Stable player identity pending</dt><dd>'.h($coverage['identity_pending']).'</dd><dt>Retry cooldown</dt><dd>'.h($coverage['retry_wait']).'</dd><dt>Oldest successful snapshot (UTC)</dt><dd>'.h($coverage['oldest_checked_at']?gmdate('Y-m-d H:i',(int)$coverage['oldest_checked_at']):'—').'</dd></dl>';
                 }catch(Throwable){echo '<p>Cache not available yet — waiting for Green schema convergence or acquisition.</p>';}
                 echo '</section>';
             }
-            echo '<section><h2>Technical diagnostics &amp; installation</h2><dl><dt>SMTP configuration</dt><dd>'.h($transportStatus).'</dd><dt>Automatic verification worker</dt><dd>'.($verificationWorker['enabled']?'Enabled':'Paused').'</dd><dt>Last automatic attempt (UTC)</dt><dd>'.h($verificationWorker['last_attempt']?gmdate('Y-m-d H:i:s',$verificationWorker['last_attempt']):'Never').'</dd><dt>Last attempt result</dt><dd>'.h(str_replace('_',' ',$verificationWorker['last_status'])).'</dd></dl><p>Private SMTP configuration is operator-provisioned outside the public web root. Never display credentials or regenerate an existing encryption key. Install cumulative candidates through Release Control: preview, then promote. The dedicated worker processes verification and recruitment when healthy; maintenance provides the conservative fallback.</p>';
+            echo '<section><h2>Technical diagnostics &amp; installation</h2><dl><dt>SMTP configuration</dt><dd>'.h($transportStatus==='Ready — manual pilot only'&&$verificationWorker['enabled']?'Ready — automatic verification enabled':$transportStatus).'</dd><dt>Automatic verification worker</dt><dd>'.($verificationWorker['enabled']?'Enabled':'Paused').'</dd><dt>Last automatic attempt (UTC)</dt><dd>'.h($verificationWorker['last_attempt']?gmdate('Y-m-d H:i:s',$verificationWorker['last_attempt']):'Never').'</dd><dt>Last attempt result</dt><dd>'.h(str_replace('_',' ',$verificationWorker['last_status'])).'</dd></dl><p>Private SMTP configuration is operator-provisioned outside the public web root. Never display credentials or regenerate an existing encryption key. Install cumulative candidates through Release Control: preview, then promote. The dedicated worker processes verification and recruitment when healthy; maintenance provides the conservative fallback.</p>';
             if($store&&!$preview){
                 PlanningAdmin::deliverySummary($sender,time());
                 echo '<h3>Membership reconciliation</h3><form method="post" action="'.h(adminUrl(['tab'=>'diagnostics'],'pra-workspace')).'">';formToken($csrf,$adminCsrf);echo '<label>Registry page to reconcile <input name="page" type="number" min="1" value="1"></label><button name="action" value="reconcile">Reconcile membership and aliases (50 records)</button></form><p class="muted">Uses synchronized Green data only. No emails are sent.</p>';
@@ -545,17 +557,17 @@ SHELL
                     echo '<input type="hidden" name="record_key" value="'.h($row['record_key']).'"><button name="action" value="simulate">Simulate recruitment recommendations</button></form>';
                 }
                 if($simulation!==null&&($_POST['record_key']??'')===$row['record_key']){
-                    echo '<h3>Seven-day dry run</h3><p>'.h($simulation['reason']).'</p>';
+                    echo '<h3>Digest dry run</h3><p>'.h($simulation['reason']).'</p>';
                     if($simulation['context']){
                         $ctx=$simulation['context'];$cnt=$simulation['counts'];
                         echo '<p><strong>'.h($ctx['username']).'</strong> · Daily '.h($ctx['classical']).' · Chess960 '.h($ctx['chess960']).' · Ratings checked '.h($ctx['ratingCheckedAt']).'</p>';
                         echo '<p class="muted">Window: '.h($ctx['from']).' → '.h($ctx['until']).'<br>UTC: '.h($ctx['fromUtc']).' → '.h($ctx['untilUtc']).'<br>'.h(prefText($ctx['preferences'])).'</p>';
                         echo '<div class="stats pra-simulation-stats">';
-                        foreach(['total'=>'Upcoming matches','radar_priority'=>'Radar priority (same snapshot)','qualifying'=>'PRA qualifying','provisional'=>'Radar candidates awaiting verification','withheld'=>'Other unresolved matches','excluded'=>'Excluded'] as $key=>$label)echo '<div><strong>'.h($cnt[$key]).'</strong>'.h($label).'</div>';
+                        foreach(['total'=>'Upcoming matches','radar_priority'=>'Radar priority (same scoring model)','qualifying'=>'PRA qualifying','included'=>'Included in digest','provisional'=>'Radar candidates awaiting verification','withheld'=>'Other unresolved matches','excluded'=>'Excluded'] as $key=>$label)echo '<div><strong>'.h($cnt[$key]).'</strong>'.h($label).'</div>';
                         echo '</div><p class="muted">Green acquisition target: '.h($ctx['freshnessTargetSeconds']===null?'Unavailable':round($ctx['freshnessTargetSeconds']/60,1).' min').' · '.h($cnt['refresh_overdue']).' observations beyond that target. Recruitment delivery still requires match verification within 24 hours and ratings within 72 hours. No new acquisition is triggered.</p>';
                     }
-                    if($simulation['matches'])echo '<h4>Qualifying matches</h4>';
-                    echo '<div data-pra-paginate="Qualifying matches">';
+                    if($simulation['matches'])echo '<h4>Selected digest matches</h4>';
+                    echo '<div data-pra-paginate="Selected digest matches">';
                     foreach($simulation['matches'] as $m)echo '<article class="event"><strong><a href="'.h($m['url']).'">'.h($m['name']).'</a></strong><p>'.h($m['opponentName']).' · '.h($m['localTime']).'</p><p>'.h($m['reason']).'</p></article>';
                     echo '</div>';
                     if($simulation['provisional']){
@@ -565,7 +577,7 @@ SHELL
                         echo '</div>';
                     }
                     if($simulation['diagnostics']){
-                        echo '<details class="pra-diagnostics"><summary>Exclusion reasons and complete Radar comparison ('.h(count($simulation['diagnostics'])).' matches)</summary><p class="muted">Reason counts may overlap; the match totals above are mutually exclusive. Current-name Radar priority is calculated before preferences and historical-alias exclusion. Missing upper rating limits mean open rating; missing upper team sizes mean unlimited. Missing minimum restrictions mean no minimum. Defaulted values are identified below.</p><div class="scroll"><table><thead><tr><th>Reason</th><th>Matches</th></tr></thead><tbody data-pra-paginate="Exclusion reason counts">';
+                        echo '<details class="pra-diagnostics"><summary>Exclusion reasons and complete Radar comparison ('.h(count($simulation['diagnostics'])).' matches)</summary><p class="muted">Reason counts may overlap; the match totals above are mutually exclusive. Current-name Radar priority is calculated before preferences and historical-alias exclusion, using the selected digest window; the public Radar remains seven days. Missing upper rating limits mean open rating; missing upper team sizes mean unlimited. Missing minimum restrictions mean no minimum. Defaulted values are identified below.</p><div class="scroll"><table><thead><tr><th>Reason</th><th>Matches</th></tr></thead><tbody data-pra-paginate="Exclusion reason counts">';
                         foreach($simulation['reasonCounts'] as $why=>$count)echo '<tr><td>'.h($why).'</td><td>'.h($count).'</td></tr>';
                         echo '</tbody></table></div><div class="scroll"><table class="pra-comparison"><thead><tr><th>Match / start</th><th>Radar priority</th><th>PRA result / reasons</th><th>Rating and lineup facts</th><th>Last verified</th></tr></thead><tbody data-pra-paginate="Match diagnostics">';
                         foreach($simulation['diagnostics'] as $m){
@@ -574,7 +586,7 @@ SHELL
                             if($m['defaultMinimumPlayers'])$min.=' (default)';
                             if($m['defaultUnlimitedPlayers'])$max.=' (default)';
                             $range=$m['ratingRange'].($m['defaultOpenRating']?' (default)':'');
-                            $label=match($m['state']){'qualifying'=>'Qualifying','provisional'=>'Awaiting verification','withheld'=>'Unresolved data',default=>'Excluded'};
+                            $label=match($m['state']){'qualifying'=>!empty($m['included'])?'Included in digest':'Qualifying — beyond digest limit','provisional'=>'Awaiting verification','withheld'=>'Unresolved data',default=>'Excluded'};
                             echo '<tr><td><a href="'.h($m['url']).'">'.h($m['name']).'</a><br>'.h($m['localTime']).'<br>'.h($m['category']).' · '.h($m['variant']).' · '.h($m['timeControl']).'</td><td>'.($m['radarPriority']?'Yes':'No').'<br><small>'.h($m['radarReason']).'</small></td><td><strong>'.h($label).'</strong><br>'.h(implode('; ',$m['reasons'])).'</td><td>'.h($m['rating']??'Unknown').' / '.h($range).'<br>'.h($m['oursCount']).' vs '.h($m['opponentCount']).' registered<br>Min '.h($min).' · Max '.h($max).'</td><td>'.h($m['lastVerifiedAt']).'<br>'.h($m['ageSeconds']===null?'Unknown':round($m['ageSeconds']/3600,1).' h old').($m['refreshOverdue']?' · beyond acquisition target':'').'</td></tr>';
                         }
                         echo '</tbody></table></div></details>';
@@ -673,6 +685,7 @@ SHELL
         echo '<option value="'.h($tz).'" data-country="'.h($location['country_code']??'').'" data-aliases="'.h(implode(' ',$aliases)).'" data-offset="'.h($offset/60).'"'.($p['timezone']===$tz?' selected':'').'>'.h($tz).' · UTC'.h($date->setTimezone($zone)->format('P')).'</option>';
     }
     echo '</select></div><script defer src="/assets/js/pages/emailalerts-timezone.js?v=2.16.12-pra-g31"></script><p class="muted">Match times use this time zone, including daylight-saving changes.</p></div></div>';
+    deliveryOptions($p);
     echo '<div class="pra-preference-actions"><p class="muted">Saving confirms your notification preferences. You may unsubscribe at any time.</p>';
     memberButton('save','Save subscription preferences');echo '</div></fieldset></form>';
     }

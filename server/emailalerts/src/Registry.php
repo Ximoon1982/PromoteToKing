@@ -243,9 +243,24 @@ final class Registry
     {
         $u=strtolower(trim($u));if(!preg_match('/^[a-z0-9_-]{1,80}$/D',$u))throw new InvalidArgumentException('Invalid Chess.com identity.');return $u;
     }
+    public const DIGEST_OPTION_MIN=5;
+    public const DIGEST_OPTION_MAX=10;
+    public const DIGEST_DEFAULT_MATCHES=10;
+    public const DIGEST_DEFAULT_DAYS=7;
+    /** Missing fields in older subscriptions retain the default delivery options. */
+    public static function digestOptions(array $p):array
+    {
+        $out=[];
+        foreach(['digest_max_matches'=>self::DIGEST_DEFAULT_MATCHES,'digest_window_days'=>self::DIGEST_DEFAULT_DAYS] as $key=>$default){
+            $v=array_key_exists($key,$p)?$p[$key]:$default;
+            if((!is_int($v)&&!is_string($v))||!preg_match('/^(?:[5-9]|10)$/D',(string)$v))throw new InvalidArgumentException('Choose a whole number between 5 and 10 for each delivery option.');
+            $out[$key]=(int)$v;
+        }
+        return $out;
+    }
     public static function defaults():array
     {
-        return ['frequency'=>'weekly','critical'=>false,'category'=>'all','variants'=>['standard','chess960'],'all_times'=>true,'time_controls'=>[],'timezone'=>''];
+        return ['frequency'=>'weekly','critical'=>false,'category'=>'all','variants'=>['standard','chess960'],'all_times'=>true,'time_controls'=>[],'timezone'=>'']+self::digestOptions([]);
     }
     public static function preferences(array $input):array
     {
@@ -276,7 +291,7 @@ final class Registry
             $schedule=['digest_days'=>$days,'digest_hour'=>(int)$hour];
         }
         return $schedule+['frequency'=>$freq,'critical'=>$freq==='critical'||($input['critical']??null)==='1'||($input['critical']??null)===true,'category'=>$cat,
-            'variants'=>$variants,'all_times'=>$all,'time_controls'=>$all?[]:$valid,'timezone'=>$tz];
+            'variants'=>$variants,'all_times'=>$all,'time_controls'=>$all?[]:$valid,'timezone'=>$tz]+self::digestOptions($input);
     }
     private static function email(string $value):string
     {

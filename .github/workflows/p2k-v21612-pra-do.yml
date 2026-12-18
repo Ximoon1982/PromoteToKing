@@ -1,0 +1,60 @@
+name: P2K 2.16.12 PRA-DO digest options qualification
+on:
+  push:
+    branches: ['release/v2.16.12']
+    paths:
+      - 'api/emailalerts/index.php'
+      - 'assets/css/emailalerts.css'
+      - 'assets/js/pages/emailalerts-delivery-options.js'
+      - 'server/emailalerts/src/**'
+      - 'server/widgets/src/RecruitmentRadarGreenReadService.php'
+      - 'tests/pra_do_*'
+      - 'tools/build-p2k-v21612-pra-do.py'
+      - 'docs/v21612-pra-do.md'
+      - '.github/workflows/p2k-v21612-pra-do.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite,sodium
+          coverage: none
+      - name: Syntax, gauge behavior and PRA regressions
+        run: |
+          php -l api/emailalerts/index.php
+          for f in server/emailalerts/src/{Registry,Simulation,Planner,SenderWorker,DigestSimulator,PlanningAdmin}.php server/widgets/src/RecruitmentRadarGreenReadService.php tests/pra_do_v21612.php; do php -l "$f" || exit 1; done
+          node --check assets/js/pages/emailalerts-delivery-options.js
+          node tests/pra_do_gauges.cjs
+          php tests/pra_b2_v21611.php
+          php tests/pra_b3_v21611.php
+          php tests/pra_c_v21611.php
+          php tests/pra_g31_v21612.php
+          php tests/pra_g34_digest_simulator.php
+          php tests/pra_g36_preparation.php
+          php tests/pra_do_v21612.php
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.16.12-RCP1-installer
+          run-id: 50186032675
+          github-token: ${{ github.token }}
+          path: base
+      - name: Build cumulative candidate and qualify actual archive
+        run: |
+          python3 tools/build-p2k-v21612-pra-do.py base/P2K_2.16.12_RCP1_RC_f506ab71a2b8.zip
+          php tests/rcp1_release_zip.php dist/P2K_2.16.12_PRA_DO_RC_*.zip
+          (cd dist && sha256sum -c P2K_PRA_DO_SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.16.12-PRA-DO-installer
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
