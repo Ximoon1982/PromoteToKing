@@ -79,7 +79,7 @@
             });
           }
           counters.cacheHits += 1;
-          return { data: await cachedData(cachedEntry, normalizedUrl), cacheState: "HIT", transport: cachedEntry.transport || "cache" };
+          return { data: await cachedData(cachedEntry, normalizedUrl), cacheState: "HIT", fetchedAt: cachedEntry.fetchedAt, transport: cachedEntry.transport || "cache" };
         }
 
         if (cacheMode === "default" && cachedEntry && age <= policy.usableFor) {
@@ -108,6 +108,7 @@
             return {
               data: await cachedData(cachedEntry, normalizedUrl),
               cacheState: age <= policy.freshFor ? "HIT" : "STALE",
+              fetchedAt: cachedEntry.fetchedAt,
               transport: cachedEntry.transport || "cache"
             };
           } catch (error) {
@@ -128,6 +129,7 @@
           return {
             data: await cachedData(snapshot, normalizedUrl),
             cacheState: cachedEntry ? "REFRESH" : "MISS",
+            fetchedAt: snapshot.fetchedAt,
             transport: snapshot.transport || "fetch"
           };
         } catch (error) {
@@ -149,7 +151,7 @@
             } catch (_) { /* Older WebViews. */ }
             return {
               data: await cachedData(cachedEntry, normalizedUrl),
-              cacheState: "STALE_IF_ERROR", transport: cachedEntry.transport || "cache", warning
+              cacheState: "STALE_IF_ERROR", fetchedAt: cachedEntry.fetchedAt, transport: cachedEntry.transport || "cache", warning
             };
           }
           throw normalized;

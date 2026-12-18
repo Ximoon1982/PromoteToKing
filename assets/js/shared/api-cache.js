@@ -609,6 +609,7 @@
         return;
       }
       if (message.type === "start" || message.type === "heartbeat") {
+        if (remoteInFlight.get(url)?.requestId !== String(message.requestId || "")) recentCompletions.delete(url);
         remoteInFlight.set(url, {
           requestId: String(message.requestId || ""),
           expiresAt: now() + positiveInteger(message.leaseMs, DEFAULT_REMOTE_LEASE_MS)
@@ -616,6 +617,13 @@
         return;
       }
       if (message.type === "complete") {
+        // A successful peer write supersedes an older tab-local memory entry.
+        // Do not discard an independently newer snapshot.
+        if (message.success) {
+          const local = memoryCache.get(url);
+          const verifiedAt = Number(message.fetchedAt) || 0;
+          if (local && (!verifiedAt || local.fetchedAt < verifiedAt)) memoryRemove(url);
+        }
         remoteInFlight.delete(url);
         resolveCompletion(url, message);
       }
@@ -688,6 +696,20 @@
     return wrapped;
   }
 
+  async function completedPeerEntry(key, completion, joinedAt) {
+    if (!completion?.success || !(Number(completion.sentAt) >= joinedAt)) return null;
+    // The peer awaited persistence before announcing completion. Never satisfy
+    // that acquisition with the pre-existing in-memory response. A failed
+    // IndexedDB write (or a legacy peer) must not impersonate a fresh fetch.
+    const result = await idbGet(key);
+    const stored = result.ok ? result.value : null;
+    const minimum = Number(completion.fetchedAt) || joinedAt;
+    if (!stored || !(Number(stored.fetchedAt) >= minimum)) return null;
+    const local = memoryCache.get(key);
+    if (local && local.fetchedAt > Number(stored.fetchedAt)) return local;
+    return memoryPut(stored);
+  }
+
   async function coordinate(url, task, { signal = null, leaseMs = DEFAULT_REMOTE_LEASE_MS } = {}) {
     const key = normalizeUrl(url);
     if (typeof task !== "function") throw new TypeError("task must be a function.");
@@ -696,13 +718,13 @@
     const existing = localInFlight.get(key);
     if (existing) return subscribeLocal(existing, signal);
 
+    const joinedAt = now();
     const activeRemote = remoteInFlight.get(key);
     if (activeRemote && activeRemote.expiresAt > now()) {
       const completion = await waitForRemote(key, signal);
-      if (completion?.success) {
-        const entry = await get(key);
-        if (entry) return entry;
-      }
+      const entry = await completedPeerEntry(key, completion, joinedAt);
+      if (signal?.aborted) throw abortError();
+      if (entry) return entry;
     }
 
     if (channel) {
@@ -717,10 +739,9 @@
         counters.crossTabClaimsLost += 1;
         remoteInFlight.set(key, { requestId: winner, expiresAt: now() + leaseMs });
         const completion = await waitForRemote(key, signal);
-        if (completion?.success) {
-          const entry = await get(key);
-          if (entry) return entry;
-        }
+        const entry = await completedPeerEntry(key, completion, joinedAt);
+        if (signal?.aborted) throw abortError();
+        if (entry) return entry;
       } else {
         counters.crossTabClaimsWon += 1;
       }
@@ -744,7 +765,7 @@
       );
       try {
         const value = await task(controller.signal);
-        post({ type: "complete", url: key, requestId, success: true });
+        post({ type: "complete", url: key, requestId, success: true, fetchedAt: Number(value?.fetchedAt) || 0 });
         return value;
       } catch (error) {
         post({ type: "complete", url: key, requestId, success: false, category: error?.category || "unknown" });

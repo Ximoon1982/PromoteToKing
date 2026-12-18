@@ -76,6 +76,7 @@
     pendingReferences: [],
     historyContext: null,
     failedDetails: [],
+    registrationIndexFallback: false,
     playerSortMode: "registrations-desc",
     visibleCount: PAGE_SIZE,
     expandedDetails: new Set(),
@@ -171,13 +172,15 @@
     if (signal?.aborted) throw new CancellationError();
     if (!window.P2K_API_CLIENT) throw new Error("P2K_API_CLIENT is not loaded.");
     try {
-      return await window.P2K_API_CLIENT.json(url, {
+      const acquired = await window.P2K_API_CLIENT.jsonDetailed(url, {
         signal,
         attempts: REQUEST_ATTEMPTS,
         timeoutMs: options.timeoutMs,
         cacheMode: options.networkOnly === true ? "network-only" : "default",
         priority: options.priority
       });
+      if (url === MATCH_LIST_URL && acquired.cacheState === "STALE_IF_ERROR") state.registrationIndexFallback = true;
+      return acquired.data;
     } catch (error) {
       if (signal?.aborted || error?.category === "cancelled") throw new CancellationError();
       throw error;
@@ -1100,6 +1103,47 @@
       summary: `Recruit ${countText} rated approximately ${ratingText}.`,
       detail: `This practical portfolio targets ${targetLabel}. Projected board balance: P2K ${best.projected.p2kAdvantageBoards}, opponent ${best.projected.opponentAdvantageBoards}, ${best.projected.tiedBoards} tied across ${best.projected.boardCount} boards.` + relaxationDetail + opponentProjectionDetail
     };
+  }
+
+  function withMatchVerification(analysis, acquired) {
+    if (!analysis) return null;
+    const fetchedAt = Number(acquired?.fetchedAt ?? acquired?.warning?.fetchedAt);
+    return { ...analysis, verification: {
+      fetchedAt: Number.isFinite(fetchedAt) && fetchedAt > 0 ? fetchedAt : null,
+      cacheState: String(acquired?.cacheState || "")
+    } };
+  }
+
+  async function loadAnalyzedMatch(url, signal, synchronized = false) {
+    if (signal.aborted) throw new CancellationError();
+    // Explicit Analyze/Retry await a foreground conditional revalidation, even
+    // inside the normal five-minute cache TTL. Synchronized analyses may reuse
+    // recent data; if stale, await the refresh already started by the coordinator.
+    const options = { signal, attempts: REQUEST_ATTEMPTS };
+    let acquired = await window.P2K_API_CLIENT.jsonDetailed(url, {
+      ...options, cacheMode: synchronized ? "default" : "network-only"
+    });
+    if (synchronized && acquired.cacheState === "STALE") {
+      acquired = await window.P2K_API_CLIENT.jsonDetailed(url, { ...options, cacheMode: "network-only" });
+    }
+    if (signal.aborted) throw new CancellationError();
+    return withMatchVerification(analyzeMatch(acquired.data), acquired);
+  }
+
+  function verificationNote(match) {
+    const verification = match.verification;
+    if (!verification) return "";
+    const checked = verification.fetchedAt ? formatStartDate(verification.fetchedAt / 1000) : "unavailable";
+    const fallback = verification.cacheState === "STALE_IF_ERROR" || verification.cacheState === "STALE";
+    const message = verification.cacheState === "STALE_IF_ERROR" ? " · Refresh failed; cached data retained. Predictions may have changed."
+      : verification.cacheState === "STALE" ? " · Older cached data; predictions may have changed." : "";
+    return `<div class="p2k-match-verification${fallback ? " p2k-warning" : ""}">Last verified: ${escapeHTML(checked + message)}</div>`;
+  }
+
+  function retainedMatchNote() {
+    const count = state.matches.filter(match => ["STALE", "STALE_IF_ERROR"].includes(match.verification?.cacheState)).length;
+    const matchNote = count ? ` ${count} match${count === 1 ? " uses" : "es use"} older cached data; predictions may have changed.` : "";
+    return matchNote + (state.registrationIndexFallback ? " Registration list refresh failed; cached list used." : "");
   }
 
   function analyzeMatch(match) {
@@ -2390,6 +2434,7 @@ ${MODE.includeCopy ? `            <button
             Maximum per team: ${escapeHTML(formatMaximumPlayers(match.maxPlayers))}
           </div>
           <div>${lineupText}</div>
+          ${verificationNote(match)}
         </div>
         ${predictionSummary}
         ${reasons}
@@ -2894,7 +2939,7 @@ ${MODE.includeCopy ? `            <button
     inlineAuthoredStyles(card, clone);
 
     clone.querySelectorAll(
-      ".p2k-copy-html, .p2k-detail-toggle, .p2k-chart-expand"
+      ".p2k-copy-html, .p2k-detail-toggle, .p2k-chart-expand, .p2k-match-verification"
     ).forEach(control => control.remove());
 
     /*
@@ -2945,6 +2990,7 @@ ${MODE.includeCopy ? `            <button
             : ""
         }
       </div>
+      ${retainedMatchNote() ? `<div class="p2k-warning">${escapeHTML(retainedMatchNote().trim())}</div>` : ""}
       ${shownMatches.map(cardHTML).join("")}
     `;
 
@@ -3048,6 +3094,7 @@ ${MODE.includeCopy ? `            <button
     state.failedReferences = [];
     state.pendingReferences = [];
     state.failedDetails = [];
+    state.registrationIndexFallback = false;
     state.visibleCount = PAGE_SIZE;
     state.expandedDetails.clear();
     state.recruitmentRecapExpanded = false;
@@ -3079,7 +3126,7 @@ ${MODE.includeCopy ? `            <button
 
       if (total === 0) {
         state.processed = true;
-        setStatus("No registration matches were found.", "success", 100);
+        setStatus(`No registration matches were found.${retainedMatchNote()}`, retainedMatchNote() ? "working" : "success", 100);
         renderResults();
         window.P2K_ANALYSIS_COORDINATOR?.complete?.("upcoming", { synchronized, failedCount: 0, processedAt: Date.now() });
         return;
@@ -3093,10 +3140,7 @@ ${MODE.includeCopy ? `            <button
         registrationMatches,
         async reference => {
           if (signal.aborted) throw new CancellationError();
-          const matchData = await loadJSON(reference["@id"], signal);
-          // Keep the feeder independent of animation-frame scheduling.
-          if (signal.aborted) throw new CancellationError();
-          return analyzeMatch(matchData);
+          return loadAnalyzedMatch(reference["@id"], signal, synchronized);
         },
         {
           signal,
@@ -3171,8 +3215,8 @@ ${MODE.includeCopy ? `            <button
       const requestFailureCount = state.failedDetails.length;
       const nonDetailFailureCount = Math.max(0, requestFailureCount - state.failedCount);
       setStatus(
-        `Analysis ${pendingCount ? "paused" : "complete"}: ${state.matches.length} current registration match${state.matches.length === 1 ? "" : "es"} processed.${state.failedCount ? ` ${state.failedCount} match detail request${state.failedCount === 1 ? "" : "s"} failed.` : ""}${nonDetailFailureCount ? ` ${nonDetailFailureCount} additional API request${nonDetailFailureCount === 1 ? "" : "s"} failed.` : ""}${removalNote}${pendingCount ? ` ${pendingCount} match details remain pending; resume to continue.` : ""}`,
-        requestFailureCount ? "error" : pendingCount ? "working" : "success",
+        `Analysis ${pendingCount ? "paused" : "complete"}: ${state.matches.length} current registration match${state.matches.length === 1 ? "" : "es"} processed.${state.failedCount ? ` ${state.failedCount} match detail request${state.failedCount === 1 ? "" : "s"} failed.` : ""}${nonDetailFailureCount ? ` ${nonDetailFailureCount} additional API request${nonDetailFailureCount === 1 ? "" : "s"} failed.` : ""}${removalNote}${retainedMatchNote()}${pendingCount ? ` ${pendingCount} match details remain pending; resume to continue.` : ""}`,
+        requestFailureCount ? "error" : pendingCount || retainedMatchNote() ? "working" : "success",
         pendingCount ? Math.max(0, (total - pendingCount) / total * 100) : 100
       );
       window.CLUB_ANALYSIS_FAILURE_UI?.attach?.(statusText, state.failedDetails, { title: "Upcoming Matches analysis failures" });
@@ -3226,9 +3270,7 @@ ${MODE.includeCopy ? `            <button
       const batch = await window.P2K_API_CLIENT.processPriority(
         retryReferences,
         async reference => {
-          const matchData = await loadJSON(reference["@id"], signal, { networkOnly: true });
-          if (signal.aborted) throw new CancellationError();
-          return analyzeMatch(matchData);
+          return loadAnalyzedMatch(reference["@id"], signal);
         },
         {
           signal,
@@ -3256,8 +3298,8 @@ ${MODE.includeCopy ? `            <button
       renderResults();
       const incomplete = state.failedCount + state.pendingReferences.length;
       setStatus(
-        `Retry ${batch.cancelled || signal.aborted ? "cancelled" : incomplete ? "paused" : "complete"}: ${state.failedCount} failed, ${state.pendingReferences.length} pending. Loaded results retained.`,
-        state.failedCount ? "error" : incomplete ? "working" : "success",
+        `Retry ${batch.cancelled || signal.aborted ? "cancelled" : incomplete ? "paused" : "complete"}: ${state.failedCount} failed, ${state.pendingReferences.length} pending. Loaded results retained.${retainedMatchNote()}`,
+        state.failedCount ? "error" : incomplete || retainedMatchNote() ? "working" : "success",
         incomplete ? null : 100
       );
       window.CLUB_ANALYSIS_FAILURE_UI?.attach?.(statusText, state.failedDetails, { title: "Retry failures" });
@@ -3368,7 +3410,7 @@ ${MODE.includeCopy ? `            <button
       const acquired = await window.P2K_API_CLIENT.jsonDetailed(`https://api.chess.com/pub/match/${encodeURIComponent(matchId)}`, {
         signal: controller.signal, cacheMode: "network-only", attempts: REQUEST_ATTEMPTS
       });
-      const analyzedMatch = analyzeMatch(acquired.data);
+      const analyzedMatch = withMatchVerification(analyzeMatch(acquired.data), acquired);
       if (!analyzedMatch) throw new Error("The two match teams could not be identified.");
       state.historyContext = window.P2K_MATCH_HISTORY_UI?.createContext?.(matchId, acquired) || null;
       state.matches = [analyzedMatch];

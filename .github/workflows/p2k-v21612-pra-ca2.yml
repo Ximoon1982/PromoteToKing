@@ -1,8 +1,13 @@
-name: P2K 2.16.12 PRA-CA2 critical/digest reason parity qualification
+name: P2K 2.16.12 PRA-CA2 + MAF1 qualification
 on:
   push:
     branches: ['release/v2.16.12']
     paths:
+      - 'assets/js/shared/api-cache.js'
+      - 'assets/js/shared/api-request-coordinator.js'
+      - 'assets/js/shared/upcoming-analysis-core.js'
+      - 'AnalyzeMatches.htm'
+      - 'tests/maf1_browser.py'
       - 'server/emailalerts/src/MemberReason.php'
       - 'server/emailalerts/src/Simulation.php'
       - 'server/emailalerts/src/MessageRenderer.php'
@@ -38,6 +43,14 @@ jobs:
           php tests/pra_g36_preparation.php
           php tests/pra_do_v21612.php
           php tests/pra_ca_v21612.php
+      - name: Match Assistant freshness browser regression
+        run: |
+          python3 -m pip install playwright
+          if ! command -v google-chrome && ! command -v chromium; then python3 -m playwright install chromium; fi
+          for f in assets/js/shared/{api-cache,api-request-coordinator,upcoming-analysis-core}.js; do node --check "$f" || exit 1; done
+          node tests/pra_g35_match404.cjs
+          node tests/gao1_analyzer.cjs
+          python3 tests/maf1_browser.py
       - uses: actions/download-artifact@v4
         with:
           name: P2K-2.16.12-PRA-CA-installer
