@@ -290,6 +290,7 @@ final class Simulation
             if($state==='qualifying'){
                 require_once __DIR__.'/MemberReason.php';
                 $entry['manualCritical']=$critical;
+                if($critical)$entry['criticalLineup']=MemberReason::criticalLineup($d,$limits,$completeRatings);
                 $oddsKey='win:'.($critical?'critical:':'digest:').$cacheKey;
                 $odds=!$completeRatings?null:($memo!==null&&array_key_exists($oddsKey,$memo)?$memo[$oddsKey]:MemberReason::project($d,$limits,(float)($identity[$variant==='chess960'?'chess960':'classical']??0),$need,$critical));
                 if($memo!==null&&count($memo)<4096)$memo[$oddsKey]=$odds;

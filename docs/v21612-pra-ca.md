@@ -1,0 +1,3 @@
+PRA-CA — Critical alert analysis (2.16.12)
+
+Critical emails retain the administration request and any personalized digest-style reason or reliable win-probability improvement. Verified current registration counts, minimum-lineup shortages and available lineup capacity are included even when an administrative call is outside automatic Radar priority. Missing registered ratings are explicitly disclosed; no unreliable estimate is generated. The strict >5 percentage-point win probability display threshold, all eligibility/consent/freshness checks, critical campaign approval and recipient scope, digest behaviour, SMTP and acquisition paths remain unchanged. No schema migration or new API requests. Preview then promote through Release Control.

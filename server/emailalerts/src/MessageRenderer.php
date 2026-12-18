@@ -46,7 +46,7 @@ final class MessageRenderer
             $id=(string)($m['matchId']??'');
             if(!preg_match('/^[1-9][0-9]{0,18}$/D',$id))throw new \InvalidArgumentException('Invalid planned match.');
             $name=(string)($m['name']??'Match #'.$id);$opponent=(string)($m['opponentName']??'');
-            $date=preg_replace('/\b(\d{2}:\d{2}):\d{2}\b/','$1',(string)($m['localTime']??'Start time unavailable'));$reason=MemberReason::describe($m);
+            $date=preg_replace('/\b(\d{2}:\d{2}):\d{2}\b/','$1',(string)($m['localTime']??'Start time unavailable'));$reason=MemberReason::describe($m,$kind==='critical');
             $facts=self::facts($m);
             $url='https://www.chess.com/club/matches/'.$id;$logo=self::logo((string)($logos[$id]??''));
             $text.="\n".$name."\n".($opponent!==''?'Opponent: '.$opponent."\n":'').'Starts: '.$date."\n".($facts?implode("\n",$facts)."\n":'').'Why you are needed: '.$reason."\nJoin match: ".$url."\n";

@@ -62,10 +62,30 @@ final class MemberReason
         $x=(int)round($a*100);$y=(int)round($b*100);
         return "Your participation could increase our estimated chances of winning from {$x}% to {$y}%.";
     }
-    public static function describe(array $m):string
+    /** Critical calls may be deliberately selected outside Radar priority.
+     * Complete, verified registration counts are still useful even when
+     * registered ratings are missing. Counts are registrations, not eligible
+     * rating-filtered boards or hypothetical recruits. */
+    public static function criticalLineup(array $d,array $limits,bool $completeRatings):string
+    {
+        if(empty($d['verified'])||empty($d['rosterComplete'])||!is_int($d['oursCount']??null)||!is_int($d['opponentCount']??null))return '';
+        $ours=$d['oursCount'];$other=$d['opponentCount'];
+        if($ours<0||$other<0)return '';
+        $min=max(0,(int)($limits['minimumPlayers']??0));$max=max(0,(int)($limits['maximumPlayers']??0));
+        $text="Current registrations: P2K {$ours}, opponent {$other}.";
+        if($ours<$min){$gap=$min-$ours;$text.=' We need '.$gap.' more '.($gap===1?'registration':'registrations').' to reach the match minimum.';}
+        elseif($max>0&&$ours>=$max)$text.=' Our lineup has reached the maximum team size.';
+        else{
+            $gap=max(0,min($other,$max?:PHP_INT_MAX)-$ours);
+            if($gap>0)$text.=' There is room for '.$gap.' more '.($gap===1?'registration':'registrations').' against the opponent’s current lineup.';
+        }
+        if(!$completeRatings)$text.=' Some registered player ratings are missing, so a personalized rating-based estimate is unavailable.';
+        return $text;
+    }
+    public static function describe(array $m,bool $critical=false):string
     {
         $reason=(string)($m['reason']??'');$odds=$m['winOdds']??null;
-        $manual=!empty($m['manualCritical'])||$reason==='Administrator-requested reinforcement';
+        $manual=$critical||!empty($m['manualCritical'])||$reason==='Administrator-requested reinforcement';
         $purpose=$manual?'The club administration has requested reinforcements for this match.':'';
         $detail='';
         if(str_starts_with($reason,'Minimum lineup shortage'))$detail='Help us reach the minimum number of players.';
@@ -81,6 +101,7 @@ final class MemberReason
         }
         elseif(!$manual)$detail='Your participation would strengthen our lineup.';
         $percentage=is_array($odds)?self::probabilityText($odds):'';
-        return implode(' ',array_filter([$purpose,$detail,$percentage],static fn($v)=>$v!==''));
+        $lineup=$manual&&is_string($m['criticalLineup']??null)?$m['criticalLineup']:'';
+        return implode(' ',array_filter([$purpose,$detail,$lineup,$percentage],static fn($v)=>$v!==''));
     }
 }

@@ -1,0 +1,57 @@
+name: P2K 2.16.12 PRA-CA critical alert analysis qualification
+on:
+  push:
+    branches: ['release/v2.16.12']
+    paths:
+      - 'server/emailalerts/src/MemberReason.php'
+      - 'server/emailalerts/src/Simulation.php'
+      - 'server/emailalerts/src/MessageRenderer.php'
+      - 'tests/pra_ca_v21612.php'
+      - 'tools/build-p2k-v21612-pra-ca.py'
+      - 'docs/v21612-pra-ca.md'
+      - '.github/workflows/p2k-v21612-pra-ca.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite,sodium
+          coverage: none
+      - name: Syntax, canonical regressions and critical analysis
+        run: |
+          for f in server/emailalerts/src/{MemberReason,Simulation,MessageRenderer}.php tests/pra_ca_v21612.php; do php -l "$f" || exit 1; done
+          php tests/pra_d_renderer_v21611.php
+          php tests/pra_b2_v21611.php
+          php tests/pra_b3_v21611.php
+          php tests/pra_c_v21611.php
+          php tests/pra_g31_v21612.php
+          php tests/pra_g34_digest_simulator.php
+          php tests/pra_g36_preparation.php
+          php tests/pra_do_v21612.php
+          php tests/pra_ca_v21612.php
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.16.12-PRA-DO-installer
+          run-id: 50274271423
+          github-token: ${{ github.token }}
+          path: base
+      - name: Build cumulative candidate and qualify actual archive
+        run: |
+          python3 tools/build-p2k-v21612-pra-ca.py base/P2K_2.16.12_PRA_DO_RC_7dc5a47bd190.zip
+          php tests/rcp1_release_zip.php dist/P2K_2.16.12_PRA_CA_RC_*.zip
+          (cd dist && sha256sum -c P2K_PRA_CA_SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.16.12-PRA-CA-installer
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
