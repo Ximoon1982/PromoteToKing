@@ -9,7 +9,7 @@ FIXTURE=r'''() => {
  const id="5010288",other="5014960",url=id=>"https://api.chess.com/pub/match/"+id;
  const makeTeam=(slug,ratings)=>({"@id":"https://api.chess.com/pub/club/"+slug,name:slug,players:ratings.map((r,i)=>r==null?{username:slug+i}:{username:slug+i,rating:r}),score:0});
  const start=Math.floor(Date.now()/1000)+86400;
- const list={registered:[id,other].map((id,i)=>({"@id":url(id),name:i?"Chessfighters":"Team Italia",opponent:"https://api.chess.com/pub/club/"+(i?"chessfighters":"team-italia"),start_time:start})),in_progress:[],finished:[]};
+ const list={registered:[id,other].map((id,i)=>({"@id":url(id),name:i?"Chessfighters":"Team Italia",opponent:"https://api.chess.com/pub/club/"+(i?"chessfighters":"team-italia"),time_class:"daily",start_time:start})),in_progress:[],finished:[]};
  const match=(id)=>({"@id":url(id),id:Number(id),name:id==="5010288"?"Team Italia":"Chessfighters",status:"registration",start_time:start,boards:id==="5010288"?43:2,settings:{max_rating:1400,min_team_players:1,time_class:"daily"},teams:{team1:makeTeam("promote-to-king",id==="5010288"?[...Array(46).fill(1250),null,null,null]:[1250,window.rating]),team2:makeTeam(id==="5010288"?"team-italia":"chessfighters",Array(id==="5010288"?43:2).fill(1100))}});
  window.rating=null;window.calls=[];
  const response=async(u,o={})=>{if(o.cacheProbe)throw Object.assign(Error("miss"),{code:"CACHE_MISS"});calls.push({u,mode:o.cacheMode});return {data:u.includes("/club/")?list:match(u.split("/").pop()),cacheState:"REFRESH",fetchedAt:Date.now(),transport:"fetch"}};
