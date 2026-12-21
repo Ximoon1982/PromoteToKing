@@ -1,0 +1,69 @@
+name: P2K 2.16.12 CACHE1 MAF2 MAF3 qualification
+on:
+  push:
+    branches: ['release/v2.16.12']
+    paths:
+      - '.github/workflows/p2k-v21612-maint1.yml'
+      - 'tools/build-p2k-v21612-maint1.py'
+      - 'tests/cache1_filesystem.php'
+      - 'tests/maf2_maintenance.cjs'
+      - 'tests/maf3_browser.py'
+      - 'server/shared/FilesystemCache.php'
+      - 'server/shared/SharedChessGateway.php'
+      - 'assets/js/shared/api-transport.js'
+      - 'assets/js/shared/registration-forecast.js'
+      - 'assets/js/pages/match-creation-analyzer.js'
+      - 'assets/js/pages/match-creation-charts.js'
+      - 'assets/js/pages/analyze-match.js'
+      - 'assets/js/pages/find-match.js'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite,sodium
+          coverage: none
+      - name: PHP cache and canonical Green regressions
+        run: |
+          php -l server/shared/FilesystemCache.php
+          php -l server/shared/SharedChessGateway.php
+          php -l server/team-points/public/detailed-match-analysis.php
+          php tests/cache1_filesystem.php
+          php tests/gao1_reuse.php
+          php tests/gao2_historical.php
+      - name: JavaScript and browser regressions
+        run: |
+          for f in assets/js/shared/{api-transport,api-request-coordinator,registration-forecast,match-history-ui}.js assets/js/pages/{analyze-match,match-creation-analyzer,match-creation-charts,find-match}.js; do node --check "$f" || exit 1; done
+          node tests/maf2_maintenance.cjs
+          node tests/gao1_analyzer.cjs
+          node tests/pra_g35_match404.cjs
+          python3 -m pip install playwright
+          if ! command -v google-chrome && ! command -v chromium; then python3 -m playwright install chromium; fi
+          python3 tests/maf1_browser.py
+          python3 tests/maf3_browser.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.16.12-PRA-CA2-installer
+          run-id: 50325660736
+          github-token: ${{ github.token }}
+          path: base
+      - name: Build cumulative candidate and qualify actual archive
+        run: |
+          python3 tools/build-p2k-v21612-maint1.py base/P2K_2.16.12_PRA_CA2_RC_482c542b65d7.zip
+          php tests/rcp1_release_zip.php dist/P2K_2.16.12_MAINT1_RC_*.zip
+          (cd dist && sha256sum -c P2K_MAINT1_SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.16.12-MAINT1-installer
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30

@@ -550,7 +550,7 @@
                   <td>${record.webUrl
                     ? `<a href="${escapeHTML(record.webUrl)}" target="_blank" rel="noopener" title="${escapeHTML(record.name)}">${escapeHTML(record.name)}</a>`
                     : `<strong title="${escapeHTML(record.name)}">${escapeHTML(record.name)}</strong>`
-                  }<span>${escapeHTML(record.opponentName)} · ${escapeHTML(startTimeLabel(record.startTime))}</span></td>
+                  }<span>${escapeHTML(record.opponentName)} · ${escapeHTML(startTimeLabel(record.startTime))}</span>${mode==="points"&&!record.registrationForecast?.forecast?`<span>${escapeHTML(record.registrationForecast?.reason||"Match detail unavailable")}${record.forecastRefreshFailed?" · Refresh failed; previous detail retained":""}</span>`:""}</td>
                   ${!isRegistration?"<td>"+escapeHTML(statusLabel(record.status))+"</td>":""}
                   ${mode==="boards"?"<td>"+escapeHTML(boardLabel(record.boards))+"</td>":mode==="members"?"<td>"+escapeHTML(boardLabel(record.registrationForecast?.members))+"</td>":mode==="points"?"<td>"+escapeHTML(pct(record.registrationForecast?.forecast?.win))+"</td><td>"+escapeHTML(fmt(record.registrationForecast?.forecast?.projected))+"</td>":""}
                 </tr>

@@ -178,6 +178,16 @@
       const matchDetailProvenance=new Map();
       const greenDetails=new Map();
       let acquisitionStats={started:0,payload:0,unchanged:0,failed:0,deferred:0,cancelled:0,background:0};
+      const newGreenStats=()=>({requested:0,batches:0,returned:0,usable:0,rejected:0,issues:[]});
+      let greenStats=newGreenStats();
+      function greenText(s){
+        return `Green projection lookup: ${s.requested} requested · ${s.batches} batches · ${s.returned} returned · ${s.usable} accepted · ${s.rejected} rejected${s.issues.length?" · "+s.issues.join("; "):""}. Browser cache hits do not enter this lookup.`;
+      }
+      function paintDiagnostics(){
+        const nodes=document.querySelectorAll?.("[data-p2k-acquisition-counters]")||[];
+        for(const node of nodes)node.textContent=acquisitionText(acquisitionStats);
+        for(const node of document.querySelectorAll?.("[data-p2k-green-counters]")||[])node.textContent=greenText(greenStats);
+      }
       function acquisitionText(s){
         return "Match-detail acquisition operations: "+s.started+" started ("+s.background+" background) · "+s.payload+" payloads · "+s.unchanged+" HTTP 304 unchanged · "+s.failed+" failed · "+s.deferred+" deferred · "+s.cancelled+" cancelled. Counts are transport tasks, not physical HTTP requests or gateway-internal retries; club index excluded.";
       }
@@ -185,16 +195,14 @@
         return event=>{
           if(Object.hasOwn(stats,event.phase))stats[event.phase]++;
           if(event.phase==="started"&&event.background)stats.background++;
-          if(stats===acquisitionStats){
-            const node=document.getElementById("p2kDetailAcquisitionCounters");
-            if(node)node.textContent=acquisitionText(stats);
-          }
+          if(stats===acquisitionStats)paintDiagnostics();
         };
       }
       async function prefetchGreenDetails(records,signal=null){
         greenDetails.clear();
         if(P2K_CLUB_SLUG.toLowerCase()!=="promote-to-king")return;
         const refs=records.map(record=>({record,url:String(record?.summary?.["@id"]||record.apiUrl||"")})).filter(x=>/^https:\/\/api\.chess\.com\/pub\/match\/[1-9]\d{0,15}\/?$/.test(x.url));
+        greenStats.requested+=refs.length;
         for(let i=0;i<refs.length;i+=50){
           if(signal?.aborted)throw new CancelledError();
           const chunk=refs.slice(i,i+50);
@@ -204,12 +212,15 @@
           if(signal?.aborted)abort();else signal?.addEventListener("abort",abort,{once:true});
           const timer=window.setTimeout(abort,6000);
           try{
+            greenStats.batches++;
             const response=await fetch("server/team-points/public/analyzer-green-details.php?ids="+encodeURIComponent(ids.join(",")),{credentials:"same-origin",cache:"no-store",signal:timeout.signal});
-            if(!response.ok)break;
+            if(!response.ok){greenStats.issues.push("Lookup stopped: HTTP "+(response.status||"unknown"));break;}
             const data=await response.json();
-            if(data?.ok!==true||data.source!=="green_analyzer_projection"||!data.matches)break;
+            if(data?.ok!==true||data.source!=="green_analyzer_projection"||!data.matches||typeof data.matches!=="object"){greenStats.issues.push("Lookup stopped: invalid projection response");break;}
             for(let j=0;j<chunk.length;j++){
               const {record,url}=chunk[j],hit=data.matches[ids[j]],d=hit?.detail;
+              if(!hit)continue;
+              greenStats.returned++;greenStats.rejected++;
               const expected=record.status==="inProgress"?"in_progress":record.status;
               if(!d||String(d.id)!==ids[j]||d.status!==expected||typeof hit.verified_at!=="number")continue;
               const teams=Object.values(d.teams||{});
@@ -217,29 +228,31 @@
               const opponent=opponentSlug(record.summary?.opponent).toLowerCase();
               if(opponent&&!teams.some(t=>opponentSlug(t?.["@id"]).toLowerCase()===opponent))continue;
               greenDetails.set(url,hit);
+              greenStats.usable++;greenStats.rejected--;
             }
-          }catch(error){if(signal?.aborted)throw new CancelledError();break;}
-          finally{window.clearTimeout(timer);signal?.removeEventListener("abort",abort);}
+          }catch(error){if(signal?.aborted)throw new CancelledError();greenStats.issues.push(timeout.signal.aborted?"Lookup stopped: six-second timeout":"Lookup stopped: request or JSON failure");break;}
+          finally{window.clearTimeout(timer);signal?.removeEventListener("abort",abort);paintDiagnostics();}
         }
       }
-      async function loadJSON(url, runId = null, signal = null, cacheProbe = false) {
+      async function loadJSON(url, runId = null, signal = null, cacheProbe = false, forceRefresh = false) {
         throwIfCancelled(runId);
         if (!window.P2K_API_CLIENT) throw new Error("P2K_API_CLIENT is not loaded.");
         try {
           const api=window.P2K_API_CLIENT;
+          if(forceRefresh&&cacheProbe)throw Object.assign(new Error("Foreground revalidation required"),{category:"cache",code:"CACHE_MISS",url});
           if(/^https:\/\/api\.chess\.com\/pub\/match\/\d+\/?$/.test(url)&&typeof api.jsonDetailed==="function"){
-            const green=!cacheProbe?greenDetails.get(url):null;
+            const green=!cacheProbe&&!forceRefresh?greenDetails.get(url):null;
             if(green){
               const age=Date.now()/1000-green.verified_at;
               if(!green.partial&&(green.detail.status==="finished"||(green.detail.status==="in_progress"&&green.prior_http_status===404)||(age>=-60&&age<=(green.detail.status==="in_progress"?3600:300)))){
                 matchDetailProvenance.set(url,green.prior_http_status===404?"GREEN_AFTER_404":"GREEN");return green.detail;
               }
             }
-            const r=await api.jsonDetailed(url,{signal,attempts:REQUEST_ATTEMPTS,cacheProbe,allowMatch404Fallback:true,acquisitionObserver:acquisitionObserver(acquisitionStats)});
+            const r=await api.jsonDetailed(url,{signal,attempts:REQUEST_ATTEMPTS,cacheProbe,...(forceRefresh?{cacheMode:"network-only"}:{}),allowMatch404Fallback:true,acquisitionObserver:acquisitionObserver(acquisitionStats)});
             const state=r.cacheState||"UNKNOWN";
             matchDetailProvenance.set(url,["REFRESH","MISS"].includes(state)&&r.transport==="conditional-cache"?"REVALIDATED":state);return r.data;
           }
-          return await api.json(url,{signal,attempts:REQUEST_ATTEMPTS,cacheProbe});
+          return await api.json(url,{signal,attempts:REQUEST_ATTEMPTS,cacheProbe,...(forceRefresh?{cacheMode:"network-only"}:{})});
         } catch (error) {
           if (signal?.aborted || error?.category === "cancelled") throw new CancelledError();
           throw error;
@@ -699,7 +712,7 @@
         return detailQueuePlan(records).all;
       }
 
-      async function loadDetailedRecords(records, runId, resume = false, targetStage = "all") {
+      async function loadDetailedRecords(records, runId, resume = false, targetStage = "all", forceRegistration = false) {
         const plan = detailQueuePlan(records);
         const orderedQueue = targetStage === "registration"
           ? plan.registration
@@ -797,7 +810,8 @@
                 record.summary["@id"],
                 runId,
                 activeController?.signal || null,
-                cacheProbe
+                cacheProbe,
+                forceRegistration && record.status==="registered"
               );
             } catch (caughtError) {
               if (caughtError instanceof CancelledError || caughtError?.deferred === true || (cacheProbe && caughtError?.code === "CACHE_MISS")) throw caughtError;
@@ -811,7 +825,7 @@
           {
             signal: activeController?.signal || null,
             cacheFirst: true,
-            beforeNetwork: prefetchGreenDetails,
+            beforeNetwork: (items,signal)=>prefetchGreenDetails(forceRegistration?items.filter(record=>record.status!=="registered"):items,signal),
             getKey: record => String(record?.summary?.["@id"] || record?.apiUrl || ""),
             getPriority: record => Number(record?.priority || 0),
             onProgress: progressState => {
@@ -2099,6 +2113,7 @@
           status: String(record?.status || ""),
           detailState: String(record?.detailState || "pending"),
           registrationForecast: record?.registrationForecast ?? null,
+          forecastRefreshFailed: Boolean(record?.targetedRefreshError),
           apiUrl: String(record?.apiUrl || record?.summary?.["@id"] || "")
         });
         window.P2K_MATCH_CREATION_CHART_BUCKETS = {
@@ -2129,7 +2144,7 @@
         const pausedWithRecentData =
           analysisState.phase === "paused" && knownRecentBoards > 0;
 
-        let detailNote = "";
+        let detailNote = "", technicalNote = "";
         if (analysisState.phase === "basic") {
           detailNote = `
             <div class="p2k-detail-note">
@@ -2193,8 +2208,9 @@
           const breakdown=[["Registration",records.registered],["Ongoing",records.inProgress],["Finished",records.finished]].map(([label,rs])=>`${label}: ${rs.filter(r=>r.detailSource==="GREEN"||r.detailSource==="GREEN_AFTER_404").length} full / ${rs.filter(r=>r.greenPartial).length} partial Green`).join(" · ");
           const historical=allRecords.filter(r=>r.greenHistoricalAt&&r.status!=="finished");
           if(historical.length)detailNote+=`<div class="p2k-detail-note">${historical.length} non-final matches use last verified Green data; oldest observation ${escapeHTML(new Date(Math.min(...historical.map(r=>r.greenHistoricalAt))*1000).toISOString())}. Scores may have changed.</div>`;
-          detailNote+=`<div class="p2k-detail-note">Green reuse by status: ${breakdown}. ${partial} incomplete match details retain verified historical fields.</div><div class="p2k-detail-note">Detail coverage: ${cached} browser cached (${fallback} after acquisition error) · ${green} Green projections (${green404} with prior HTTP 404) · ${revalidated} HTTP 304 unchanged · ${acquired} acquired · ${unknown} source unclassified · ${failedCount} unavailable · ${pendingCount} pending.</div><div class="p2k-detail-note" id="p2kDetailAcquisitionCounters">${escapeHTML(acquisitionText(acquisitionStats))}</div>`;
+          technicalNote+=`<div class="p2k-detail-note">Green reuse by status: ${breakdown}. ${partial} incomplete match details retain verified historical fields.</div><div class="p2k-detail-note">Detail coverage: ${cached} browser cached (${fallback} after acquisition error) · ${green} Green projections (${green404} with prior HTTP 404) · ${revalidated} HTTP 304 unchanged · ${acquired} acquired · ${unknown} source unclassified · ${failedCount} unavailable · ${pendingCount} pending.</div><div class="p2k-detail-note" data-p2k-acquisition-counters>${escapeHTML(acquisitionText(acquisitionStats))}</div><div class="p2k-detail-note" data-p2k-green-counters>${escapeHTML(greenText(greenStats))}</div>`;
         }
+        const diagnostics=technicalNote?`<details class="p2k-detail-note"><summary>Technical diagnostics</summary>${technicalNote}</details>`:"";
         const showBoardAverage =
           recentDetailsComplete || pausedWithRecentData;
         const averageBoardsDisplay = showBoardAverage
@@ -2270,9 +2286,10 @@
                 boardAverageSubvalue
               )}
             </div>
-            ${detailNote}
             ${renderRegistrationTable(records.registered)}
             ${renderChartSection(chartData)}
+            ${detailNote}
+            ${diagnostics}
           </div>
 
           <div
@@ -2284,6 +2301,7 @@
           >
             ${renderOpponents(opponentGroups)}
             ${detailNote}
+            ${diagnostics}
           </div>
 
           <div
@@ -2295,6 +2313,7 @@
           >
             ${renderScoring(records, analysisState)}
             ${detailNote}
+            ${diagnostics}
           </div>
         `;
 
@@ -2328,12 +2347,12 @@
           missing,
           async (record, _index, _key, cacheProbe) => {
             if (record.detailState === "failed") Object.assign(record, createRecord(record.summary, record.status, null, null));
-            const detail = await loadJSON(record.summary?.["@id"] || record.apiUrl, null, null, cacheProbe);
+            const detail = await loadJSON(record.summary?.["@id"] || record.apiUrl, null, null, cacheProbe, scope==="registration");
             return { record, detail };
           },
           {
             cacheFirst: true,
-            beforeNetwork: prefetchGreenDetails,
+            beforeNetwork: scope==="registration"?undefined:prefetchGreenDetails,
             getKey: (record, index) => String(record.summary?.["@id"] || record.apiUrl || index),
             onProgress: progress => onProgress?.({ current: progress.settled, total: progress.total, message: `Loading board detail ${progress.settled} / ${progress.total}` })
           }
@@ -2344,7 +2363,8 @@
         }
         for (const entry of detailBatch.failures) {
           console.error(entry.error);
-          Object.assign(entry.item, createRecord(entry.item.summary, entry.item.status, null, entry.error));
+          if(entry.item.detailState!=="loaded")Object.assign(entry.item, createRecord(entry.item.summary, entry.item.status, null, entry.error));
+          else entry.item.targetedRefreshError=entry.error;
           failed += 1;
         }
         currentRecords.failed = [...currentRecords.registered, ...currentRecords.inProgress, ...currentRecords.finished].filter(record => record.detailState === "failed").length;
@@ -2406,7 +2426,25 @@
         if (!resume && hasDetailedAnalysisCompleted) {
           // Explicit refresh after a complete run starts fresh. The first detailed
           // run reuses any details already loaded by chart drill-down.
+          // A manual refresh must also refresh the index (new/cancelled matches).
+          // Keep the existing loaded results if that request cannot be refreshed.
+          if(!synchronized){
+            try{
+              const refreshed=await window.P2K_API_CLIENT.jsonDetailed(MATCH_LIST_URL,{signal:activeController.signal,cacheMode:"network-only",attempts:REQUEST_ATTEMPTS});
+              throwIfCancelled(runId);
+              if(refreshed.cacheState==="STALE_IF_ERROR")throw new Error("Club match list revalidation failed");
+              if(!refreshed.data||typeof refreshed.data!=="object")throw new Error("Invalid club match list");
+              basicData=refreshed.data;
+            }catch(error){
+              const cancelled=error instanceof CancelledError||activeController?.signal?.aborted||error?.category==="cancelled";
+              isDetailedAnalysisRunning=false;activeController=null;analyzeButton.disabled=false;analyzeButton.textContent="Refresh analyzis";
+              setStatus(cancelled?"Refresh cancelled; previous results retained.":"Unable to refresh the match list; previous results retained.","warning");
+              if(!cancelled)attachAnalysisFailures([{error,url:MATCH_LIST_URL,phase:"Match list",matchName:"Club match list"}]);
+              return;
+            }
+          }
           currentRecords = buildBasicRecords(basicData);
+          greenStats=newGreenStats();
           acquisitionStats={started:0,payload:0,unchanged:0,failed:0,deferred:0,cancelled:0,background:0};
           matchDetailProvenance.clear();greenDetails.clear();
         }
@@ -2451,7 +2489,7 @@
         );
 
         try {
-          await loadDetailedRecords(currentRecords, runId, resume, targetStage);
+          await loadDetailedRecords(currentRecords, runId, resume, targetStage, !synchronized);
           throwIfCancelled(runId);
 
           if (targetStage !== "all") {

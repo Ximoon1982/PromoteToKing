@@ -69,14 +69,20 @@ final class FilesystemCache
         $raw = @file_get_contents($path);
         if ($raw === false || $raw === '') return null;
         $decoded = @gzdecode($raw);
-        if ($decoded === false) {
-            @unlink($path);
+        // An invalid entry is a cache miss, not an acquisition failure. Do not
+        // unlink here: a concurrent writer may already have atomically replaced it.
+        if ($decoded === false) return null;
+        $payload = json_decode($decoded, true);
+        if (!is_array($payload) || !is_string($payload['url_hash'] ?? null) || !hash_equals($payload['url_hash'], hash('sha256', $url))) return null;
+        $status = (int)($payload['status_code'] ?? 0);
+        $body = $payload['body_json'] ?? null;
+        if ($status >= 200 && $status < 300) {
+            if (!is_string($body) || !is_array(json_decode($body, true))) return null;
+        } elseif (!in_array($status, [404, 410], true) || $body !== null) {
             return null;
         }
-        $payload = json_decode($decoded, true);
-        if (!is_array($payload) || !hash_equals((string)($payload['url_hash'] ?? ''), hash('sha256', $url))) {
-            @unlink($path);
-            return null;
+        foreach (['etag', 'last_modified'] as $validator) {
+            if (isset($payload[$validator]) && !is_string($payload[$validator])) return null;
         }
         return [
             'status_code' => (int)($payload['status_code'] ?? 0),

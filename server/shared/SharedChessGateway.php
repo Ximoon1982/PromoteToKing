@@ -80,7 +80,7 @@ final class SharedChessGateway
 
         $cache = $this->cache->get($url);
         $attestedReusable = $force && $canonicalVerification && $attestedReuseSeconds > 0 && $this->isRecentAttestedOAuth($cache, $attestedReuseSeconds);
-        if ((!$force || $attestedReusable) && $this->isFresh($cache)) {
+        if ((!$force || $attestedReusable) && $this->isFresh($cache) && ($allowNotFound || !in_array((int)$cache['status_code'], [404, 410], true))) {
             $this->cacheHits++;
             $status = (int)($cache['status_code'] ?? 0);
             if ($allowNotFound && in_array($status, [404, 410], true)) return null;
@@ -99,7 +99,7 @@ final class SharedChessGateway
         try {
             $cache = $this->cache->get($url);
             $attestedReusable = $force && $canonicalVerification && $attestedReuseSeconds > 0 && $this->isRecentAttestedOAuth($cache, $attestedReuseSeconds);
-            if ((!$force || $attestedReusable) && $this->isFresh($cache)) {
+            if ((!$force || $attestedReusable) && $this->isFresh($cache) && ($allowNotFound || !in_array((int)$cache['status_code'], [404, 410], true))) {
                 $this->cacheHits++;
                 $status = (int)($cache['status_code'] ?? 0);
                 if ($allowNotFound && in_array($status, [404, 410], true)) return null;
@@ -111,8 +111,11 @@ final class SharedChessGateway
                 'Accept: application/json',
                 'User-Agent: ' . (string)($this->app['shared_gateway_user_agent'] ?? $this->app['user_agent'] ?? 'PromoteToKing-Gateway/2.9.5 (+https://www.promotetoking.org/)'),
             ];
-            if (!empty($cache['etag'])) $headers[] = 'If-None-Match: ' . $cache['etag'];
-            if (!empty($cache['last_modified'])) $headers[] = 'If-Modified-Since: ' . $cache['last_modified'];
+            // Negative cache entries have no representation to revalidate.
+            if ($cache !== null && (int)$cache['status_code'] >= 200 && (int)$cache['status_code'] < 300) {
+                if (!empty($cache['etag'])) $headers[] = 'If-None-Match: ' . $cache['etag'];
+                if (!empty($cache['last_modified'])) $headers[] = 'If-Modified-Since: ' . $cache['last_modified'];
+            }
             // CTAR: the lock protects only launch pacing/state reservation. Never hold
             // one global exclusive lock across the upstream HTTP transfer.
             $this->recordRequestTimestamp();

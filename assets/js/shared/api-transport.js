@@ -84,7 +84,7 @@
         return headers;
       }
 
-      async function executeFetch(url, { headers, signal, timeoutMs, conditional = false, priority = 0, trafficClass = "foreground", route = {}, deferMode = "wait" }) {
+      async function executeFetch(url, { headers, signal, timeoutMs, conditional = false, priority = 0, trafficClass = "foreground", route = {}, deferMode = "wait", forcePayload = false }) {
         await waitForRealOAuthDecision();
         // Once a logical request selects verified OAuth, keep its route for
         // conditional fetches and all subsequent attempts, even on expiry.
@@ -101,7 +101,7 @@
         const combined = combineSignal(signal, timeoutMs, url);
         try {
           return await nativeFetch(url, {
-            method: "GET", mode: "cors", cache: "no-cache", credentials: "omit",
+            method: "GET", mode: "cors", cache: forcePayload ? "no-store" : "no-cache", credentials: "omit",
             referrerPolicy: "no-referrer", headers, signal: combined.signal
           });
         } catch (error) {
@@ -117,16 +117,21 @@
         const route = options.acquisitionRoute || {};
         const timeoutMs = integer(options.timeoutMs, defaultTimeoutMs, 1_000, 120_000);
         const baseHeaders = new Headers(options.headers || { Accept: "application/json" });
+        const forcePayload = options.forcePayload === true;
+        if (forcePayload) {
+          baseHeaders.delete("If-None-Match");
+          baseHeaders.delete("If-Modified-Since");
+        }
         const conditionalHeaders = new Headers(baseHeaders);
-        const hasConditional = Boolean(cachedEntry?.etag || cachedEntry?.lastModified);
-        if (cachedEntry?.etag) conditionalHeaders.set("If-None-Match", cachedEntry.etag);
-        if (cachedEntry?.lastModified) conditionalHeaders.set("If-Modified-Since", cachedEntry.lastModified);
+        const hasConditional = !forcePayload && Boolean(cachedEntry?.etag || cachedEntry?.lastModified);
+        if (hasConditional && cachedEntry?.etag) conditionalHeaders.set("If-None-Match", cachedEntry.etag);
+        if (hasConditional && cachedEntry?.lastModified) conditionalHeaders.set("If-Modified-Since", cachedEntry.lastModified);
 
         let response;
         try {
           response = await executeFetch(url, {
             headers: hasConditional ? conditionalHeaders : baseHeaders, signal, timeoutMs,
-            conditional: hasConditional, priority: Number(options.priority) || 0, route, deferMode: options.deferMode,
+            conditional: hasConditional, forcePayload, priority: Number(options.priority) || 0, route, deferMode: options.deferMode,
             trafficClass: options.trafficClass === "background" ? "background" : "foreground"
           });
         } catch (conditionalError) {
@@ -152,7 +157,7 @@
           }
         }
 
-        if (response.status === 304 && cachedEntry) return { ...cachedEntry, fetchedAt: Date.now(), transport: "conditional-cache" };
+        if (response.status === 304 && cachedEntry && hasConditional) return { ...cachedEntry, fetchedAt: Date.now(), transport: "conditional-cache" };
         if (!response.ok) {
           const status = Number(response.status) || 0;
           const category = categoryForStatus(status);
@@ -172,8 +177,8 @@
         }
         return {
           url, body, status: Number(response.status) || 200, statusText: response.statusText || "OK",
-          headers: responseHeaders(response), etag: response.headers.get("etag") || cachedEntry?.etag || "",
-          lastModified: response.headers.get("last-modified") || cachedEntry?.lastModified || "",
+          headers: responseHeaders(response), etag: response.headers.get("etag") || "",
+          lastModified: response.headers.get("last-modified") || "",
           fetchedAt: Date.now(), transport: "fetch"
         };
       }

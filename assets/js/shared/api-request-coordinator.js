@@ -49,7 +49,12 @@
         if (cache?.coordinate && options.cacheMode !== "no-store") {
           const attempts = integer(options.attempts, defaultAttempts, 1, 6);
           const leaseMs = Math.max(90_000, (integer(options.timeoutMs, defaultTimeoutMs, 1_000, 120_000) * attempts) + 15_000);
-          return cache.coordinate(url, task, { signal: options.signal, leaseMs });
+          const snapshot = await cache.coordinate(url, task, { signal: options.signal, leaseMs });
+          // An explicit full-payload request may have joined an ordinary
+          // conditional request. Only in that case, acquire the representation
+          // instead of treating its 304 as the requested full refresh.
+          if (options.forcePayload === true && snapshot.transport === "conditional-cache") return task(options.signal);
+          return snapshot;
         }
         return task(options.signal);
       }

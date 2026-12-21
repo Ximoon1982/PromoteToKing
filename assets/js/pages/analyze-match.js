@@ -1903,7 +1903,7 @@
     setStatus(`Loading match ${matchId}…`, "working", 25);
 
     try {
-      const acquired = await window.P2K_API_CLIENT.jsonDetailed(matchApiUrl, { cacheMode: "network-only", attempts: REQUEST_ATTEMPTS });
+      const acquired = await window.P2K_API_CLIENT.jsonDetailed(matchApiUrl, { cacheMode: "network-only", forcePayload: true, attempts: REQUEST_ATTEMPTS });
       const initialMatch = acquired.data;
       const historyContext = window.P2K_MATCH_HISTORY_UI?.createContext?.(matchId, acquired) || null;
       let rawMatch = initialMatch;
@@ -1947,11 +1947,14 @@
       const missingClubText = preferredClubReference && !preferredKey
         ? ` The requested club was not one of the two match teams, so ${state.analysis.selectedName} was selected.`
         : "";
-      const freshnessNote = acquired.cacheState === "STALE_IF_ERROR" ? " Showing previously cached match data because the live refresh failed." : "";
+      const verified = Number(acquired.fetchedAt);
+      const verifiedLabel = Number.isFinite(verified) && verified > 0 ? new Intl.DateTimeFormat("en-GB", {dateStyle:"medium",timeStyle:"long"}).format(new Date(verified)) : "unknown";
+      const cachedFallback = acquired.cacheState === "STALE_IF_ERROR";
+      const freshnessNote = cachedFallback ? ` Showing previously cached match data because the live refresh failed. Last verified: ${verifiedLabel}.` : ` API response verified: ${verifiedLabel}.`;
       const boardText = state.startedMatchData
         ? ` ${state.startedMatchData.boards.length} boards projected from the match response; no board endpoints requested.`
         : "";
-      setStatus(`Match ${matchId} loaded.${boardText}${TGP ? " Analysis from The Golden Phoenix perspective." : missingClubText + " Select either team to change the analysis perspective."}${freshnessNote}`, freshnessNote ? "working" : "success", 100);
+      setStatus(`Match ${matchId} loaded.${boardText}${TGP ? " Analysis from The Golden Phoenix perspective." : missingClubText + " Select either team to change the analysis perspective."}${freshnessNote}`, cachedFallback ? "working" : "success", 100);
       if (TGP) void window.P2K_TGP_TRACKING?.refresh?.(matchId, rawMatch);
       document.title = `${rawMatch?.name || `Match ${matchId}`} — Open Match Analyzer`;
     } catch (error) {

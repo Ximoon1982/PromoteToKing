@@ -1487,7 +1487,7 @@
           const analyzeRegistrationMatch = async (listItem, index) => {
             if (run.cancelled || run.controller.signal.aborted) throw new CancellationError();
             if (!listItem?.["@id"]) throw new Error("The match has no @id URL.");
-            const matchDetails = await loadJSON(listItem["@id"], run.controller.signal);
+            const matchDetails = await loadJSON(listItem["@id"], run.controller.signal, { networkOnly: !synchronized });
             const match = { ...listItem, ...matchDetails };
             if (!isSupportedDailyMatch(match)) return { skipped: true };
             const team = findPromoteToKingTeam(match);
@@ -1643,7 +1643,7 @@
 
         const analyzeItem = async listItem => {
           if (!listItem?.["@id"]) throw new Error("The match has no @id URL.");
-          const matchDetails = await loadJSON(listItem["@id"], run.controller.signal);
+          const matchDetails = await loadJSON(listItem["@id"], run.controller.signal, { networkOnly: true });
           const match = { ...listItem, ...matchDetails };
           if (!isSupportedDailyMatch(match)) return null;
           const team = findPromoteToKingTeam(match);

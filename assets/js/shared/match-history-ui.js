@@ -243,9 +243,9 @@
           <span><i class="p2k-chart-swatch" style="background:${OPPONENT_COLOR}"></i>${escapeHTML(opponentName)} registrations</span>
           <span><i class="p2k-chart-swatch p2k-history-minimum-swatch"></i>Minimum required</span>
           <span><i class="p2k-chart-swatch p2k-history-probability-swatch"></i>${HOME_SHORT} win probability</span>
-          <span><i class="p2k-chart-swatch p2k-history-live-swatch"></i>Current live lineup</span>
+          ${points.some(point=>point.isLive)?'<span><i class="p2k-chart-swatch p2k-history-live-swatch"></i>Current live lineup</span>':''}
         </div>
-        <div class="p2k-chart-note">Real UTC timescale · final point is the current live lineup · hover for exact values · click a point for changes.</div>
+        <div class="p2k-chart-note">Real UTC timescale · ${points.some(point=>point.isLive)?"final point is the current verified lineup":"archived observations only; no verified live point"} · hover for exact values · click a point for changes.</div>
         <div class="p2k-history-details-slot" aria-live="polite"></div>
       </div>`;
   }
@@ -469,7 +469,7 @@
     const homeName = String(points.at(-1)?.teams?.[0]?.name || points.at(-1)?.p2kName || HOME_NAME);
     const opponentName = String(points.at(-1)?.teams?.[1]?.name || points.at(-1)?.opponentName || "Opponent");
     modal.open({
-      titleHTML: `Lineup evolution — ${escapeHTML(homeName)} vs ${escapeHTML(opponentName)}<button type="button" class="p2k-info-mark p2k-info-button" aria-expanded="false" aria-controls="p2kSharedInfoPopover" aria-label="Recruitment tracking graph information" data-p2k-info-message="The enlarged graph uses a real UTC timescale and ends with the current live lineup. Hover or tap for values and select a timeslot for player changes.">i</button>`,
+      titleHTML: `Lineup evolution — ${escapeHTML(homeName)} vs ${escapeHTML(opponentName)}<button type="button" class="p2k-info-mark p2k-info-button" aria-expanded="false" aria-controls="p2kSharedInfoPopover" aria-label="Recruitment tracking graph information" data-p2k-info-message="The enlarged graph uses a real UTC timescale and ends with the current verified lineup when available. Hover or tap for values and select a timeslot for player changes.">i</button>`,
       bodyHTML: `<div class="p2k-match-history p2k-history-large-host"></div>`,
       trigger,
       afterRender: body => {
@@ -496,7 +496,7 @@
     return {
       id: matchId(id),
       liveMatch: ["MISS", "REFRESH"].includes(result?.cacheState) ? result.data : null,
-      observedAt: new Date().toISOString(),
+      observedAt: Number.isFinite(Number(result?.fetchedAt)) && Number(result.fetchedAt)>0 ? new Date(Number(result.fetchedAt)).toISOString() : "",
       archivePromise: null
     };
   }
@@ -540,7 +540,7 @@
           const result = await window.P2K_API_CLIENT?.jsonDetailed?.(`https://api.chess.com/pub/match/${id}`, { cacheMode: "network-only", attempts: 2 });
           if (["MISS", "REFRESH"].includes(result?.cacheState)) {
             liveMatch = result.data;
-            observedAt = new Date().toISOString();
+            observedAt = Number.isFinite(Number(result.fetchedAt)) && Number(result.fetchedAt)>0 ? new Date(Number(result.fetchedAt)).toISOString() : "";
           }
         } catch (_) { /* Archived history remains usable. */ }
       }
