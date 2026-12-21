@@ -27,7 +27,7 @@ FIXTURE=r'''() => {
 with sync_playwright() as pw:
  exe=os.environ.get('CHROMIUM') or shutil.which('chromium') or shutil.which('google-chrome')
  browser=pw.chromium.launch(executable_path=exe,headless=True,args=['--no-sandbox'])
- page=browser.new_page();errors=[];page.on('pageerror',lambda e: errors.append(str(e)))
+ page=browser.new_page(bypass_csp=True);errors=[];page.on('pageerror',lambda e: errors.append(str(e)))
  page.route('**/*',lambda route:route.fulfill(status=200,content_type='text/html',body=HTML) if route.request.is_navigation_request() else route.abort())
  page.goto('http://maf3.test/MatchCreationAnalyzer.htm');page.evaluate(FIXTURE)
  for file in ['shared/match-lineup-model.js','shared/registration-forecast.js','pages/match-creation-analyzer.js','pages/match-creation-charts.js']:
