@@ -46,7 +46,8 @@
           } catch (_) { /* Older WebViews. */ }
           return snapshot;
         };
-        if (cache?.coordinate && options.cacheMode !== "no-store") {
+        // Explicit single-match analyses must not join an already running acquisition.
+        if (cache?.coordinate && options.cacheMode !== "no-store" && !options.freshMatch) {
           const attempts = integer(options.attempts, defaultAttempts, 1, 6);
           const leaseMs = Math.max(90_000, (integer(options.timeoutMs, defaultTimeoutMs, 1_000, 120_000) * attempts) + 15_000);
           const snapshot = await cache.coordinate(url, task, { signal: options.signal, leaseMs });
@@ -141,7 +142,8 @@
             data: await cachedData(snapshot, normalizedUrl),
             cacheState: cachedEntry ? "REFRESH" : "MISS",
             fetchedAt: snapshot.fetchedAt,
-            transport: snapshot.transport || "fetch"
+            transport: snapshot.transport || "fetch",
+            ...(options.freshMatch ? {sourceCheck:snapshot.sourceCheck} : {})
           };
         } catch (error) {
           const normalized = normalizeError(error, normalizedUrl, options.signal);
@@ -162,7 +164,8 @@
             } catch (_) { /* Older WebViews. */ }
             return {
               data: await cachedData(cachedEntry, normalizedUrl),
-              cacheState: "STALE_IF_ERROR", fetchedAt: cachedEntry.fetchedAt, transport: cachedEntry.transport || "cache", warning
+              cacheState: "STALE_IF_ERROR", fetchedAt: cachedEntry.fetchedAt, transport: cachedEntry.transport || "cache", warning,
+              ...(options.freshMatch ? {sourceCheck:cachedEntry.sourceCheck} : {})
             };
           }
           throw normalized;
@@ -173,6 +176,9 @@
         const normalizedUrl = normalizeUrl(url);
         const activity = activityAwareOptions(options);
         options = { ...activity.options, acquisitionRoute: {} };
+        // Scope the fresh policy to canonical single-match detail URLs only.
+        options.freshMatch = options.freshMatch === true && /^https:\/\/api\.chess\.com\/pub\/match\/\d+\/?$/.test(normalizedUrl);
+        if (options.freshMatch) Object.assign(options, {cacheMode:"network-only", forcePayload:true, jsonpFallback:false, cacheProbe:null});
         const signal = options.signal || null;
         const attempts = integer(options.attempts, defaultAttempts, 1, 6);
         let lastError = null;

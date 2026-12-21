@@ -377,7 +377,7 @@
     // Fill the remaining HTTP lanes immediately. Background waves can use only the
     // non-reserved lanes; a queued foreground wave suppresses further background.
     if (oauthGatewayQueue.length) scheduleOAuthGatewayFlush();
-    const requests = active.map(entry => ({ id: entry.id, url: entry.url, headers: oauthHeadersObject(entry.headers) }));
+    const requests = active.map(entry => ({ id: entry.id, url: entry.url, headers: oauthHeadersObject(entry.headers), ...(entry.freshMatch ? {fresh_match:true} : {}) }));
     const postTimeoutMs = Math.max(1_000, Math.min(...active.map(entry => Math.max(1_000, Number(entry.timeoutMs) || 20_000))));
     const postController = new AbortController();
     const postTimer = window.setTimeout(() => postController.abort(), postTimeoutMs);
@@ -435,6 +435,12 @@
         const row = resultMap.get(entry.id);
         if (!row) return entry.finish(false, apiError("OAuth gateway omitted a response.", { category:"network", code:"OAUTH_GATEWAY_MISSING_RESULT", url:entry.url, retryable:true }));
         const status = Number(row.status || 0); const h = new Headers(row.headers || {});
+        // Only the gateway's own result fields can attest the requested policy.
+        h.delete("x-p2k-fresh-match"); h.delete("x-p2k-upstream-checked-at-ms");
+        if (row.fresh_match === true) {
+          h.set("x-p2k-fresh-match","1");
+          if (Number(row.upstream_checked_at_ms)>0) h.set("x-p2k-upstream-checked-at-ms",String(row.upstream_checked_at_ms));
+        }
         if (row.deferred === true) {
           const notBeforeMs = Math.max(oauthGatewayNotBeforeMs, trafficClass==="background"?oauthGatewayBackgroundNotBeforeMs:0, readRetryAfter(h));
           return entry.finish(false, apiError("OAuth request deferred before launch.", {
@@ -474,7 +480,7 @@
     }
   }
 
-  function executeOAuthGateway(url, { headers, signal, priority = 0, trafficClass = "foreground", timeoutMs = 20_000, deferMode = "wait" }) {
+  function executeOAuthGateway(url, { headers, signal, priority = 0, trafficClass = "foreground", timeoutMs = 20_000, deferMode = "wait", freshMatch = false }) {
     if (signal?.aborted) return Promise.reject(abortError(url));
     const gate=Math.max(oauthGatewayNotBeforeMs,trafficClass==="background"?oauthGatewayBackgroundNotBeforeMs:0);
     if (deferMode === "return" && gate > Date.now()) return Promise.reject(localCooldownError(url,gate));
@@ -482,7 +488,7 @@
       const entry = {
         id:`g${++oauthGatewayBatchSequence}`,
         sequence: oauthGatewayBatchSequence,
-        url, headers, signal, deferMode,
+        url, headers, signal, deferMode, freshMatch:freshMatch === true,
         timeoutMs: Math.max(1_000, Math.min(120_000, Number(timeoutMs) || 20_000)),
         priority: Number(priority) || 0,
         trafficClass: trafficClass === "background" ? "background" : "foreground",

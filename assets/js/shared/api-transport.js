@@ -84,7 +84,7 @@
         return headers;
       }
 
-      async function executeFetch(url, { headers, signal, timeoutMs, conditional = false, priority = 0, trafficClass = "foreground", route = {}, deferMode = "wait", forcePayload = false }) {
+      async function executeFetch(url, { headers, signal, timeoutMs, conditional = false, priority = 0, trafficClass = "foreground", route = {}, deferMode = "wait", forcePayload = false, freshMatch = false }) {
         await waitForRealOAuthDecision();
         // Once a logical request selects verified OAuth, keep its route for
         // conditional fetches and all subsequent attempts, even on expiry.
@@ -95,7 +95,7 @@
           if (!oauthSessionActive()) throw apiError("Verified OAuth session is no longer available.", {
             category:"forbidden", code:"OAUTH_SESSION_NOT_READY", status:401, url, transport:"oauth-bearer", retryable:false
           });
-          try { return await executeOAuthGateway(url, { headers, signal, priority, trafficClass, timeoutMs, deferMode }); }
+          try { return await executeOAuthGateway(url, { headers, signal, priority, trafficClass, timeoutMs, deferMode, freshMatch }); }
           catch (error) { throw normalizeError(error, url, signal); }
         }
         const combined = combineSignal(signal, timeoutMs, url);
@@ -117,7 +117,8 @@
         const route = options.acquisitionRoute || {};
         const timeoutMs = integer(options.timeoutMs, defaultTimeoutMs, 1_000, 120_000);
         const baseHeaders = new Headers(options.headers || { Accept: "application/json" });
-        const forcePayload = options.forcePayload === true;
+        const freshMatch = options.freshMatch === true && /^https:\/\/api\.chess\.com\/pub\/match\/\d+\/?$/.test(url);
+        const forcePayload = freshMatch || options.forcePayload === true;
         if (forcePayload) {
           baseHeaders.delete("If-None-Match");
           baseHeaders.delete("If-Modified-Since");
@@ -131,11 +132,11 @@
         try {
           response = await executeFetch(url, {
             headers: hasConditional ? conditionalHeaders : baseHeaders, signal, timeoutMs,
-            conditional: hasConditional, forcePayload, priority: Number(options.priority) || 0, route, deferMode: options.deferMode,
+            conditional: hasConditional, forcePayload, freshMatch, priority: Number(options.priority) || 0, route, deferMode: options.deferMode,
             trafficClass: options.trafficClass === "background" ? "background" : "foreground"
           });
         } catch (conditionalError) {
-          if (route.bearer || isCancelled(conditionalError, signal)) throw conditionalError;
+          if (freshMatch || route.bearer || isCancelled(conditionalError, signal)) throw conditionalError;
           if (hasConditional) {
             counters.plainFetchRetries += 1;
             try {
@@ -167,6 +168,13 @@
             retryAfterMs: Math.max(0, notBeforeMs - Date.now())
           });
         }
+        // Do not label an old/mixed gateway deployment as a fresh upstream check.
+        // This is a full HTTP payload, not a claim that Chess.com itself has updated.
+        if (freshMatch && route.bearer && response.headers.get("x-p2k-fresh-match") !== "1") {
+          throw apiError("OAuth gateway did not acknowledge the fresh match request.", {
+            category:"server", code:"FRESH_MATCH_NOT_ACKNOWLEDGED", url, retryable:true
+          });
+        }
         const body = await response.text();
         try { JSON.parse(body); }
         catch (cause) {
@@ -179,7 +187,14 @@
           url, body, status: Number(response.status) || 200, statusText: response.statusText || "OK",
           headers: responseHeaders(response), etag: response.headers.get("etag") || "",
           lastModified: response.headers.get("last-modified") || "",
-          fetchedAt: Date.now(), transport: "fetch"
+          fetchedAt: Date.now(), transport: "fetch",
+          ...(freshMatch ? {sourceCheck:{
+            route:route.bearer ? "OAuth" : "public API",
+            status:response.status,
+            age:response.headers.get("age"),
+            date:response.headers.get("date"),
+            checkedAt:route.bearer ? Number(response.headers.get("x-p2k-upstream-checked-at-ms")) || null : Date.now()
+          }} : {})
         };
       }
 

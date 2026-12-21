@@ -1,0 +1,64 @@
+name: P2K 2.16.12 MAF4 qualification
+on:
+  push:
+    branches: ['release/v2.16.12']
+    paths:
+      - '.github/workflows/p2k-v21612-maf4.yml'
+      - 'tools/build-p2k-v21612-maf4.py'
+      - 'tests/maf4_*'
+      - 'server/team-points/src/OAuthSession.php'
+      - 'assets/js/shared/api-oauth-context.js'
+      - 'assets/js/shared/api-transport.js'
+      - 'assets/js/shared/api-request-coordinator.js'
+      - 'assets/js/pages/analyze-match.js'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite,sodium,curl
+          coverage: none
+      - name: PHP and JavaScript qualification
+        run: |
+          php -l server/team-points/src/OAuthSession.php
+          php tests/maf4_oauth.php
+          php tests/cache1_filesystem.php
+          php tests/gao1_reuse.php
+          php tests/gao2_historical.php
+          for f in assets/js/shared/{api-transport,api-request-coordinator,api-oauth-context}.js assets/js/pages/analyze-match.js; do node --check "$f" || exit 1; done
+          node tests/maf2_maintenance.cjs
+          node tests/gao1_analyzer.cjs
+          node tests/pra_g35_match404.cjs
+      - name: Chromium end-to-end regression
+        run: |
+          python3 -m pip install playwright
+          if ! command -v google-chrome && ! command -v chromium; then python3 -m playwright install chromium; fi
+          python3 tests/maf4_browser.py
+          python3 tests/maf1_browser.py
+          python3 tests/maf3_browser.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.16.12-MAINT1-installer
+          run-id: 50918598460
+          github-token: ${{ github.token }}
+          path: base
+      - name: Build cumulative candidate and verify archive
+        run: |
+          python3 tools/build-p2k-v21612-maf4.py base/P2K_2.16.12_MAINT1_RC_b218f7b33f4a.zip
+          php tests/rcp1_release_zip.php dist/P2K_2.16.12_MAF4_RC_*.zip
+          (cd dist && sha256sum -c P2K_MAF4_SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.16.12-MAF4-installer
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30

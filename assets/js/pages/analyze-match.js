@@ -1903,7 +1903,7 @@
     setStatus(`Loading match ${matchId}…`, "working", 25);
 
     try {
-      const acquired = await window.P2K_API_CLIENT.jsonDetailed(matchApiUrl, { cacheMode: "network-only", forcePayload: true, attempts: REQUEST_ATTEMPTS });
+      const acquired = await window.P2K_API_CLIENT.jsonDetailed(matchApiUrl, { cacheMode: "network-only", freshMatch: true, forcePayload: true, attempts: REQUEST_ATTEMPTS });
       const initialMatch = acquired.data;
       const historyContext = window.P2K_MATCH_HISTORY_UI?.createContext?.(matchId, acquired) || null;
       let rawMatch = initialMatch;
@@ -1950,7 +1950,15 @@
       const verified = Number(acquired.fetchedAt);
       const verifiedLabel = Number.isFinite(verified) && verified > 0 ? new Intl.DateTimeFormat("en-GB", {dateStyle:"medium",timeStyle:"long"}).format(new Date(verified)) : "unknown";
       const cachedFallback = acquired.cacheState === "STALE_IF_ERROR";
-      const freshnessNote = cachedFallback ? ` Showing previously cached match data because the live refresh failed. Last verified: ${verifiedLabel}.` : ` API response verified: ${verifiedLabel}.`;
+      const check = acquired.sourceCheck;
+      const checkedAt = Number(check?.checkedAt);
+      const checkedLabel = checkedAt > 0 ? new Intl.DateTimeFormat("en-GB",{dateStyle:"medium",timeStyle:"long"}).format(new Date(checkedAt)) : verifiedLabel;
+      const age = check?.age != null && /^\d+$/.test(check.age) ? Number(check.age) : null;
+      const originDate = Date.parse(check?.date || "");
+      const originLabel = Number.isFinite(originDate) ? new Intl.DateTimeFormat("en-GB",{dateStyle:"medium",timeStyle:"long"}).format(new Date(originDate)) : null;
+      const freshnessNote = cachedFallback
+        ? ` Showing previously cached match data because the live refresh failed. Last verified: ${verifiedLabel}.`
+        : ` API response received: ${checkedLabel}${check ? ` (${check.route}, HTTP ${check.status}${age !== null ? `, upstream cache age ${age}s` : ""}${originLabel ? `, upstream Date ${originLabel}` : ""})` : ""}.${age > 0 ? " Chess.com reports a cached representation; upstream update time is not guaranteed." : ""}`;
       const boardText = state.startedMatchData
         ? ` ${state.startedMatchData.boards.length} boards projected from the match response; no board endpoints requested.`
         : "";

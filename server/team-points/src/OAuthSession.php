@@ -362,7 +362,7 @@ final class OAuthSession
         foreach(array_slice($requests,0,512) as $i=>$row){
             if(!is_array($row))continue;$url=self::allowedPubApiUrl((string)($row['url']??''));if($url==='')continue;
             $headers=[];foreach((array)($row['headers']??[]) as $name=>$value){$n=strtolower(trim((string)$name));if(in_array($n,['if-none-match','if-modified-since','accept'],true))$headers[$n]=trim((string)$value);}
-            $normalized[]=['id'=>(string)($row['id']??$i),'url'=>$url,'headers'=>$headers];
+            $normalized[]=['id'=>(string)($row['id']??$i),'url'=>$url,'headers'=>self::freshMatchHeaders($url,$headers,($row['fresh_match']??false)===true),'fresh_match'=>self::isFreshMatch($url,($row['fresh_match']??false)===true)];
         }
         self::closeSession();
         if($normalized===[])return self::emptyBatch($token,$requestedRateCps);
@@ -385,11 +385,27 @@ final class OAuthSession
         foreach(array_slice($requests,0,512) as $i=>$row){
             if(!is_array($row))continue;$url=self::allowedPubApiUrl((string)($row['url']??''));if($url==='')continue;
             $headers=[];foreach((array)($row['headers']??[]) as $name=>$value){$n=strtolower(trim((string)$name));if(in_array($n,['if-none-match','if-modified-since','accept'],true))$headers[$n]=trim((string)$value);}
-            $normalized[]=['id'=>(string)($row['id']??$i),'url'=>$url,'headers'=>$headers];
+            $normalized[]=['id'=>(string)($row['id']??$i),'url'=>$url,'headers'=>self::freshMatchHeaders($url,$headers,($row['fresh_match']??false)===true),'fresh_match'=>self::isFreshMatch($url,($row['fresh_match']??false)===true)];
         }
         self::closeSession();
         if($normalized===[])return self::emptyBatch($token,$requestedRateCps);
         return self::multiGet($normalized,$token,$requestedConcurrency,$requestedRateCps,$trafficClass);
+    }
+
+    // Explicit, tightly scoped match detail revalidation; never accept arbitrary
+    // caller cache-control headers or allow them to affect bulk acquisitions.
+    private static function isFreshMatch(string $url,bool $requested): bool
+    {
+        return $requested && preg_match('~^https://api\.chess\.com/pub/match/[0-9]+/?$~D',$url)===1;
+    }
+
+    private static function freshMatchHeaders(string $url,array $headers,bool $requested): array
+    {
+        if(!self::isFreshMatch($url,$requested))return $headers;
+        unset($headers['if-none-match'],$headers['if-modified-since']);
+        $headers['cache-control']='no-cache, max-age=0';
+        $headers['pragma']='no-cache';
+        return $headers;
     }
 
     private static function emptyBatch(string $token,float $requestedRateCps): array
@@ -603,6 +619,12 @@ final class OAuthSession
                     if(defined('CURLINFO_HTTP_VERSION')){$hv=(int)curl_getinfo($ch,CURLINFO_HTTP_VERSION);if((defined('CURL_HTTP_VERSION_2_0')&&$hv===CURL_HTTP_VERSION_2_0)||(defined('CURL_HTTP_VERSION_2TLS')&&$hv===CURL_HTTP_VERSION_2TLS))$http2=true;}
                     $json=json_decode($body,true);$headers=$meta['headers'];$retryAfter=self::retryAfterSeconds((string)($headers['retry-after']??''));
                     $results[]=['id'=>$meta['req']['id'],'url'=>$meta['req']['url'],'status'=>$status,'status_text'=>'','headers'=>['content-type'=>(string)($headers['content-type']??'application/json'),'etag'=>(string)($headers['etag']??''),'last-modified'=>(string)($headers['last-modified']??''),'retry-after'=>(string)($headers['retry-after']??'')],'body'=>$body,'json'=>is_array($json)?$json:null,'elapsed_ms'=>(int)round($elapsed),'observed_epoch'=>(int)$meta['started']];
+                    if(!empty($meta['req']['fresh_match'])){
+                        $last=count($results)-1;
+                        $results[$last]['fresh_match']=true;
+                        $results[$last]['upstream_checked_at_ms']=(int)round(microtime(true)*1000);
+                        foreach(['date','age'] as $name)if(isset($headers[$name]))$results[$last]['headers'][$name]=(string)$headers[$name];
+                    }
                     curl_multi_remove_handle($mh,$ch);$curlIntervals[]=[round((float)$meta['admitted_at']*1000,3),round(microtime(true)*1000,3)];curl_close($ch);unset($active[$id]);
                     $launchRate=max(1.0,(float)($meta['launch_rate_cps']??$controller['rate_target_cps']??OAuthRateCoordinator::policy()['initial_rate_cps']));
                     if($status===429){
