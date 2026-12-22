@@ -18,6 +18,12 @@ $guides = [
     'match-assistant'=>['title'=>'Match Assistant','file'=>dirname(__DIR__,2).'/server/guides/src/match-assistant.php'],
     'welcome'=>['title'=>'Welcome to Promote to King','file'=>dirname(__DIR__,2).'/server/guides/src/welcome.php'],
     'dashboard'=>['title'=>'Your P2K Dashboard','file'=>dirname(__DIR__,2).'/server/guides/src/dashboard.php'],
+    'concept'=>['title'=>'The Promote to King Concept','file'=>dirname(__DIR__,2).'/server/guides/src/concept.php'],
+    'points-ranks'=>['title'=>'Daily & Live Team Points and Ranks','file'=>dirname(__DIR__,2).'/server/guides/src/points-ranks.php'],
+    'achievements'=>['title'=>'Achievements & Challenges','file'=>dirname(__DIR__,2).'/server/guides/src/achievements.php'],
+    'team-matches'=>['title'=>'Team Matches & Leagues','file'=>dirname(__DIR__,2).'/server/guides/src/team-matches.php'],
+    'arenas-tournaments'=>['title'=>'Arenas & Internal Tournaments','file'=>dirname(__DIR__,2).'/server/guides/src/arenas-tournaments.php'],
+    'hall-profile'=>['title'=>'Hall of Fame & Unified Player Profile','file'=>dirname(__DIR__,2).'/server/guides/src/hall-profile.php'],
 ];
 $requested = $_GET['guide'] ?? 'recruitment-alerts';
 if (!in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true)) {

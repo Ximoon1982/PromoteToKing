@@ -15,6 +15,11 @@
         tab.hidden = !enabled;
         page.hidden = !active;
         const user = enabled && authenticated() ? String(identity()).toLowerCase() : "";
+        document.querySelectorAll("[data-member-guide]").forEach(link => {
+          const [area,section] = link.dataset.memberGuide.split(":");
+          const selected = area === "hall" ? state.hallSubtab : area === "insights" ? state.insightsSubtab : "";
+          link.hidden = !user || state.view === "admin" || state.publicPage !== area || Boolean(section && section !== selected);
+        });
         let frame = byId("mySpaceAlertsFrame");
         // Destroy the previous browsing context when the real OAuth identity changes.
         // Never keep a former member's configuration or forms in the DOM.

@@ -1,0 +1,13 @@
+<?php if (!defined('P2K_GUIDE_AUTHORIZED')) { http_response_code(404); exit; } ?>
+<article class="guide-article">
+<p><strong>Daily chess is not all we do!</strong> Join an arena if you enjoy a faster pace, or play in our internal tournaments if you want to measure yourself against fellow Promoters.</p>
+<h2>Table of contents</h2>
+<ol><li><a href="#arena">Multi-Club Arenas</a></li><li><a href="#tournaments">Internal club tournaments</a></li><li><a href="#medals">Find our tournament results</a></li></ol>
+<h2 id="arena" class="guide-section-title">Multi-Club Arenas</h2>
+<p>The Arenas widget on <a href="/?ui=v3">the dashboard</a> shows upcoming, registration and ongoing events. Open an event to check its time control and join on Chess.com, representing Promote to King. Your contribution counts towards your Live MCA points and Live rank.</p><figure class="guide-figure"><img src="/assets/guides/dashboard/01-dashboard.webp" alt="Arenas widget in the UI v3 dashboard" loading="lazy" decoding="async"><figcaption>The Arenas widget is in the upper part of the club showcase.</figcaption></figure><p><a href="/?ui=v3&amp;page=insights&amp;insights=arenas">Insights → Arenas</a> gives you a record of our participation, results and leaders. Search and sort the archive, or select an arena name to inspect its P2K results.</p>
+<h2 id="tournaments" class="guide-section-title">Internal club tournaments</h2>
+<p>Our Monthly Top 32 tournaments invite the 32 members with the highest Daily Team Points over the month. Quarterly intra-rank tournaments invite eligible rank groups (at least three members, up to 250 invitations per group). Both are one-on-one knock-out competitions, three days per move, no vacation. Follow the club’s invitations and announcements. It is about your contribution and qualifying results, not just your Elo.</p>
+<h2 id="medals" class="guide-section-title">Find our tournament results</h2>
+<p>Explore <a href="/?ui=v3&amp;page=hall&amp;hall=tournaments">Hall of Fame → Tournaments</a> for the podium ranking, tournament history and medal records. Search by player or tournament where offered; open a result for the details. Your unified profile shows your own tournament medals and history.</p><figure class="guide-figure"><img src="/assets/guides/ms4/tournaments.webp" alt="Tournament podium ranking and tournament-history tab in Hall of Fame" loading="lazy" decoding="async"><figcaption>Example — illustrated data in the real application layout.</figcaption></figure><p>See <a href="/api/guides/?guide=concept">our club concept</a> for the full overview of performance awards and tournaments.</p>
+<p><strong>See you on the boards, Promoters!</strong></p>
+</article>

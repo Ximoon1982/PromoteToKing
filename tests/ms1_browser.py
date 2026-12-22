@@ -140,7 +140,9 @@ with sync_playwright() as pw:
  expect(page.locator('#mySpacePreferencesStatus')).to_have_text('Preferences saved.')
  assert pref_saves[0]['preferences']==dict(timezone='Europe/Paris',category='league',variant='chess960',duration='short',eligibility='all')
  tab('home').click();tab('guides').click();expect(panel('guides')).to_be_visible()
- assert panel('guides').locator('a').count()==4
+ assert panel('guides').locator('a').count()==10
+ assert panel('guides').locator('.my-space-guide-group').count()==3
+ assert panel('guides').locator('.my-space-guide-row').count()==10
  expect(panel('guides').locator('a[href="/api/guides/?guide=recruitment-alerts"]')).to_be_visible()
  assert 'tab=guides' in page.url
  page.go_back();expect(panel('home')).to_be_visible()
@@ -181,7 +183,7 @@ with sync_playwright() as pw:
    document.getElementById("teamLineupReadinessGauge").style.width="85%";
    document.getElementById("teamRegistrationTargetsGauge").style.width="76%";
   }''')
-  page.locator('.dashboard-primary-grid').screenshot(path=str(dest/'dashboard/01-dashboard.png'))
+  print('MS4: dashboard overview capture is owned by tests/ms4_browser.py')
  for ui in ('v2','v4'):
   load(ui,'member');expect(page.locator('#dashboardMySpaceTab')).to_be_hidden();expect(page.locator('#mySpacePage')).to_be_hidden()
  load('v3','member',extra='&adminDetail=widgets-v3');expect(page.locator('#dashboardMySpaceTab')).to_be_hidden()
@@ -192,4 +194,4 @@ with sync_playwright() as pw:
  assert 'byId("mySpaceAlertsFrame"), byId("teamInsightsFrame")' in BOOT
  assert 'mySpace.render(!showAdmin && state.publicPage === "my-space");' in JS
  browser.close()
- print('PASS MS3: card hub and artwork, guest, member, back/focus/history, v3 gating, lazy PRA, scoped embedded cleanup, identity isolation, direct links, mobile, standalone frame protocol')
+ print('PASS MS4: card hub and artwork, guest, member, back/focus/history, v3 gating, lazy PRA, scoped embedded cleanup, identity isolation, direct links, mobile, standalone frame protocol')

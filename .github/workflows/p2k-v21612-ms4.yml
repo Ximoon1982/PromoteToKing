@@ -1,0 +1,97 @@
+name: P2K 2.16.12 MS4 qualification
+on:
+  push:
+    branches: ['release/v2.16.12']
+    paths:
+      - '.github/workflows/p2k-v21612-ms4.yml'
+      - 'tools/build-p2k-v21612-ms4.py'
+      - 'tests/ms4_*'
+      - 'assets/guides/ms4/**'
+      - 'assets/guides/dashboard/01-dashboard.webp'
+      - 'api/guides/**'
+      - 'server/guides/**'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite,sodium,curl
+          coverage: none
+      - name: PHP and JavaScript qualification
+        run: |
+          php -l api/guides/index.php
+          php -l api/emailalerts/index.php
+          php -l server/guides/src/recruitment-alerts.php
+          php -l PublicRouter.php
+          php -l PreviewRouter.php
+          php tests/pyr4_short_url.php
+          php tests/ms2_routes.php
+          php -l api/member-preferences/index.php
+          php -l server/member-preferences/src/Preferences.php
+          for f in server/guides/src/*.php; do php -l "$f" || exit 1; done
+          python3 tests/ms3_preferences.py
+          php tests/ms1_guides.php
+          php tests/maf4_oauth.php
+          php tests/cache1_filesystem.php
+          php tests/gao1_reuse.php
+          php tests/gao2_historical.php
+          for f in assets/js/dashboard/{my-space,dashboard-bootstrap,match-assistant,preferences-panel}.js assets/js/pages/{dashboard-v2,emailalerts-frame,find-match}.js assets/js/shared/member-preferences.js; do node --check "$f" || exit 1; done
+          node tests/maf2_maintenance.cjs
+          node tests/gao1_analyzer.cjs
+          node tests/pra_g35_match404.cjs
+      - name: Chromium end-to-end regression
+        run: |
+          python3 -m pip install playwright pillow
+          if ! command -v google-chrome && ! command -v chromium; then python3 -m playwright install chromium; fi
+          python3 tests/ms1_browser.py
+          python3 tests/ms3_assistant_browser.py
+          MS4_SCREENSHOTS=generated-guides python3 tests/ms4_browser.py
+          python3 tests/maf4_browser.py
+          python3 tests/maf1_browser.py
+          python3 tests/maf3_browser.py
+      - name: Encode and qualify guide captures
+        run: |
+          python3 -c 'from pathlib import Path; from PIL import Image; [Image.open(p).save(p.with_suffix(".webp"),"WEBP",quality=88) for p in Path("generated-guides").glob("*/*.png")]'
+          MS4_SCREENSHOT_ROOT=generated-guides php tests/ms4_guides.php
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.16.12-MS4-guide-screenshots
+          path: generated-guides/**/*.webp
+          if-no-files-found: error
+          retention-days: 30
+      - name: Check committed guide images
+        id: assets
+        run: |
+          for f in ms4/hall-daily ms4/profile ms4/achievements ms4/matches ms4/tournaments; do
+            if ! test -s "assets/guides/$f.webp"; then echo 'complete=false' >> "$GITHUB_OUTPUT"; exit 0; fi
+          done
+          echo 'complete=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        if: steps.assets.outputs.complete == 'true' 
+        with:
+          name: P2K-2.16.12-MS3-installer
+          run-id: 51185284422
+          github-token: ${{ github.token }}
+          path: base
+      - name: Build cumulative candidate and verify archive
+        if: steps.assets.outputs.complete == 'true'
+        run: |
+          python3 tools/build-p2k-v21612-ms4.py base/P2K_2.16.12_MS3_RC_3f589598a28c.zip
+          php tests/rcp1_release_zip.php dist/P2K_2.16.12_MS4_RC_*.zip
+          (cd dist && sha256sum -c P2K_MS4_SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        if: steps.assets.outputs.complete == 'true'
+        with:
+          name: P2K-2.16.12-MS4-installer
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
