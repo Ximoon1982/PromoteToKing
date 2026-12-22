@@ -13,7 +13,7 @@ writer=JS[JS.index('function writeNavigationState('):JS.index('function renderSu
 with sync_playwright() as pw:
  exe=os.environ.get('CHROMIUM') or shutil.which('chromium') or shutil.which('google-chrome')
  browser=pw.chromium.launch(executable_path=exe,headless=True,args=['--no-sandbox'])
- page=browser.new_page(viewport={'width':1280,'height':900})
+ page=browser.new_page(bypass_csp=True,viewport={'width':1280,'height':900})
  fetches=[]
  def route(r):
   if '/emailalerts/' in r.request.url:
