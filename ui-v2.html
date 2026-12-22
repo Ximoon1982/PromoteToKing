@@ -42,6 +42,8 @@
 <script defer src="assets/js/dashboard/match-assistant.js?v=2.16.10-pdr-access-1"></script>
 <script defer src="assets/js/dashboard/match-list-dialog.js?v=p2k-2.15.10-timezones-1"></script>
 <script defer src="assets/js/dashboard/dashboard-bootstrap.js?v=2.16.10-pdr-access-1"></script>
+<script defer src="assets/js/shared/member-preferences.js?v=2.16.12-ms3"></script>
+<script defer src="assets/js/dashboard/preferences-panel.js?v=2.16.12-ms3"></script>
 <script defer src="assets/js/dashboard/my-space.js?v=2.16.12-ms1"></script>
 <script defer src="assets/js/pages/dashboard-v2.js?v=2.16.10-pdr-access-1"></script>
 <link href="assets/css/responsive-unification.css?v=2.11.5-bf6a828490f57" rel="stylesheet"/>
@@ -369,11 +371,16 @@
           <span class="my-space-card-title">Recruitment Alerts</span>
           <span class="my-space-card-description">Choose which personalized match recommendations you receive, and when.</span>
         </button>
-        <button type="button" class="my-space-card" data-my-space-subtab="recap">
-          <img src="/assets/images/my-space/year-in-review.webp" width="720" height="480" alt="" decoding="async" loading="lazy">
-          <span class="my-space-card-title">2026 Year in Review</span>
-          <span class="my-space-card-description">Rediscover your achievements and your contribution to the team.</span>
+        <button type="button" class="my-space-card" data-my-space-subtab="preferences">
+          <img src="/assets/images/my-space/preferences.webp" width="720" height="480" alt="" decoding="async" loading="lazy">
+          <span class="my-space-card-title">My Preferences</span>
+          <span class="my-space-card-description">Choose your default Match Assistant filters and match time zone.</span>
         </button>
+        <a class="my-space-card" id="mySpaceRecapLink" href="/recap2026/" target="_blank" rel="noopener noreferrer">
+          <img src="/assets/images/my-space/year-in-review.webp" width="720" height="480" alt="" decoding="async" loading="lazy">
+          <span class="my-space-card-title">2026 Year in Review <span aria-hidden="true">↗</span></span>
+          <span class="my-space-card-description">Rediscover your achievements and your contribution to the team. Opens in a new tab.</span>
+        </a>
         <button type="button" class="my-space-card" data-my-space-subtab="guides">
           <img src="/assets/images/my-space/guides.webp" width="720" height="480" alt="" decoding="async" loading="lazy">
           <span class="my-space-card-title">Guides &amp; Resources</span>
@@ -384,16 +391,64 @@
     <section data-my-space-panel="alerts" hidden aria-label="Recruitment Alerts">
       <iframe id="mySpaceAlertsFrame" class="my-space-pra-frame" title="Personal Recruitment Alerts"></iframe>
     </section>
+    <section class="dashboard-card my-space-feature my-space-preferences" data-my-space-panel="preferences" hidden aria-labelledby="mySpacePreferencesHeading">
+      <h2 id="mySpacePreferencesHeading">My Preferences</h2>
+      <p>These are your starting filters in Match Assistant and personalized dashboard recommendations. You can still change filters temporarily in the assistant. Recruitment Alerts have their own settings.</p>
+      <form id="mySpacePreferencesForm">
+        <fieldset id="mySpacePreferencesFields" disabled>
+          <div class="my-space-preferences-grid">
+            <label>Match time zone
+              <select name="timezone"><option value="automatic">Automatic (device time zone)</option></select>
+              <small>Applies to match start times in Match Assistant and its dashboard recommendations.</small>
+            </label>
+            <label>Chess format
+              <select name="variant"><option value="all">Standard and Chess960</option><option value="classical">Standard only</option><option value="chess960">Chess960 only</option></select>
+            </label>
+            <label>Match category
+              <select name="category"><option value="all">Friendly and league</option><option value="friendly">Friendly only</option><option value="league">League only</option></select>
+            </label>
+            <label>Time control
+              <select name="duration"><option value="all">All time controls</option><option value="short">1–2 days per move</option><option value="long">3+ days per move</option></select>
+            </label>
+            <label>Match eligibility
+              <select name="eligibility"><option value="eligible">Eligible only</option><option value="all">All available information</option></select>
+              <small>Browsing can include locked or ineligible matches. Recommendations still require eligibility.</small>
+            </label>
+          </div>
+        </fieldset>
+        <div class="my-space-preferences-actions">
+          <button type="submit" class="my-space-action" id="mySpacePreferencesSave" disabled>Save preferences</button>
+          <button type="button" class="my-space-back" id="mySpacePreferencesReset" disabled>Restore defaults</button>
+          <button type="button" class="my-space-back" id="mySpacePreferencesRetry" hidden>Reload preferences</button>
+        </div>
+        <p role="status" aria-live="polite" id="mySpacePreferencesStatus"></p>
+      </form>
+    </section>
     <section class="dashboard-card my-space-feature" data-my-space-panel="recap" hidden>
       <h2>Your 2026 Year in Review</h2>
       <p>Look back on your chess journey with Promote to King, your achievements and your contribution to the team.</p>
-      <a class="my-space-action" href="/recap2026/">Discover your 2026 recap →</a>
+      <a class="my-space-action" href="/recap2026/" target="_blank" rel="noopener noreferrer">Discover your 2026 recap ↗</a>
     </section>
     <section class="my-space-guides" data-my-space-panel="guides" hidden aria-label="Guides and Resources">
       <article class="dashboard-card my-space-feature">
         <h2>Personal Recruitment Alerts</h2>
         <p>Find the right matches for you and for the club. From your first connection to choosing when and how many recommendations you receive, this illustrated guide walks you through it all.</p>
         <a class="my-space-action" href="/api/guides/?guide=recruitment-alerts">Read the guide →</a>
+      </article>
+      <article class="dashboard-card my-space-feature">
+        <h2>Match Assistant</h2>
+        <p>Find matches where you can make a difference and understand the recommendations.</p>
+        <a class="my-space-action" href="/api/guides/?guide=match-assistant">Read the guide →</a>
+      </article>
+      <article class="dashboard-card my-space-feature">
+        <h2>Welcome to Promote to King</h2>
+        <p>New member or old friend? Discover our day-to-day club activities and how to get involved.</p>
+        <a class="my-space-action" href="/api/guides/?guide=welcome">Read the guide →</a>
+      </article>
+      <article class="dashboard-card my-space-feature">
+        <h2>Your P2K Dashboard</h2>
+        <p>Find your personal results, the Hall of Fame, Insights and My Space.</p>
+        <a class="my-space-action" href="/api/guides/?guide=dashboard">Read the guide →</a>
       </article>
     </section>
   </div>

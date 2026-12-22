@@ -16,6 +16,14 @@ const { state, byId, viewed, preservedURL, config, escapeHTML, number, setText, 
     }).format(d):"—";
   };
   let recommendationInfoSequence = 0;
+  // Saving preferences re-filters existing verified results; no new Chess.com scan.
+  window.addEventListener("p2k-member-preferences-saved",event=>{
+    const user=String(event.detail?.username||"").toLowerCase();
+    if(!user||user!==String(viewed()||"").toLowerCase())return;
+    for(const frame of new Set([state.recommendationFrame,state.assistantFrame])){
+      if(frame?.contentWindow)frame.contentWindow.postMessage({type:"p2k-member-preferences-saved",...event.detail},window.location.origin);
+    }
+  });
   function stopRecommendationTimer() {
     window.clearTimeout(state.recommendationTimer);
     state.recommendationTimer = 0;
@@ -218,7 +226,7 @@ const { state, byId, viewed, preservedURL, config, escapeHTML, number, setText, 
     if (item.url) { title.target = "_blank"; title.rel = "noopener noreferrer"; }
     const date = document.createElement("span");
     date.className = "dashboard-recommendation-date";
-    date.textContent = matchStartLocal(item.startTime);
+    date.textContent = item.startTimeLabel || matchStartLocal(item.startTime);
     const info = document.createElement("span");
     info.className = "dashboard-recommendation-info-wrap";
     const infoId = `dashboardRecommendationInfo${++recommendationInfoSequence}`;
@@ -470,7 +478,7 @@ const { state, byId, viewed, preservedURL, config, escapeHTML, number, setText, 
     renderAdminPriorityCard();
     renderTeamIndicators(event.data.teamIndicators || null);
     if (!recommendations.length) {
-      recommendationError("The Match Assistant found no match matching its default recommended, unregistered and rating-eligible filters.", { adminError: false });
+      recommendationError("The Match Assistant found no eligible recommendation matching your current preferences.", { adminError: false });
       return;
     }
     const list = byId("recommendationsList");

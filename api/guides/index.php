@@ -15,6 +15,9 @@ $guides = [
         'title' => 'Personal Recruitment Alerts',
         'file' => dirname(__DIR__, 2).'/server/guides/src/recruitment-alerts.php',
     ],
+    'match-assistant'=>['title'=>'Match Assistant','file'=>dirname(__DIR__,2).'/server/guides/src/match-assistant.php'],
+    'welcome'=>['title'=>'Welcome to Promote to King','file'=>dirname(__DIR__,2).'/server/guides/src/welcome.php'],
+    'dashboard'=>['title'=>'Your P2K Dashboard','file'=>dirname(__DIR__,2).'/server/guides/src/dashboard.php'],
 ];
 $requested = $_GET['guide'] ?? 'recruitment-alerts';
 if (!in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true)) {

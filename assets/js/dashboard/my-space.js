@@ -2,11 +2,12 @@
 (function registerMySpace(global) {
   "use strict";
   const modules = global.P2K_DASHBOARD_MODULES = global.P2K_DASHBOARD_MODULES || {};
-  const normalize = value => ["home","alerts","recap","guides"].includes(value) ? value : "home";
+  const normalize = value => ["home","alerts","preferences","recap","guides"].includes(value) ? value : "home";
   modules.mySpace = {
     normalize,
     create({state, byId, enabled, authenticated, identity, writeNavigationState}) {
       let loadedUser = "", active = false;
+      const preferences = modules.preferencesPanel?.create(byId);
       function render(visible) {
         const tab = byId("dashboardMySpaceTab"), page = byId("mySpacePage");
         if (!tab || !page) return;
@@ -33,6 +34,7 @@
         page.querySelectorAll("[data-my-space-panel]").forEach(panel => {
           panel.hidden = !active || !user || panel.dataset.mySpacePanel !== selected;
         });
+        preferences?.render(user,active && selected === "preferences");
         if (active && user && selected === "alerts" && frame && !loadedUser) {
           loadedUser = user;
           frame.src = "/emailalerts/";
@@ -46,7 +48,7 @@
         writeNavigationState();
         // Keep keyboard and mobile navigation anchored to the newly selected view.
         const target = value === "home"
-          ? byId("mySpacePage").querySelector(`[data-my-space-subtab="${previous}"]`)
+          ? (previous==="recap"?byId("mySpaceRecapLink"):byId("mySpacePage").querySelector(`[data-my-space-subtab="${previous}"]`))
           : byId("mySpaceBack");
         if (target) {
           target.focus({preventScroll:true});

@@ -1273,8 +1273,8 @@ html:not([data-p2k-dashboard-access="member"]) #personalJoinDate{display:none!im
 html:not([data-p2k-dashboard-access="member"]) #dashboardPublicTabs:has(#dashboardMySpaceTab:not([hidden])){grid-template-columns:repeat(2,minmax(0,1fr))}
 .my-space-page[hidden],.my-space-page [hidden]{display:none!important}
 .my-space-page,.my-space-page>div,.my-space-page [data-my-space-panel]{min-width:0}
-.my-space-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:12px auto;max-width:1080px}
-.my-space-card{display:flex;flex-direction:column;align-items:stretch;min-width:0;gap:0;overflow:hidden;padding:0 0 16px;border:1px solid #6b542d;border-radius:12px;background:#201b15;color:inherit;text-align:left;font:inherit;cursor:pointer;transition:border-color .15s,background .15s,transform .15s}
+.my-space-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:12px auto;max-width:1280px}
+.my-space-card{display:flex;flex-direction:column;align-items:stretch;min-width:0;gap:0;overflow:hidden;padding:0 0 16px;border:1px solid #6b542d;border-radius:12px;background:#201b15;color:inherit;text-align:left;font:inherit;cursor:pointer;text-decoration:none;transition:border-color .15s,background .15s,transform .15s}
 .my-space-card:hover{border-color:#e9b65c;background:#2c2317;transform:translateY(-2px)}
 .my-space-card:focus-visible,.my-space-back:focus-visible{outline:2px solid #f5c46b;outline-offset:3px}
 .my-space-card img{width:100%;height:auto;aspect-ratio:3/2;object-fit:cover;display:block;background:#ead4ab}
@@ -1295,3 +1295,22 @@ html:not([data-p2k-dashboard-access="member"]) #dashboardPublicTabs:has(#dashboa
 .my-space-cards{grid-template-columns:minmax(0,1fr);max-width:420px;gap:12px}
 .my-space-intro,.my-space-feature{padding:15px}
 }
+
+/* MS3 member preferences and guide catalogue. */
+a.my-space-card:hover{text-decoration:none}
+.my-space-preferences{max-width:820px}
+.my-space-preferences fieldset{margin:0;padding:0;border:0;min-width:0}
+.my-space-preferences-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.my-space-preferences-grid label{display:flex;flex-direction:column;gap:6px;min-width:0;font-weight:650;color:#f5c46b}
+.my-space-preferences-grid select{width:100%;min-width:0;background:#211c15;color:#f3e7d2;border:1px solid #6b542d;border-radius:8px;padding:10px;font:inherit;font-weight:400}
+.my-space-preferences-grid small{font-weight:400;color:#d0c3b0;line-height:1.4}
+.my-space-preferences-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:18px}
+.my-space-preferences-actions .my-space-back{margin:0}
+.my-space-preferences-actions button:disabled{opacity:.55;cursor:not-allowed}
+#mySpacePreferencesStatus:empty{display:none}
+#mySpacePreferencesStatus{margin-top:12px}
+.my-space-guides{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;max-width:1100px;margin:auto}
+.my-space-guides .my-space-feature{margin:0;max-width:none;display:flex;flex-direction:column;align-items:flex-start}
+.my-space-guides .my-space-action{margin-top:auto}
+@media(min-width:621px) and (max-width:940px){.my-space-cards{grid-template-columns:repeat(2,minmax(0,1fr));max-width:800px}}
+@media(max-width:620px){.my-space-preferences-grid,.my-space-guides{grid-template-columns:minmax(0,1fr)}}

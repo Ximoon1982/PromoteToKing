@@ -62,6 +62,50 @@
         } catch (_) { /* Fail closed without disrupting ordinary match exploration. */ }
         finally { window.clearTimeout(timer); }
       }
+      const preferenceService=window.P2K_MEMBER_PREFERENCES;
+      const defaultPreferences={timezone:"automatic",variant:"all",category:"all",duration:"all",eligibility:"eligible"};
+      let savedPreferences={...defaultPreferences}, preferenceOwner="", preferenceLoaded=false, preferencePromise=null, preferenceRun=0, filterTouched=false;
+      const selectedValue=(name,fallback)=>document.querySelector(`input[name="${name}"]:checked`)?.value||fallback;
+      function chooseValue(name,value){
+        const option=Array.from(document.querySelectorAll(`input[name="${name}"]`)).find(input=>input.value===value);
+        if(option)option.checked=true;
+      }
+      function setPreferenceControls(prefs){
+        chooseValue("p2kMatchType",prefs.variant);
+        chooseValue("p2kCategory",prefs.category);
+        chooseValue("p2kDuration",prefs.duration);
+        chooseValue("p2kEligibility",prefs.eligibility);
+        chooseValue("p2kRecommendationFilter",prefs.eligibility==="all"?"all":"recommended");
+      }
+      function resetPrivateDefaults(){
+        if(!preferenceOwner)return;
+        preferenceRun++;preferencePromise=null;preferenceOwner="";preferenceLoaded=false;filterTouched=false;
+        savedPreferences={...defaultPreferences};setPreferenceControls(savedPreferences);
+      }
+      async function ensurePreferencesFor(username){
+        const user=normalizeUsername(username);
+        if(CLUB_ID!=="promote-to-king"||!preferenceService||preferenceService.identity()!==user||!user){resetPrivateDefaults();return;}
+        if(preferenceOwner!==user){resetPrivateDefaults();preferenceOwner=user;}
+        if(preferenceLoaded)return;
+        if(preferencePromise)return preferencePromise;
+        const run=++preferenceRun;
+        preferencePromise=preferenceService.read(user).then(record=>{
+          if(run!==preferenceRun||preferenceService.identity()!==user||preferenceOwner!==user)return;
+          savedPreferences=record.preferences;preferenceLoaded=true;
+          if(!filterTouched)setPreferenceControls(savedPreferences);
+          if(processedCache?.usernameKey===user)applyFiltersFromCache();
+        }).catch(()=>{ /* The assistant remains usable with its ordinary defaults. */ })
+          .finally(()=>{if(run===preferenceRun)preferencePromise=null;});
+        return preferencePromise;
+      }
+      const selectedCategory=()=>selectedValue("p2kCategory","all");
+      const selectedDuration=()=>selectedValue("p2kDuration","all");
+      const selectedEligibility=()=>selectedValue("p2kEligibility","eligible");
+      const eligibleEntry=entry=>Boolean(entry.unlocked&&entry.ratingEligible&&entry.lineupSelected);
+      function matchesCategory(match,category){
+        return category==="all"||(category==="league"?isPriorityMatch(match):!isPriorityMatch(match));
+      }
+      const matchesDuration=(match,duration)=>duration==="all"||Boolean(preferenceService?.matchesDuration(match,duration));
       let processedCache = null;
       let dashboardRecommendationWarning = "";
       let dashboardRecommendationFromCache = false;
@@ -861,7 +905,8 @@
           hour: "2-digit",
           minute: "2-digit",
           hour12: false,
-          timeZoneName: "short"
+          timeZoneName: "short",
+          ...(savedPreferences.timezone!=="automatic"?{timeZone:savedPreferences.timezone}:{})
         }).format(new Date(timestamp * 1000));
       }
       function showRatings(username, ratings) {
@@ -920,7 +965,7 @@
           return `${total} registered open match${total === 1 ? "" : "es"}`;
         }
         if (registrationStatus === "not_registered") {
-          return `${total} available unregistered match${total === 1 ? "" : "es"}`;
+          return `${total} ${selectedEligibility()==="all"?"":"available "}unregistered match${total === 1 ? "" : "es"}`;
         }
         return `${total} matching open match${total === 1 ? "" : "es"}`;
       }
@@ -938,9 +983,9 @@
             : "No open match corresponds to the selected filters.";
           if (!searchQuery && registrationStatus === "registered") {
             emptyMessage = "This user is not registered in any open match matching the selected filters.";
-          } else if (!searchQuery && registrationStatus === "not_registered") {
+          } else if (!searchQuery && selectedEligibility()==="eligible" && registrationStatus === "not_registered") {
             emptyMessage = "No unlocked, rating-eligible, lineup-selected, unregistered match corresponds to the selected filters.";
-          } else if (!searchQuery && registrationStatus === "all") {
+          } else if (!searchQuery && selectedEligibility()==="eligible" && registrationStatus === "all") {
             emptyMessage = "No unlocked, rating-eligible, lineup-selected match corresponds to the selected filters.";
           }
           resultsBox.innerHTML = `<div class="empty">${escapeHTML(emptyMessage)}</div>`;
@@ -973,6 +1018,12 @@
             statusLine =
               `<span class="registered-text">${escapeHTML(username)} is registered</span>` +
               ` · <span class="override-text">Shown regardless of team lock and rating limits</span>`;
+          } else if (!eligibleEntry(entry)) {
+            const restrictions=[];
+            if(!entry.unlocked)restrictions.push("Registration locked");
+            if(!entry.ratingEligible)restrictions.push(rating===null?"Rating unavailable":"Outside rating range");
+            if(!entry.lineupSelected)restrictions.push("Not projected in the playing lineup");
+            statusLine=`<span class="override-text">${escapeHTML(restrictions.join(" · "))}</span>`+(registered?` · <span class="registered-text">${escapeHTML(username)} is already registered</span>`:"");
           } else {
             statusLine =
               `<span class="eligible">Eligible, registration unlocked, and projected in the playing lineup</span>` +
@@ -999,7 +1050,7 @@
             (detailedAnalysisAllowed
               ? '<button type="button" class="recommendation-analysis-button" data-match-reference="' + escapeHTML(detailedAnalysisReference) + '">Detailed match analysis</button>'
               : "");
-          const recommendationLine = recommendation
+          const recommendationLine = recommendation && (eligibleEntry(entry)||registeredOverride)
             ? '<div class="recommendation-line">' +
                 '<span class="recommendation-score ' + recommendationScoreClass + '">' + recommendationScore + '/100</span>' +
                 '<span class="recommendation-score-label">' + escapeHTML(recommendation.scoreLabel || "Low priority") + '</span>' +
@@ -1012,13 +1063,13 @@
               '</div>'
             : "";
 
-          const recommended = Boolean(recommendation?.recommended);
+          const recommended = Boolean(recommendation?.recommended&&(eligibleEntry(entry)||registeredOverride));
           html +=
             `<article class="match-card${recommended ? " recommended" : ""}${priority ? " priority" : ""}">` +
               `<a class="match-title" href="${matchUrl}" target="_blank" rel="noopener noreferrer">${matchName}</a>` +
               `<div class="match-details">` +
                 `<span class="start-date">Start: ${startDate}</span><br>` +
-                `${type} · Your rating: <strong>${ratingText}</strong> · Accepted range: <strong>${range}</strong><br>` +
+                `${type}${preferenceService?.durationDays(match)!==null&&preferenceService?.durationDays(match)!==undefined?` · ${preferenceService.durationDays(match)} day${preferenceService.durationDays(match)===1?"":"s"} per move`:""} · Your rating: <strong>${ratingText}</strong> · Accepted range: <strong>${range}</strong><br>` +
                 statusLine +
                 recommendationLine +
               `</div>` +
@@ -1073,6 +1124,7 @@
           url: String(match?.url || ""),
           apiUrl: String(match?.["@id"] || ""),
           startTime: matchStartTimestamp(match),
+          startTimeLabel: formatStartDate(match),
           league: priorityLeague,
           priority: isPriorityMatch(match),
           rules: formatMatchType(match),
@@ -1250,6 +1302,14 @@
         };
       }
 
+      function dashboardEligibleRecommendations(entries){
+        return entries.filter(entry=>!entry.opponentExcluded&&!entry.registered&&eligibleEntry(entry)&&entry.recommendation?.recommended)
+          .filter(entry=>matchesTypeSelection(entry.match,savedPreferences.variant)&&matchesCategory(entry.match,savedPreferences.category)&&matchesDuration(entry.match,savedPreferences.duration))
+          .sort((a,b)=>Number(b.recommendation?.score||0)-Number(a.recommendation?.score||0)
+            || Number(isPriorityMatch(b.match))-Number(isPriorityMatch(a.match))
+            || (matchStartTimestamp(a.match)??Infinity)-(matchStartTimestamp(b.match)??Infinity)
+            || String(a.match?.name||"").localeCompare(String(b.match?.name||"")));
+      }
       function postDashboardRecommendations(matches, username, failedCount, error = "") {
         if (!dashboardRecommendationFromCache) persistDashboardCache(username);
         if (processedCache?.pendingItems?.length || processedCache?.cancelled) dashboardRecommendationWarning = `Partial recommendation analysis: ${processedCache.pendingItems?.length || 0} pending. Open Match Assistant to resume or refresh.`;
@@ -1263,7 +1323,7 @@
           warning: String(dashboardRecommendationWarning || ""),
           cached: Boolean(dashboardRecommendationFromCache),
           terminal: Boolean(dashboardRecommendationTerminal),
-          recommendations: Array.isArray(matches) ? matches.slice(0, PAGE_SIZE).map(dashboardRecommendationEntry) : [],
+          recommendations: error?[]:dashboardEligibleRecommendations(processedCache?.entries||matches||[]).slice(0,PAGE_SIZE).map(dashboardRecommendationEntry),
           teamIndicators: dashboardTeamIndicators(processedCache?.entries || matches),
           adminQueue: dashboardAdminQueue(processedCache?.entries || matches)
         }, "*");
@@ -1282,7 +1342,7 @@
         postDashboardRecommendations(sortedMatches, username, failedCount);
       }
       function validateRequestedRatings(selectedType, ratings, registrationStatus) {
-        if (registrationStatus === "registered") return;
+        if (registrationStatus === "registered" || selectedEligibility()==="all") return;
 
         if (selectedType === "classical" && ratings.classical === null) {
           throw new Error("This user has no Daily classical rating available.");
@@ -1312,19 +1372,21 @@
           const filteredMatches = processedCache.entries
             .filter(entry => !entry.opponentExcluded)
             .filter(entry => matchesTypeSelection(entry.match, selectedType))
+            .filter(entry => dashboardPresetFilter==="priority"||matchesCategory(entry.match,selectedCategory()))
+            .filter(entry => matchesDuration(entry.match,selectedDuration()))
             .filter(entry => {
               if (dashboardPresetFilter === "next7") { const ts = matchStartTimestamp(entry.match); return ts !== null && ts >= nowTimestamp && ts <= presetCutoff; }
-              if (dashboardPresetFilter === "priority") return isPriorityMatch(entry.match) && Boolean(entry?.recommendation?.recommended) && Boolean(entry?.unlocked);
+              if (dashboardPresetFilter === "priority") return isPriorityMatch(entry.match) && Boolean(entry?.recommendation?.recommended) && eligibleEntry(entry);
               return true;
             })
             .filter(entry => {
-              if (recommendationFilter === "recommended") return entry.recommendation.recommended;
+              if (recommendationFilter === "recommended") return entry.recommendation.recommended&&(eligibleEntry(entry)||registrationStatus==="registered");
               if (recommendationFilter === "league") return isPriorityMatch(entry.match);
               return true;
             })
             .filter(entry => {
               if (registrationStatus === "registered") return entry.registered;
-              if (!entry.unlocked || !entry.ratingEligible || !entry.lineupSelected) return false;
+              if (selectedEligibility()==="eligible"&&!eligibleEntry(entry)) return false;
               if (registrationStatus === "not_registered") return !entry.registered;
               return true;
             })
@@ -1360,6 +1422,7 @@
       }
 
       function handleFilterChange() {
+        filterTouched=true;
         applyFiltersFromCache({ announce: true });
       }
 
@@ -1395,6 +1458,8 @@
         hideUserAvatar();
 
         try {
+          await ensurePreferencesFor(username);
+          if(run.cancelled||run.controller.signal.aborted)throw new CancellationError();
           // Check membership first: non-members need no ratings, profile or
           // registration index. Once verified, the independent reads overlap.
           setStatus(`Loading club memberships for ${username}...`);
@@ -1728,7 +1793,12 @@
         }
       }
 
-      window.addEventListener("p2k-auth-change", () => { void refreshDetailedAnalysisAccess(); });
+      window.addEventListener("p2k-auth-change", () => {
+        void refreshDetailedAnalysisAccess();
+        const user=preferenceService?.identity()||"";
+        if(preferenceOwner&&preferenceOwner!==user)resetPrivateDefaults();
+        if(!dashboardRecommendationMode&&!dashboardAssistantMode&&user&&!dashboardParams.get("name")&&(!usernameInput.value||normalizeUsername(usernameInput.value)===user))void ensurePreferencesFor(user);
+      });
       void refreshDetailedAnalysisAccess();
 
       cancelButton.addEventListener("click", () => {
@@ -1761,7 +1831,7 @@
         if (event.key === "Enter") void searchMatches({refreshMembership: processedCache?.usernameKey===normalizeUsername(usernameInput.value.trim())});
       });
       document.querySelectorAll(
-        'input[name="p2kMatchType"], input[name="p2kRegistrationStatus"], input[name="p2kRecommendationFilter"], input[name="p2kSortMode"]'
+        'input[name="p2kMatchType"], input[name="p2kRegistrationStatus"], input[name="p2kRecommendationFilter"], input[name="p2kSortMode"], input[name="p2kCategory"], input[name="p2kDuration"], input[name="p2kEligibility"]'
       ).forEach(input => input.addEventListener("change", handleFilterChange));
 
       window.P2K_ANALYSIS_COORDINATOR?.register?.("find", {
@@ -1804,7 +1874,8 @@
 
       if (dashboardRecommendationMode && dashboardRecommendationUsername) {
         usernameInput.value = dashboardRecommendationUsername;
-        window.setTimeout(() => {
+        window.setTimeout(async () => {
+          await ensurePreferencesFor(dashboardRecommendationUsername);
           if (restoreDashboardCache(dashboardRecommendationUsername)) {
             dashboardRecommendationWarning = "Showing the most recent successful recommendation analysis while live data refreshes.";
             dashboardRecommendationFromCache = true;
@@ -1816,6 +1887,7 @@
       } else if (dashboardAssistantMode && dashboardAssistantUsername) {
         usernameInput.value = dashboardAssistantUsername;
         window.setTimeout(async () => {
+          await ensurePreferencesFor(dashboardAssistantUsername);
           const restored = restoreDashboardCache(dashboardAssistantUsername);
           if (restored) {
             showRatings(processedCache.username || dashboardAssistantUsername, processedCache.ratings || {});
@@ -1834,8 +1906,16 @@
         }, 0);
       }
     
+      window.addEventListener("message",event=>{
+        if(event.source!==window.parent||event.origin!==window.location.origin||event.data?.type!=="p2k-member-preferences-saved")return;
+        const user=normalizeUsername(event.data.username);
+        if(!preferenceService||!user||user!==preferenceService.identity()||user!==normalizeUsername(usernameInput.value))return;
+        preferenceRun++;preferencePromise=null;preferenceOwner=user;preferenceLoaded=true;filterTouched=false;
+        savedPreferences=preferenceService.normalize(event.data.preferences);setPreferenceControls(savedPreferences);
+        if(processedCache?.usernameKey===user)applyFiltersFromCache({announce:true});
+      });
       window.addEventListener("message", event => {
-        if (event.origin !== window.location.origin || event.data?.type !== "p2k-dashboard-apply-filter") return;
+        if (event.source!==window.parent||event.origin !== window.location.origin || event.data?.type !== "p2k-dashboard-apply-filter") return;
         dashboardPresetFilter = ["next7","priority"].includes(String(event.data.filter || "")) ? String(event.data.filter) : "";
         if (processedCache) applyFiltersFromCache({ announce: true });
       });
