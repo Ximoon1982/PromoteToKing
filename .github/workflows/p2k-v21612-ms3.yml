@@ -51,7 +51,7 @@ jobs:
           node tests/pra_g35_match404.cjs
       - name: Chromium end-to-end regression
         run: |
-          python3 -m pip install playwright
+          python3 -m pip install playwright pillow
           if ! command -v google-chrome && ! command -v chromium; then python3 -m playwright install chromium; fi
           MS3_SCREENSHOTS=generated-guides python3 tests/ms1_browser.py
           MS3_SCREENSHOTS=generated-guides python3 tests/ms3_assistant_browser.py
@@ -60,7 +60,7 @@ jobs:
           python3 tests/maf3_browser.py
       - name: Encode and qualify guide captures
         run: |
-          for f in generated-guides/*/*.png; do convert "$f" -quality 88 "${f%.png}.webp"; done
+          python3 -c 'from pathlib import Path; from PIL import Image; [Image.open(p).save(p.with_suffix(".webp"),"WEBP",quality=88) for p in Path("generated-guides").glob("*/*.png")]'
           MS3_SCREENSHOT_ROOT=generated-guides php tests/ms3_guides.php
       - uses: actions/upload-artifact@v4
         with:
