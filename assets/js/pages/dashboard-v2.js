@@ -402,8 +402,10 @@ const url = new URL(window.location.href);
 url.searchParams.delete("trophy");
 if (state.view === "admin") url.searchParams.set("view", "admin");
 else url.searchParams.delete("view");
-if (mySpaceEnabled && state.publicPage === "my-space") url.searchParams.set("tab", state.mySpaceSubtab);
-else if (url.searchParams.get("page") === "my-space") url.searchParams.delete("tab");
+if (mySpaceEnabled && state.publicPage === "my-space") {
+  if (state.mySpaceSubtab === "home") url.searchParams.delete("tab");
+  else url.searchParams.set("tab", state.mySpaceSubtab);
+} else if (url.searchParams.get("page") === "my-space") url.searchParams.delete("tab");
 url.searchParams.set("page", state.publicPage || "dashboard");
 if(state.view === "public" && state.publicPage === "administration") {
 url.searchParams.set("adminTool",state.adminSubtab);
@@ -523,6 +525,8 @@ if(!dashboardAuthenticated()&&["hall","insights"].includes(page)){
 }
 const adminVisible = dashboardAuthenticated() && state.admin && !memberViewRequested();
 state.publicPage = publicPages.includes(page) && (page !== "administration" || adminVisible || !state.adminResolved) ? page : "dashboard";
+// Clicking the main My Space tab returns to its hub; direct URLs and popstate keep their section.
+if (state.publicPage === "my-space" && updateHistory) state.mySpaceSubtab = "home";
 if (state.publicPage === "insights" && ["team", "members", "matches", "arenas", "opponents"].includes(insightsSubtab)) state.insightsSubtab = insightsSubtab;
 if (state.publicPage === "hall" && ["daily", "live", "tournaments", "achievements"].includes(hallSubtab)) state.hallSubtab = hallSubtab;
 renderView();

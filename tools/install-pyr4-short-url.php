@@ -7,6 +7,7 @@ function pyr4_replace_once(string $s,string $a,string $b):string{
     return str_replace($a,$b,$s);
 }
 function pyr4_route_changes(array $old):array{
+    if(substr_count($old['.htaccess'],"  RewriteBase /\n")!==1)throw new RuntimeException('Unexpected routing baseline or ambiguous anchor. No files changed.');
     $block=<<<'RULES'
 
   # BEGIN P2K RECAP2026 ROUTES

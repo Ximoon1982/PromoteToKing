@@ -13,6 +13,13 @@ DirectoryIndex index.html index.php
   RewriteEngine On
   RewriteBase /
 
+  # BEGIN P2K RECAP2026 ROUTES
+  # Resolve only the edition root or an exact username through the existing guarded routers.
+  RewriteCond %{HTTP:Cookie} "(^|;[[:space:]]*)P2KRC_PREVIEW=" [NC]
+  RewriteRule ^recap2026(?:/[A-Za-z0-9_-]{1,80})?/?$ /PreviewRouter.php [L]
+  RewriteRule ^recap2026(?:/[A-Za-z0-9_-]{1,80})?/?$ /PublicRouter.php [L]
+  # END P2K RECAP2026 ROUTES
+
   # v2.14.5 release routing. Candidate preview remains the first routing layer. The cookie is only a routing hint:
   # PreviewRouter.php re-validates its HMAC, authenticated identity, registered
   # candidate, and preview tree on every request. Recovery/shared paths and OAuth

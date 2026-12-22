@@ -361,13 +361,27 @@
     <button class="my-space-action" id="mySpaceSignIn" type="button">Sign in with Chess.com</button>
   </section>
   <div id="mySpaceMember" hidden>
-    <nav class="dashboard-integrated-subtabs my-space-subtabs" aria-label="My Space sections">
-      <button type="button" data-my-space-subtab="alerts" aria-pressed="true">Recruitment Alerts</button>
-      <button type="button" data-my-space-subtab="recap" aria-pressed="false">2026 Year in Review</button>
-      <button type="button" data-my-space-subtab="guides" aria-pressed="false">Guides &amp; Resources</button>
-    </nav>
+    <button type="button" class="my-space-back" id="mySpaceBack" data-my-space-subtab="home" hidden>← Back to My Space</button>
+    <section data-my-space-panel="home" aria-label="My Space sections" hidden>
+      <div class="my-space-cards">
+        <button type="button" class="my-space-card" data-my-space-subtab="alerts">
+          <img src="/assets/images/my-space/recruitment-alerts.webp" width="720" height="480" alt="" decoding="async" loading="lazy">
+          <span class="my-space-card-title">Recruitment Alerts</span>
+          <span class="my-space-card-description">Choose which personalized match recommendations you receive, and when.</span>
+        </button>
+        <button type="button" class="my-space-card" data-my-space-subtab="recap">
+          <img src="/assets/images/my-space/year-in-review.webp" width="720" height="480" alt="" decoding="async" loading="lazy">
+          <span class="my-space-card-title">2026 Year in Review</span>
+          <span class="my-space-card-description">Rediscover your achievements and your contribution to the team.</span>
+        </button>
+        <button type="button" class="my-space-card" data-my-space-subtab="guides">
+          <img src="/assets/images/my-space/guides.webp" width="720" height="480" alt="" decoding="async" loading="lazy">
+          <span class="my-space-card-title">Guides &amp; Resources</span>
+          <span class="my-space-card-description">Explore the club's illustrated guides and make yourself at home.</span>
+        </button>
+      </div>
+    </section>
     <section data-my-space-panel="alerts" hidden aria-label="Recruitment Alerts">
-      <div class="my-space-links"><a href="/api/guides/?guide=recruitment-alerts">Read the guide</a><a href="/emailalerts/">Open standalone configuration</a></div>
       <iframe id="mySpaceAlertsFrame" class="my-space-pra-frame" title="Personal Recruitment Alerts"></iframe>
     </section>
     <section class="dashboard-card my-space-feature" data-my-space-panel="recap" hidden>

@@ -1,8 +1,8 @@
-/* MS1: member-space navigation; the existing PRA endpoint owns all subscription data. */
+/* MS2: member-space card navigation; the existing PRA endpoint owns all subscription data. */
 (function registerMySpace(global) {
   "use strict";
   const modules = global.P2K_DASHBOARD_MODULES = global.P2K_DASHBOARD_MODULES || {};
-  const normalize = value => ["alerts","recap","guides"].includes(value) ? value : "alerts";
+  const normalize = value => ["home","alerts","recap","guides"].includes(value) ? value : "home";
   modules.mySpace = {
     normalize,
     create({state, byId, enabled, authenticated, identity, writeNavigationState}) {
@@ -29,11 +29,7 @@
         byId("mySpaceMember").hidden = !active || !user;
         const selected = normalize(state.mySpaceSubtab);
         state.mySpaceSubtab = selected;
-        page.querySelectorAll("[data-my-space-subtab]").forEach(button => {
-          const chosen = button.dataset.mySpaceSubtab === selected;
-          button.classList.toggle("is-active", chosen);
-          button.setAttribute("aria-pressed", String(chosen));
-        });
+        byId("mySpaceBack").hidden = !active || !user || selected === "home";
         page.querySelectorAll("[data-my-space-panel]").forEach(panel => {
           panel.hidden = !active || !user || panel.dataset.mySpacePanel !== selected;
         });
@@ -44,9 +40,18 @@
       }
       function select(value) {
         if (!active || !authenticated() || normalize(value) !== value || value === state.mySpaceSubtab) return;
+        const previous = state.mySpaceSubtab;
         state.mySpaceSubtab = value;
         render(true);
         writeNavigationState();
+        // Keep keyboard and mobile navigation anchored to the newly selected view.
+        const target = value === "home"
+          ? byId("mySpacePage").querySelector(`[data-my-space-subtab="${previous}"]`)
+          : byId("mySpaceBack");
+        if (target) {
+          target.focus({preventScroll:true});
+          target.scrollIntoView({block:"nearest"});
+        }
       }
       function bind() {
         byId("mySpacePage")?.querySelectorAll("[data-my-space-subtab]").forEach(button => {
