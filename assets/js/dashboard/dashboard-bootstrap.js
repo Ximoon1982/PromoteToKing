@@ -38,6 +38,7 @@ const {
   getAchievementNavigation,
   openAchievementNav,
   navigationFromURL,
+  mySpace,
   renderPersonalCard,
   ensureAdminInterface,
   adminShellActivate,
@@ -45,6 +46,7 @@ const {
   openAchievementDetail
 } = context;
 function bindControls() {
+mySpace.bind();
 window.addEventListener("message", event => {
 if (event.data?.type === "p2k-admin-status-request") { try { event.source?.postMessage({ type: "p2k-admin-ready", allowed: window.P2K_ADMIN_MODE === true }, "*"); } catch (_) {} return; }
 if (event.origin !== window.location.origin) return;
@@ -71,7 +73,7 @@ openAchievementCatalog(event.data.username || "");
 return;
 }
 if (event.data?.type !== "p2k-frame-height") return;
-const frame = [byId("teamInsightsFrame"), byId("tournamentsFrame"), byId("achievementsFrame"), byId("adminTasksFrame"), byId("adminUpcomingFrame"), byId("adminLogsFrame"), byId("adminCreationFrame"), byId("adminChallengeFrame"), byId("adminOpenFrame"), byId("adminLiveRanksFrame"), byId("adminDiagnosticsFrame"), byId("adminStorageFrame"), byId("adminIntelligenceFrame"), byId("adminReconciliationFrame"), byId("adminMembersFrame"), byId("adminMigrationFrame"), byId("adminShellDetailFrame")].find(item => item?.contentWindow === event.source);
+const frame = [byId("mySpaceAlertsFrame"), byId("teamInsightsFrame"), byId("tournamentsFrame"), byId("achievementsFrame"), byId("adminTasksFrame"), byId("adminUpcomingFrame"), byId("adminLogsFrame"), byId("adminCreationFrame"), byId("adminChallengeFrame"), byId("adminOpenFrame"), byId("adminLiveRanksFrame"), byId("adminDiagnosticsFrame"), byId("adminStorageFrame"), byId("adminIntelligenceFrame"), byId("adminReconciliationFrame"), byId("adminMembersFrame"), byId("adminMigrationFrame"), byId("adminShellDetailFrame")].find(item => item?.contentWindow === event.source);
 const maxHeight = frame?.id === "adminShellDetailFrame" ? 100000 : 12000;
 const height = Math.max(360, Math.min(maxHeight, Number(event.data.height) || 0));
 if (frame && height) frame.style.height = `${height}px`;
@@ -183,6 +185,7 @@ window.addEventListener("popstate", () => {
 const navigation = navigationFromURL();
 state.view = navigation.view;
 state.publicPage = navigation.publicPage;
+state.mySpaceSubtab = navigation.mySpaceSubtab;
 state.insightsSubtab = navigation.insightsSubtab;
 state.hallSubtab = navigation.hallSubtab;
 state.adminSubtab = navigation.adminSubtab || "upcoming";

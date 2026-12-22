@@ -1266,3 +1266,26 @@ html:not([data-p2k-dashboard-access="member"]) #publicDashboardPanel .dashboard-
 
 html:not([data-p2k-dashboard-access="member"]) #openUnifiedProfile,
 html:not([data-p2k-dashboard-access="member"]) #personalJoinDate{display:none!important}
+
+/* MS1: the additional public tab is only revealed by the v3 controller. */
+#dashboardPublicTabs:has(#dashboardMySpaceTab:not([hidden])){grid-template-columns:repeat(4,minmax(0,1fr))}
+#dashboardPublicTabs:has(#dashboardMySpaceTab:not([hidden])):has(#dashboardAdministrationTab:not([hidden])){grid-template-columns:repeat(5,minmax(0,1fr))}
+html:not([data-p2k-dashboard-access="member"]) #dashboardPublicTabs:has(#dashboardMySpaceTab:not([hidden])){grid-template-columns:repeat(2,minmax(0,1fr))}
+.my-space-page[hidden],.my-space-page [hidden]{display:none!important}
+.my-space-page,.my-space-page>div,.my-space-page [data-my-space-panel]{min-width:0}
+.my-space-subtabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-bottom:12px}
+.my-space-subtabs button{white-space:normal;min-width:0;line-height:1.35}
+.my-space-intro,.my-space-feature{padding:20px;max-width:760px;margin:12px auto}
+.my-space-intro h2,.my-space-feature h2{color:#f5c46b;font-size:1.3rem;margin:0 0 10px}
+.my-space-intro p,.my-space-feature p{line-height:1.6;margin:0 0 16px}
+.my-space-action{background:#dca340;color:#21170b;border:0;border-radius:8px;display:inline-block;font:inherit;font-weight:700;padding:10px 15px;text-decoration:none;cursor:pointer}
+.my-space-action:hover,.my-space-action:focus-visible{background:#f1c270;color:#21170b}
+.my-space-links{display:flex;justify-content:center;flex-wrap:wrap;gap:8px 18px;font-size:.86rem;padding:8px}
+.my-space-links a{color:#f4c678}
+.my-space-pra-frame{display:block;width:100%;border:0;min-height:450px;background:transparent;border-radius:10px}
+@media(max-width:620px){
+#dashboardPublicTabs:has(#dashboardMySpaceTab:not([hidden])){grid-template-columns:repeat(2,minmax(0,1fr))}
+#dashboardPublicTabs:has(#dashboardMySpaceTab:not([hidden])):has(#dashboardAdministrationTab:not([hidden])){grid-template-columns:repeat(2,minmax(0,1fr))}
+.my-space-subtabs{grid-template-columns:1fr}
+.my-space-intro,.my-space-feature{padding:15px}
+}

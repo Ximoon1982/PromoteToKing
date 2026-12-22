@@ -42,6 +42,7 @@
 <script defer src="assets/js/dashboard/match-assistant.js?v=2.16.10-pdr-access-1"></script>
 <script defer src="assets/js/dashboard/match-list-dialog.js?v=p2k-2.15.10-timezones-1"></script>
 <script defer src="assets/js/dashboard/dashboard-bootstrap.js?v=2.16.10-pdr-access-1"></script>
+<script defer src="assets/js/dashboard/my-space.js?v=2.16.12-ms1"></script>
 <script defer src="assets/js/pages/dashboard-v2.js?v=2.16.10-pdr-access-1"></script>
 <link href="assets/css/responsive-unification.css?v=2.11.5-bf6a828490f57" rel="stylesheet"/>
 
@@ -76,6 +77,7 @@
 <button aria-current="page" class="is-active" data-public-page="dashboard" type="button"><svg aria-hidden="true" class="dashboard-tab-icon" focusable="false" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span>Dashboard</span></button>
 <button data-public-page="hall" type="button" hidden disabled><svg aria-hidden="true" class="dashboard-tab-icon" focusable="false" viewBox="0 0 24 24"><path d="m12 2.8 2.8 5.7 6.3.9-4.6 4.4 1.1 6.3-5.6-3-5.6 3 1.1-6.3-4.6-4.4 6.3-.9L12 2.8Z"/></svg><span>Hall of Fame</span></button>
 <button data-public-page="insights" type="button" hidden disabled><svg aria-hidden="true" class="dashboard-tab-icon" focusable="false" viewBox="0 0 24 24"><path d="M4 20V10h4v10M10 20V4h4v16M16 20v-7h4v7"/><path d="M3 20h18"/></svg><span>Insights</span></button>
+<button data-public-page="my-space" id="dashboardMySpaceTab" type="button" hidden><svg aria-hidden="true" class="dashboard-tab-icon" focusable="false" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 21v-2a7.5 7.5 0 0 1 15 0v2"/></svg><span>My Space</span></button>
 <button data-public-page="administration" id="dashboardAdministrationTab" type="button" hidden><svg aria-hidden="true" class="dashboard-tab-icon" focusable="false" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6l-8-3Z"/><path d="M8 12h8M12 8v8"/></svg><span>Administration</span></button></nav>
 
 <section class="dashboard-panel" id="publicDashboardPanel">
@@ -352,6 +354,36 @@
 </section>
 </section>
 
+<section class="dashboard-panel my-space-page" id="mySpacePage" hidden aria-label="My Space">
+  <section class="dashboard-card my-space-intro" id="mySpaceGuest" hidden>
+    <h2>Make yourself at home</h2>
+    <p>Sign in with Chess.com to manage your recruitment alerts, revisit your year with Promote to King and discover our guides.</p>
+    <button class="my-space-action" id="mySpaceSignIn" type="button">Sign in with Chess.com</button>
+  </section>
+  <div id="mySpaceMember" hidden>
+    <nav class="dashboard-integrated-subtabs my-space-subtabs" aria-label="My Space sections">
+      <button type="button" data-my-space-subtab="alerts" aria-pressed="true">Recruitment Alerts</button>
+      <button type="button" data-my-space-subtab="recap" aria-pressed="false">2026 Year in Review</button>
+      <button type="button" data-my-space-subtab="guides" aria-pressed="false">Guides &amp; Resources</button>
+    </nav>
+    <section data-my-space-panel="alerts" hidden aria-label="Recruitment Alerts">
+      <div class="my-space-links"><a href="/api/guides/?guide=recruitment-alerts">Read the guide</a><a href="/emailalerts/">Open standalone configuration</a></div>
+      <iframe id="mySpaceAlertsFrame" class="my-space-pra-frame" title="Personal Recruitment Alerts"></iframe>
+    </section>
+    <section class="dashboard-card my-space-feature" data-my-space-panel="recap" hidden>
+      <h2>Your 2026 Year in Review</h2>
+      <p>Look back on your chess journey with Promote to King, your achievements and your contribution to the team.</p>
+      <a class="my-space-action" href="/recap2026/">Discover your 2026 recap →</a>
+    </section>
+    <section class="my-space-guides" data-my-space-panel="guides" hidden aria-label="Guides and Resources">
+      <article class="dashboard-card my-space-feature">
+        <h2>Personal Recruitment Alerts</h2>
+        <p>Find the right matches for you and for the club. From your first connection to choosing when and how many recommendations you receive, this illustrated guide walks you through it all.</p>
+        <a class="my-space-action" href="/api/guides/?guide=recruitment-alerts">Read the guide →</a>
+      </article>
+    </section>
+  </div>
+</section>
 <section class="dashboard-panel p2k-administration-page" id="administrationPage" hidden>
 <nav class="dashboard-integrated-subtabs dashboard-hall-subtabs p2k-admin-subtabs" aria-label="Administration sections" role="tablist">
   <button class="is-active" data-admin-group="daily" type="button">Daily matches</button>

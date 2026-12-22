@@ -135,3 +135,7 @@ main.pra-member{max-width:1060px;padding:12px 20px;font-size:15px;line-height:1.
 .pra-delivery-gauge label{display:block;font-size:.9rem;font-weight:600}.pra-delivery-gauge label>span{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}.pra-delivery-gauge output{color:var(--accent);font-weight:750;font-variant-numeric:tabular-nums}
 .pra-delivery-gauge input[type=range]{display:block;appearance:auto;width:100%;height:34px;padding:0;margin:3px 0 0;background:transparent;border:none;accent-color:var(--accent);cursor:pointer}.pra-delivery-gauge input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.pra-delivery-ticks{display:flex;justify-content:space-between;padding:0 7px;font-size:.8rem;color:var(--muted);font-variant-numeric:tabular-nums}
 @media(max-width:600px){.pra-delivery-gauges{grid-template-columns:minmax(0,1fr);gap:10px}.pra-delivery-gauge input[type=range]{height:40px}}
+
+/* Only inside My Space: remove the repeated club banner. */
+html.pra-in-my-space main>header{display:none}
+html.pra-in-my-space main{padding-top:8px}

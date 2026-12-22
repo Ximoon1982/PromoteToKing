@@ -6,6 +6,8 @@ const clubURL = config.clubUrl || `https://www.chess.com/club/${encodeURICompone
 const clubProfileAPI = `https://api.chess.com/pub/club/${encodeURIComponent(clubSlug)}`;
 const clubMatchesAPI = `${clubProfileAPI}/matches`;
 const query = new URLSearchParams(window.location.search);
+const mySpaceEnabled = query.get("ui") === "v3" && query.get("adminDetail") !== "widgets-v3";
+const publicPages = ["dashboard", "insights", "hall", "administration", ...(mySpaceEnabled ? ["my-space"] : [])];
 const tableStateFromURL = (prefix, defaults) => {
 const params = new URLSearchParams(window.location.search);
 return {
@@ -23,7 +25,7 @@ const trophyCompatibilityRoute = params.get("trophy") === "1";
 const requestedView = trophyCompatibilityRoute || String(params.get("view") || "").toLowerCase() === "admin" ? "admin" : "public";
 const requestedInsights = String(params.get("insights") || "").toLowerCase();
 const requestedHall = String(params.get("hall") || "").toLowerCase();
-let publicPage = ["dashboard", "insights", "hall", "administration"].includes(requestedPage) ? requestedPage : "dashboard";
+let publicPage = publicPages.includes(requestedPage) ? requestedPage : "dashboard";
 let insightsSubtab = ["team", "members", "matches", "arenas", "opponents"].includes(requestedInsights) ? requestedInsights : "team";
 let hallSubtab = ["achievements", "daily", "live", "tournaments"].includes(requestedHall) ? requestedHall : "achievements";
 if (requestedPage === "team-insights") { publicPage = "insights"; insightsSubtab = "team"; }
@@ -31,6 +33,7 @@ if (requestedPage === "tournaments") { publicPage = "hall"; hallSubtab = "tourna
 return {
 view: requestedView,
 publicPage,
+mySpaceSubtab: window.P2K_DASHBOARD_MODULES.mySpace.normalize(params.get("tab")),
 adminSubtab: ["upcoming","creation","challenge","open","live-ranks","tasks","logs","diagnostics","storage","intelligence","reconciliation","members","migration"].includes(String(params.get("adminTool")||"")) ? String(params.get("adminTool")) : "upcoming",
 adminContext: String(params.get("adminContext") || ""),
 insightsSubtab,
@@ -60,6 +63,7 @@ admin: false,
 adminResolved: false,
 view: initialNavigation.view,
 publicPage: initialNavigation.publicPage,
+mySpaceSubtab: initialNavigation.mySpaceSubtab,
 insightsSubtab: initialNavigation.insightsSubtab,
 hallSubtab: initialNavigation.hallSubtab,
 adminSubtab: initialNavigation.adminSubtab || "upcoming",
@@ -398,6 +402,8 @@ const url = new URL(window.location.href);
 url.searchParams.delete("trophy");
 if (state.view === "admin") url.searchParams.set("view", "admin");
 else url.searchParams.delete("view");
+if (mySpaceEnabled && state.publicPage === "my-space") url.searchParams.set("tab", state.mySpaceSubtab);
+else if (url.searchParams.get("page") === "my-space") url.searchParams.delete("tab");
 url.searchParams.set("page", state.publicPage || "dashboard");
 if(state.view === "public" && state.publicPage === "administration") {
 url.searchParams.set("adminTool",state.adminSubtab);
@@ -453,6 +459,7 @@ button.tabIndex = active ? 0 : -1;
 });
 document.querySelectorAll("[data-hall-panel]").forEach(panel => { panel.hidden = panel.dataset.hallPanel !== state.hallSubtab; });
 }
+const mySpace = window.P2K_DASHBOARD_MODULES.mySpace.create({state, byId, enabled:mySpaceEnabled, authenticated:dashboardAuthenticated, identity:()=>window.P2K_AUTH?.getSession?.()?.username || "", writeNavigationState});
 function renderView() {
 const authenticated=dashboardAuthenticated();
 document.documentElement.dataset.p2kDashboardAccess=authenticated?"member":"guest";
@@ -472,6 +479,7 @@ byId("dashboardPublicTabs").hidden = showAdmin;
 byId("publicDashboardPanel").hidden = !showDashboard;
 byId("hallOfFamePage").hidden = !showHall;
 byId("teamInsightsPage").hidden = !showInsights;
+mySpace.render(!showAdmin && state.publicPage === "my-space");
 if (byId("administrationPage")) byId("administrationPage").hidden = !showAdministration;
 if (byId("dashboardAdministrationTab")) byId("dashboardAdministrationTab").hidden = !adminVisible;
 if (showAdministration && window.P2K_ADMIN_MODE === true) { const map={upcoming:"adminUpcomingFrame",creation:"adminCreationFrame",challenge:"adminChallengeFrame",open:"adminOpenFrame","live-ranks":"adminLiveRanksFrame",tasks:"adminTasksFrame",logs:"adminLogsFrame",diagnostics:"adminDiagnosticsFrame",storage:"adminStorageFrame",intelligence:"adminIntelligenceFrame",reconciliation:"adminReconciliationFrame",members:"adminMembersFrame",migration:"adminMigrationFrame"}; ensureIntegratedFrame(map[state.adminSubtab]||map.upcoming); }
@@ -514,7 +522,7 @@ if(!dashboardAuthenticated()&&["hall","insights"].includes(page)){
   page="dashboard";updateHistory=true;replaceHistory=true;
 }
 const adminVisible = dashboardAuthenticated() && state.admin && !memberViewRequested();
-state.publicPage = ["dashboard", "hall", "insights", "administration"].includes(page) && (page !== "administration" || adminVisible || !state.adminResolved) ? page : "dashboard";
+state.publicPage = publicPages.includes(page) && (page !== "administration" || adminVisible || !state.adminResolved) ? page : "dashboard";
 if (state.publicPage === "insights" && ["team", "members", "matches", "arenas", "opponents"].includes(insightsSubtab)) state.insightsSubtab = insightsSubtab;
 if (state.publicPage === "hall" && ["daily", "live", "tournaments", "achievements"].includes(hallSubtab)) state.hallSubtab = hallSubtab;
 renderView();
@@ -713,6 +721,7 @@ const dashboardBootstrap = window.P2K_DASHBOARD_MODULES.dashboardBootstrap.creat
   getAchievementNavigation,
   openAchievementNav,
   navigationFromURL,
+  mySpace,
   renderPersonalCard,
   ensureAdminInterface,
   adminShellActivate,

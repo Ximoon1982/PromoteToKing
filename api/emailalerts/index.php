@@ -615,7 +615,7 @@ SHELL
     $p=$own['preferences']??Registry::defaults();
     pageStart('Personal Recruitment Alerts',true);
     echo '<p class="pra-identity">Signed in as <strong>'.h($user).'</strong> · <a href="/">Return to dashboard</a></p>';
-    echo '<p class="pra-intro">Receive personalized recommendations for matches where your participation can make a difference.</p>';
+    echo '<p class="pra-intro">Receive personalized recommendations for matches where your participation can make a difference. <a href="/api/guides/?guide=recruitment-alerts">Read the illustrated guide.</a></p>';
     if($preview)echo '<p class="notice">Candidate preview: no access to the production registry and no writes.</p>';
     $feedbackAction=$post&&is_string($_POST['action']??null)?$_POST['action']:'';
     if($message!==''){

@@ -4,6 +4,16 @@
   if (window.parent === window) return;
   const main = document.querySelector("main");
   if (!main) return;
+  // Only the member-space integration suppresses the duplicate club header.
+  // Standalone PRA and existing administration frames are unchanged.
+  try {
+    if (window.frameElement?.id === "mySpaceAlertsFrame") {
+      document.documentElement.classList.add("pra-in-my-space");
+      for (const link of document.querySelectorAll('a[href="/"], a[href^="/server/team-points/public/oauth.php?action=login"], a[href^="/api/guides/"]')) {
+        link.target = "_top";
+      }
+    }
+  } catch (_) { /* Standalone navigation remains available. */ }
   let pending = false, previous = 0;
   function report() {
     if (pending) return;
