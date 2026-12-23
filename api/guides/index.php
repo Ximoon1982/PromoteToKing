@@ -6,7 +6,9 @@ header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: no-store, max-age=0');
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: same-origin');
-header("Content-Security-Policy: default-src 'self'; style-src 'self'; img-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'");
+$embedded = ($_GET['embed'] ?? null) === '1' && ($_GET['guide'] ?? '') === '' && in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true);
+$ancestors = $embedded ? "https: http:" : "'self'";
+header("Content-Security-Policy: default-src 'self'; style-src 'self'; img-src 'self'; frame-ancestors {$ancestors}; base-uri 'none'; form-action 'self'");
 $groups = [
     'Discover the club' => [
         'concept' => ['The Promote to King Concept', 'The spirit of the club, our activities, organisation and ways to contribute.', '♔'],
@@ -47,8 +49,9 @@ $h = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBST
   <link rel="icon" href="/assets/images/p2k-logo.jpg">
   <link rel="stylesheet" href="/assets/css/guides.css?v=2.16.12-ms5">
 </head>
-<body>
+<body<?= $embedded ? ' class="guide-embedded"' : '' ?>>
 <main class="guide-shell">
+  <?php if (!$embedded): ?>
   <header class="guide-header">
     <img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt="">
     <div><a href="/?ui=v3">Promote to King</a><p>More than a game, more than a club.</p></div>
@@ -57,6 +60,7 @@ $h = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBST
     <?php if ($requested !== ''): ?><a href="/guides/">← Guides &amp; Resources</a> · <?php endif; ?>
     <a href="/?ui=v3">Return to the website</a>
   </nav>
+  <?php endif; ?>
   <h1><?= $h($title) ?></h1>
   <?php if ($requested === ''): ?>
     <p>New to Promote to King, or simply looking for something you have not tried yet? Here are our guides to the club, our activities and our website.</p>
@@ -65,7 +69,7 @@ $h = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBST
         <h2><?= $h($heading) ?></h2>
         <ul>
           <?php foreach ($entries as $key => [$name, $description, $icon]): ?>
-            <li><a href="/guides/?guide=<?= $h($key) ?>"><span class="guide-index-icon" aria-hidden="true"><?= $h($icon) ?></span><span class="guide-index-copy"><strong><?= $h($name) ?></strong><small><?= $h($description) ?></small></span><span aria-hidden="true">›</span></a></li>
+            <li><a href="/guides/?guide=<?= $h($key) ?>"<?= $embedded ? ' target="_blank" rel="noopener noreferrer"' : '' ?>><span class="guide-index-icon" aria-hidden="true"><?= $h($icon) ?></span><span class="guide-index-copy"><strong><?= $h($name) ?></strong><small><?= $h($description) ?></small></span><span aria-hidden="true">›</span></a></li>
           <?php endforeach; ?>
         </ul>
       </section>
