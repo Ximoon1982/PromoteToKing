@@ -6,9 +6,7 @@ header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: no-store, max-age=0');
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: same-origin');
-$embedded = ($_GET['embed'] ?? null) === '1' && ($_GET['guide'] ?? '') === '' && in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true);
-$ancestors = $embedded ? "https: http:" : "'self'";
-header("Content-Security-Policy: default-src 'self'; style-src 'self'; img-src 'self'; frame-ancestors {$ancestors}; base-uri 'none'; form-action 'self'");
+header("Content-Security-Policy: default-src 'self'; style-src 'self'; img-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'");
 $groups = [
     'Discover the club' => [
         'concept' => ['The Promote to King Concept', 'The spirit of the club, our activities, organisation and ways to contribute.', '♔'],
@@ -36,6 +34,11 @@ $requested = $_GET['guide'] ?? '';
 if (!is_string($requested) || ($requested !== '' && !isset($guides[$requested]))) {
     http_response_code(404); exit('Guide not found.');
 }
+// Enable framing only after validating the read-only public guide request.
+$embedded = ($_GET['embed'] ?? null) === '1';
+if ($embedded) {
+    header("Content-Security-Policy: default-src 'self'; style-src 'self'; img-src 'self'; frame-ancestors https: http:; base-uri 'none'; form-action 'self'");
+}
 $title = $requested === '' ? 'Guides & Resources' : $guides[$requested][0];
 $h = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 ?>
@@ -60,6 +63,8 @@ $h = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBST
     <?php if ($requested !== ''): ?><a href="/guides/">← Guides &amp; Resources</a> · <?php endif; ?>
     <a href="/?ui=v3">Return to the website</a>
   </nav>
+  <?php elseif ($requested !== ''): ?>
+  <nav aria-label="Guide navigation"><a href="/guides/?embed=1">← Guides &amp; Resources</a></nav>
   <?php endif; ?>
   <h1><?= $h($title) ?></h1>
   <?php if ($requested === ''): ?>
@@ -69,7 +74,7 @@ $h = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBST
         <h2><?= $h($heading) ?></h2>
         <ul>
           <?php foreach ($entries as $key => [$name, $description, $icon]): ?>
-            <li><a href="/guides/?guide=<?= $h($key) ?>"<?= $embedded ? ' target="_blank" rel="noopener noreferrer"' : '' ?>><span class="guide-index-icon" aria-hidden="true"><?= $h($icon) ?></span><span class="guide-index-copy"><strong><?= $h($name) ?></strong><small><?= $h($description) ?></small></span><span aria-hidden="true">›</span></a></li>
+            <li><a href="/guides/?guide=<?= $h($key) ?><?= $embedded ? '&amp;embed=1' : '' ?>"><span class="guide-index-icon" aria-hidden="true"><?= $h($icon) ?></span><span class="guide-index-copy"><strong><?= $h($name) ?></strong><small><?= $h($description) ?></small></span><span aria-hidden="true">›</span></a></li>
           <?php endforeach; ?>
         </ul>
       </section>
@@ -78,7 +83,23 @@ $h = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBST
     <?php
       // The marker guards direct article execution; it no longer means OAuth authorization.
       define('P2K_GUIDE_AUTHORIZED', true);
+      if ($embedded) ob_start();
       require dirname(__DIR__, 2).'/server/guides/src/'.$requested.'.php';
+      if ($embedded) {
+          // Article templates are trusted, release-owned HTML. Preserve TOC
+          // anchors, propagate embedded mode to guide links, and leave all
+          // services and external destinations outside the documentation frame.
+          $article = (string)ob_get_clean();
+          echo preg_replace_callback('~<a\\b([^>]*?)\\bhref="([^"]*)"([^>]*)>~i', static function (array $m): string {
+              $href = $m[2];
+              if (str_starts_with($href, '#')) return $m[0];
+              if ($href === '/guides/' || preg_match('~^/guides/\\?guide=[a-z-]+$~D', $href)) {
+                  $href .= str_contains($href, '?') ? '&amp;embed=1' : '?embed=1';
+                  return '<a'.$m[1].'href="'.$href.'"'.$m[3].'>';
+              }
+              return '<a'.$m[1].'href="'.$href.'"'.$m[3].' target="_blank" rel="noopener noreferrer">';
+          }, $article);
+      }
     ?>
   <?php endif; ?>
 </main>

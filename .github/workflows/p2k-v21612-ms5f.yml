@@ -1,0 +1,68 @@
+name: P2K 2.16.12 MS5F qualification
+on:
+  push:
+    branches: ['release/v2.16.12']
+    paths:
+      - '.github/workflows/p2k-v21612-ms5f.yml'
+      - 'tools/build-p2k-v21612-ms5f.py'
+      - 'tests/ms5f_guides_browser.py'
+      - 'api/guides/**'
+      - 'server/guides/**'
+      - 'assets/guides/**'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite,sodium,curl
+          coverage: none
+      - name: Public documentation and route regression
+        run: |
+          php -l api/guides/index.php
+          for f in server/guides/src/*.php; do php -l "$f" || exit 1; done
+          php tests/ms5_guides.php
+          php tests/ms1_guides.php
+          php tests/ms3_guides.php
+          php tests/ms4_guides.php
+          php tests/ms2_routes.php
+          php tests/pyr4_short_url.php
+          python3 tests/ms3_preferences.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.16.12-MS5R-installer
+          run-id: 51322523694
+          github-token: ${{ github.token }}
+          path: base
+      - name: Build cumulative candidate and verify actual installer
+        run: |
+          python3 tools/build-p2k-v21612-ms5f.py base/P2K_2.16.12_MS5R_RC_fef29dbc26be.zip
+          php tests/rcp1_release_zip.php dist/P2K_2.16.12_MS5F_RC_*.zip
+          (cd dist && sha256sum -c P2K_MS5F_SHA256SUMS.txt)
+      - name: Browser and warm-cache qualification of actual ZIP
+        run: |
+          python3 -m pip install playwright pillow
+          if ! command -v google-chrome && ! command -v chromium; then python3 -m playwright install chromium; fi
+          python3 tests/ms1_browser.py
+          python3 tests/ms3_assistant_browser.py
+          python3 tests/ms5f_guides_browser.py dist/P2K_2.16.12_MS5F_RC_*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.16.12-MS5F-installer
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.16.12-MS5F-browser-proofs
+          path: ms5f-proofs/*.png
+          if-no-files-found: error
+          retention-days: 30
