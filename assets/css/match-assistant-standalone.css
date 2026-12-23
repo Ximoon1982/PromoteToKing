@@ -1,0 +1,63 @@
+/* Only the dedicated Match Assistant entry has this shared website shell.
+   The classic wrapper and the embedded engine retain their own styling. */
+.p2k-assistant-shell .site-header {
+    min-width: 0;
+}
+.p2k-assistant-shell .p2k-assistant-brand {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.p2k-assistant-shell .site-header .p2k-auth-host {
+    flex: 0 0 auto;
+    max-width: 50%;
+    flex-wrap: wrap;
+    row-gap: 4px;
+}
+.p2k-assistant-shell .p2k-auth-viewing-as {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+.p2k-assistant-shell .p2k-assistant-pagebar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    min-height: 48px;
+    margin-bottom: 14px;
+    padding: 10px 14px;
+    border: 1px solid rgba(246,183,60,.55);
+    border-radius: 9px;
+    background: rgba(217,141,24,.13);
+    color: #ffd078;
+}
+.p2k-assistant-shell .p2k-assistant-pagebar h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 800;
+}
+.p2k-assistant-shell .p2k-assistant-pagebar a {
+    display: inline-block;
+    color: #ffd078;
+    font-size: 13px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.p2k-assistant-shell .p2k-assistant-pagebar a:focus-visible {
+    outline: 2px solid #f6b73c;
+    outline-offset: 3px;
+}
+@media (max-width: 720px) {
+    .p2k-assistant-shell .site-header { gap: 8px; }
+    .p2k-assistant-shell .site-header h1 { font-size: clamp(18px, 5vw, 22px); }
+    .p2k-assistant-shell .p2k-assistant-pagebar {
+        gap: 6px 12px;
+        padding: 9px 10px;
+        margin-bottom: 12px;
+    }
+}
+@media (max-width: 350px) {
+    .p2k-assistant-shell .site-header .p2k-auth-login-button { max-width: 100px; }
+}

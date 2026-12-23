@@ -1,0 +1,81 @@
+name: P2K 2.17.0 E qualification
+on:
+  push:
+    branches: ['release/v2.17.0']
+    paths:
+      - '.github/workflows/p2k-v2170-e.yml'
+      - 'tests/e217_*'
+      - 'tools/build-p2k-v2170-e.py'
+      - 'docs/v2170-e.md'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite,sodium,curl
+          coverage: none
+      - name: Route, callback, canonical links and existing regressions
+        run: |
+          python3 tools/generate-p2k-app-shell.py --check
+          python3 tools/generate-p2k-assistant-shell.py --check
+          php -l ReleaseControl.php
+          php -l tests/e217_prepare_fixture.php
+          php tests/c217_route_contract.php
+          php tests/d217_contract.php
+          node tests/d217_traffic.cjs
+          php tests/c217_guides.php
+          php tests/b217_routing.php
+          node tests/a217_gate.cjs
+          node tests/b217_gate.cjs
+          php tests/ms2_routes.php
+          php tests/pyr4_short_url.php
+          php tests/ms1_guides.php
+          php tests/ms3_guides.php
+          php tests/ms4_guides.php
+          php tests/ms5_guides.php
+          python3 tests/ms3_preferences.py
+          node tests/rcp1_upload_progress.cjs
+          python3 tests/rcp1_progress_http.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.17.0-D-installer
+          run-id: 51431166626
+          github-token: ${{ github.token }}
+          path: base
+      - name: Actual cumulative installer and authenticated personal preview, promotion and rollback
+        run: |
+          python3 tools/build-p2k-v2170-e.py base/P2K_2.17.0_D_RC_35e51d581172.zip
+          php tests/rcp1_release_zip.php dist/P2K_2.17.0_E_RC_*.zip
+          python3 tests/e217_preview_http.py base/P2K_2.17.0_D_RC_35e51d581172.zip dist/P2K_2.17.0_E_RC_*.zip
+          (cd dist && sha256sum -c P2K_2170_E_SHA256SUMS.txt)
+      - name: Chromium guest, member and admin, history and guides; standalone header desktop and mobile
+        run: |
+          python3 -m pip install playwright pillow
+          if ! command -v google-chrome && ! command -v chromium; then python3 -m playwright install chromium; fi
+          python3 tests/c217_my_space_browser.py
+          python3 tests/ms3_assistant_browser.py
+          python3 tests/b217_browser.py dist/P2K_2.17.0_E_RC_*.zip
+          python3 tests/c217_browser.py dist/P2K_2.17.0_E_RC_*.zip
+          python3 tests/d217_browser.py dist/P2K_2.17.0_E_RC_*.zip
+          python3 tests/e217_browser.py dist/P2K_2.17.0_E_RC_*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.17.0-E-installer
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.17.0-E-browser-proofs
+          path: e217-proofs/*.png
+          if-no-files-found: error
+          retention-days: 30

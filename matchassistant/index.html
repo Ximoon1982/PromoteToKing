@@ -7,19 +7,34 @@
 <meta content="dark" name="color-scheme"/>
 <meta content="default-src 'self'; connect-src 'self' https://api.chess.com; script-src 'self' https://api.chess.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://images.chesscomfiles.com https://www.chess.com; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" http-equiv="Content-Security-Policy"/><title>Promote to King Match Assistant</title>
 <base href="/">
-<script src="assets/js/pages/match-assistant-entry.js?v=p2k-2.17.0-c-route-1"></script>
+<script src="assets/js/pages/match-assistant-entry.js?v=p2k-2.17.0-e-route-1"></script>
+<link href="assets/css/site.css?v=p2k-2.17.0-e-route-1" rel="stylesheet">
 <link href="assets/images/p2k-logo.jpg" rel="icon" type="image/jpeg"/>
 <!-- Version 32: standalone local implementation with packaged API client and league-only recommendation filter -->
 <link href="assets/css/find-match.css?v=2.11.5-bf6a828490f57" rel="stylesheet"/>
 <link href="assets/css/simulated-oauth.css?v=2.11.5-bf6a828490f57" rel="stylesheet"/>
 <link href="assets/css/info-popover.css?v=2.11.5-bf6a828490f57" rel="stylesheet"/>
+<link href="assets/css/match-assistant-standalone.css?v=p2k-2.17.0-e-route-1" rel="stylesheet">
 </head>
 <body>
 <script src="assets/js/site-config.js?v=p2k-2.15.10-traffic-activity-1"></script><script src="assets/js/shared/tab-activity.js?v=2.11.5-bf6a828490f57"></script><script src="assets/js/shared/info-popover.js?v=2.11.5-bf6a828490f57"></script>
 <script src="assets/js/shared/api-cache.js?v=p2k-2.17.0-c-route-1"></script>
 <script src="assets/js/shared/match-priority.js?v=2.11.5-bf6a828490f57"></script><script src="assets/js/shared/api-request-semantics.js?v=p2k-2.17.0-c-route-1"></script><script src="assets/js/shared/api-oauth-context.js?v=p2k-2.17.0-c-route-1"></script><script src="assets/js/shared/api-transport.js?v=2.11.5-bf6a828490f57"></script><script src="assets/js/shared/api-request-coordinator.js?v=2.11.5-bf6a828490f57"></script><script src="assets/js/shared/api-client.js?v=p2k-2.17.0-c-route-1"></script>
+<div class="site-shell p2k-assistant-shell">
+<header class="site-header">
+<a aria-label="Open Promote to King on Chess.com" class="site-logo-link" href="https://www.chess.com/club/promote-to-king" id="siteClubLink" rel="noopener noreferrer" target="_blank"><img alt="Promote to King club logo" src="assets/images/p2k-logo.jpg"/></a>
+<div class="p2k-assistant-brand">
+<h1>Promote to King</h1>
+<p class="site-subtitle">More than a game, more than a club.</p>
+</div>
+<div aria-live="polite" class="p2k-auth-host" id="p2kAuthHost"></div>
+</header>
+<div class="p2k-assistant-pagebar">
+<h2 id="p2kAssistantPageTitle">Match Assistant</h2>
+<nav aria-label="Website"><a href="/app/">← Return to website</a></nav>
+</div>
+<div class="tool-content p2k-tool-find">
 <main class="finder" id="p2kMatchAssistant">
-<nav aria-label="Website" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px"><a href="/app/" style="color:#ffd078">← Return to website</a><div id="p2kAuthHost" class="p2k-auth-host" aria-live="polite"></div></nav>
 <div class="header">
 <h1 class="title">Promote to King Match Assistant</h1>
 <div class="header-vignettes">
@@ -145,6 +160,8 @@
 </div>
 <div class="results" id="p2kResults"></div>
 </main>
+</div>
+</div>
 <script src="assets/js/shared/analysis-coordinator.js?v=2.11.5-bf6a828490f57"></script><script src="assets/js/shared/member-preferences.js?v=2.16.12-ms3"></script><script src="assets/js/pages/find-match.js?v=p2k-2.17.0-c-route-1"></script>
 <script defer src="assets/js/shared/real-oauth.js?v=2.11.5-bf6a828490f57"></script><script src="assets/js/shared/simulated-oauth.js?v=2.11.5-bf6a828490f57"></script><script defer src="assets/js/shared/authenticated-member-refresh.js?v=p2k-2.17.0-c-route-1"></script>
 <script src="assets/js/shared/analytics.js?v=2.11.5-bf6a828490f57"></script><script src="assets/js/shared/control-hints.js?v=2.11.5-bf6a828490f57"></script></body>

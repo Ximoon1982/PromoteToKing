@@ -435,7 +435,16 @@ $filesystemAuditRunning = $filesystemAuditRequested && is_array($filesystemAudit
         <?php if (is_array($candidate) && $csrfToken !== '' && $previewTreeReady): ?>
           <?php if (!empty($previewStatus['enabled'])): ?>
             <form method="post" action="/ReleaseControl.php"><input type="hidden" name="csrf" value="<?= rc_h($csrfToken) ?>"><input type="hidden" name="action" value="disable-preview"><button class="button" type="submit">Stop preview</button></form>
-            <a class="button primary" href="/index.html">Open candidate site</a>
+            <?php $previewAppRoot = (string)($previewTree['app_root'] ?? ''); ?>
+            <?php if ($previewAppRoot !== '' && is_file($previewAppRoot . '/app/index.html')): ?>
+              <a class="button primary" href="/app/">Open candidate website</a>
+              <a class="button" href="/">Open candidate homepage</a>
+            <?php else: ?>
+              <a class="button primary" href="/index.html">Open candidate site</a>
+            <?php endif; ?>
+            <?php if ($previewAppRoot !== '' && is_file($previewAppRoot . '/matchassistant/index.html')): ?>
+              <a class="button" href="/matchassistant/">Open candidate Match Assistant</a>
+            <?php endif; ?>
           <?php else: ?>
             <form method="post" action="/ReleaseControl.php"><input type="hidden" name="csrf" value="<?= rc_h($csrfToken) ?>"><input type="hidden" name="preview_user" value="<?= rc_h($username) ?>"><input type="hidden" name="action" value="enable-preview"><button class="button" type="submit">Preview candidate for me</button></form>
           <?php endif; ?>
