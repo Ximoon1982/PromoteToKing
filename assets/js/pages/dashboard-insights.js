@@ -19,7 +19,7 @@ function membersTableColumns() {
   }
 
   function memberInsightsURL(tableState = state.membersTableState, { includeSummary = false, section = "all" } = {}) {
-    const url = new URL("server/team-points/public/members-insights.php", window.location.href);
+    const url = new URL("server/team-points/public/members-insights.php", window.P2K_APP_ENTRY?.siteBase || window.location.href);
     url.searchParams.set("page", String(Math.max(1, Number(tableState?.page) || 1)));
     url.searchParams.set("page_size", "25");
     if (tableState?.query) url.searchParams.set("search", tableState.query);
@@ -178,7 +178,7 @@ function membersTableColumns() {
     if (!Number.isFinite(Number(matchId)) || Number(matchId) <= 0) return;
     showInsightsModal({ replace: options.replaceInitial === true, eyebrow: "Match Insights", title: `Match ${matchId}`, subtitle: "Loading database detail…", html: '<p class="p2k-table-status">Loading match detail…</p>' });
     try {
-      const url = new URL("server/team-points/public/match-detail.php", window.location.href); url.searchParams.set("match_id", String(matchId));
+      const url = new URL("server/team-points/public/match-detail.php", window.P2K_APP_ENTRY?.siteBase || window.location.href); url.searchParams.set("match_id", String(matchId));
       const payload = await loadJSON(url.href, { credentials: "same-origin" });
       const match = payload.match || {};
       const players = Array.isArray(match.players) ? match.players : [];
@@ -207,7 +207,7 @@ function membersTableColumns() {
     if (!opponentSlug) return;
     showInsightsModal({ eyebrow: "Opponent Insights", title: opponentSlug, subtitle: "Loading database profile…", html: '<p class="p2k-table-status">Loading opponent profile…</p>' });
     try {
-      const url = new URL("server/team-points/public/opponent-profile.php", window.location.href); url.searchParams.set("slug", opponentSlug);
+      const url = new URL("server/team-points/public/opponent-profile.php", window.P2K_APP_ENTRY?.siteBase || window.location.href); url.searchParams.set("slug", opponentSlug);
       const payload = await loadJSON(url.href, { credentials: "same-origin" });
       const opponent = payload.opponent || {}; const summary = opponent.summary || {}; const coverage=opponent.coverage||{};
       const playerSummary = opponent.player_summary || {}; const opponentPlayers = Array.isArray(opponent.players) ? opponent.players : [];
@@ -272,7 +272,7 @@ function membersTableColumns() {
   }
 
   function matchInsightsURL(tableState = state.matchesTableState, { includeSummary = false, section = "all" } = {}) {
-    const url = new URL("server/team-points/public/matches-insights.php", window.location.href);
+    const url = new URL("server/team-points/public/matches-insights.php", window.P2K_APP_ENTRY?.siteBase || window.location.href);
     url.searchParams.set("page", String(Math.max(1, Number(tableState?.page) || 1)));
     url.searchParams.set("page_size", "25");
     if (tableState?.query) url.searchParams.set("search", tableState.query);
@@ -302,7 +302,7 @@ function membersTableColumns() {
   }
 
   function arenaInsightsURL(tableState = state.arenasTableState, { section = "all", fileId = 0 } = {}) {
-    const url = new URL("server/team-points/public/arenas-insights.php", window.location.href);
+    const url = new URL("server/team-points/public/arenas-insights.php", window.P2K_APP_ENTRY?.siteBase || window.location.href);
     if (section && section !== "all") url.searchParams.set("section", section);
     if (fileId) url.searchParams.set("file_id", String(fileId));
     if (section === "table" || section === "all") {
@@ -321,7 +321,7 @@ function membersTableColumns() {
   }
 
   function arenaLeadersRequestURL({ exportCsv = false } = {}) {
-    const url = new URL(exportCsv ? "server/team-points/public/arenas-insights-export.php" : "server/team-points/public/arenas-insights.php", window.location.href);
+    const url = new URL(exportCsv ? "server/team-points/public/arenas-insights-export.php" : "server/team-points/public/arenas-insights.php", window.P2K_APP_ENTRY?.siteBase || window.location.href);
     if (!exportCsv) url.searchParams.set("section", "leaders");
     url.searchParams.set("filter", String(state.arenasLeadersFilter || "current"));
     const statuses = arenaLeaderActivityStatuses();
@@ -539,7 +539,7 @@ function membersTableColumns() {
   }
 
   function opponentInsightsURL(tableState = state.opponentsTableState, { includeSummary = false, section = "all" } = {}) {
-    const url = new URL("server/team-points/public/opponents.php", window.location.href);
+    const url = new URL("server/team-points/public/opponents.php", window.P2K_APP_ENTRY?.siteBase || window.location.href);
     if (section === "balance") {
       url.searchParams.set("section", "balance");
       return url.href;
@@ -559,7 +559,7 @@ function membersTableColumns() {
     const summary=payload?.summary||{}, rows=Array.isArray(payload?.top_opponents)?payload.top_opponents.map(row=>({...row})):[];
     setText("opponentsStatTotal",number(summary.different_opponents));setText("opponentsStatPlayed",number(summary.played_historically));setText("opponentsStatCurrent",number(summary.currently_playing));setText("opponentsStatRegistration",number(summary.in_registration));setText("opponentsStatFinished",number(summary.finished_matches));renderOpponentTopChart(rows);
     const slugs=[...new Set(rows.map(row=>String(row.slug||"").trim().toLowerCase()).filter(Boolean))].slice(0,15);if(!slugs.length)return;
-    const url=new URL("server/team-points/public/opponent-icons.php",window.location.href);url.searchParams.set("slugs",slugs.join(","));
+    const url=new URL("server/team-points/public/opponent-icons.php", window.P2K_APP_ENTRY?.siteBase || window.location.href);url.searchParams.set("slugs",slugs.join(","));
     loadJSON(url.href,{credentials:"same-origin"}).then(iconPayload=>{const profiles=iconPayload?.profiles||{};let changed=false;rows.forEach(row=>{const profile=profiles[String(row.slug||"").toLowerCase()];if(profile?.icon){row.icon=profile.icon;changed=true;}if(profile?.name&&!row.name)row.name=profile.name;});if(changed)renderOpponentTopChart(rows);}).catch(()=>{});
   }
 

@@ -5,7 +5,7 @@ window.P2K_DASHBOARD_MODULES = window.P2K_DASHBOARD_MODULES || {};
 window.P2K_DASHBOARD_MODULES.adminShell = Object.freeze({
 create(context) {
 const { state, byId, escapeHTML, number, setText, applyOAuthContext, setIntegratedFrameActivity, ensureIntegratedFrame, writeNavigationState, tools } = context;
-const requestedUi = new URLSearchParams(location.search).get("ui");
+const requestedUi = window.P2K_APP_ENTRY?.ui || new URLSearchParams(location.search).get("ui");
 const dashboardUi = ["v3","v4"].includes(requestedUi) ? requestedUi : "v2";
 const v3 = dashboardUi === "v4";
 const widgetDetail = v3 ? "widgets-v3" : "widgets";
@@ -80,9 +80,9 @@ const ADMIN_DETAIL_DEFS = {
 };
 function adminDetailDefinition(category=state.category, detail=state.adminDetail) { return ADMIN_DETAIL_DEFS?.[category]?.[detail] || null; }
 function adminShellHref(category, detail="", detailTab="", toolTab="") {
-  const url=new URL("ui-v2.html",location.href);
+  const url=new URL(window.P2K_APP_ENTRY?.path || "ui-v2.html", window.P2K_APP_ENTRY?.siteBase || location.href);
   ["page","adminTool","adminContext","hall","insights","assistant","assistantFilter"].forEach(key=>url.searchParams.delete(key));
-  url.searchParams.set("ui",dashboardUi);url.searchParams.set("view","admin");url.searchParams.set("adminCategory",category||"competitions");
+  if (!window.P2K_APP_ENTRY) url.searchParams.set("ui",dashboardUi);url.searchParams.set("view","admin");url.searchParams.set("adminCategory",category||"competitions");
   if(detail)url.searchParams.set("adminDetail",detail);else url.searchParams.delete("adminDetail");
   if(detailTab)url.searchParams.set("adminDetailTab",detailTab);else url.searchParams.delete("adminDetailTab");
   if(detail&&toolTab)url.searchParams.set("adminToolTab",toolTab);else url.searchParams.delete("adminToolTab");
@@ -155,7 +155,7 @@ function renderAdminMemberLookup(payload){
  <section class="dashboard-admin-member-history"><h5>Lifecycle chronology</h5><ol>${lifecycleHtml}</ol></section>`;
  host.hidden=false;status.className='dashboard-admin-member-lookup-status is-good';status.textContent=`Resolved “${d.query||m.username}” to ${m.username}${aliases.length>1?` · ${aliases.length} known names`:''}.`;
 }
-async function loadAdminMemberLookup(){const input=byId('adminMemberLookupInput'),status=byId('adminMemberLookupStatus'),host=byId('adminMemberLookupResult');const username=String(input?.value||'').trim().replace(/^@/,'');if(!username){if(status)status.textContent='Enter a username first.';input?.focus();return}if(status){status.className='dashboard-admin-member-lookup-status';status.textContent='Looking up Green member history…'}if(host)host.hidden=true;try{const url=new URL('server/team-points-green/public/api.php',location.href);url.searchParams.set('action','member-lookup');url.searchParams.set('username',username);renderAdminMemberLookup(await adminShellJSON(url.href))}catch(error){if(status){status.className='dashboard-admin-member-lookup-status is-bad';status.textContent=error.message||String(error)}}}
+async function loadAdminMemberLookup(){const input=byId('adminMemberLookupInput'),status=byId('adminMemberLookupStatus'),host=byId('adminMemberLookupResult');const username=String(input?.value||'').trim().replace(/^@/,'');if(!username){if(status)status.textContent='Enter a username first.';input?.focus();return}if(status){status.className='dashboard-admin-member-lookup-status';status.textContent='Looking up Green member history…'}if(host)host.hidden=true;try{const url=new URL('server/team-points-green/public/api.php', window.P2K_APP_ENTRY?.siteBase || location.href);url.searchParams.set('action','member-lookup');url.searchParams.set('username',username);renderAdminMemberLookup(await adminShellJSON(url.href))}catch(error){if(status){status.className='dashboard-admin-member-lookup-status is-bad';status.textContent=error.message||String(error)}}}
 
 function adminPanelMarkup() {
 const cards = {
@@ -247,7 +247,7 @@ function renderAdminShellDetail(){
   if(standalone){
     standalone.hidden=nativeMode;
     if(!nativeMode){
-      const direct=new URL(validTab.src,location.href);
+      const direct=new URL(validTab.src, window.P2K_APP_ENTRY?.siteBase || location.href);
       direct.searchParams.delete("embedded");direct.searchParams.delete("active");
       standalone.href=direct.href;
       standalone.textContent=state.adminDetail==="mca"?"Open MCA administration directly":`Open ${validTab.label} directly`;
@@ -266,7 +266,7 @@ function renderAdminShellDetail(){
   if(frameWrap)frameWrap.hidden=false;
   if(frame){
     frame.hidden=false;
-    const targetUrl=applyOAuthContext(new URL(validTab.src,location.href));
+    const targetUrl=applyOAuthContext(new URL(validTab.src, window.P2K_APP_ENTRY?.siteBase || location.href));
     targetUrl.searchParams.set("embedded","1");
     targetUrl.searchParams.set("active","1");
     if(state.adminToolTab&&targetUrl.searchParams.has("tab"))targetUrl.searchParams.set("tab",state.adminToolTab);

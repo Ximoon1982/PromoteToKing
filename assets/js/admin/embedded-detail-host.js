@@ -36,14 +36,14 @@ function integratedFrames() {
         if (frame.dataset.p2kLoaded === "1" || frame.dataset.p2kRetried === "1") return;
         frame.dataset.p2kRetried = "1";
         try {
-          const retry = applyOAuthContext(new URL(frame.src || frame.dataset.src || "about:blank", window.location.href));
+          const retry = applyOAuthContext(new URL(frame.src || frame.dataset.src || "about:blank", window.P2K_APP_ENTRY?.siteBase || window.location.href));
           retry.searchParams.set("hotfixRetry", String(Date.now()));
           frame.src = retry.href;
         } catch (error) { console.warn(`Unable to retry integrated frame ${id}.`, error); }
       }, 8000);
     };
     if (!frame.src) {
-      const url = applyOAuthContext(new URL(frame.dataset.src || "about:blank", window.location.href));
+      const url = applyOAuthContext(new URL(frame.dataset.src || "about:blank", window.P2K_APP_ENTRY?.siteBase || window.location.href));
       url.searchParams.set("active", "1");
       if (id === "teamInsightsFrame") {
         if (state.teamStart) url.searchParams.set("start", state.teamStart);
@@ -60,7 +60,7 @@ function integratedFrames() {
     } else {
       if (id === "adminIntelligenceFrame" && state.adminContext) {
         try {
-          const current = applyOAuthContext(new URL(frame.src, window.location.href));
+          const current = applyOAuthContext(new URL(frame.src, window.P2K_APP_ENTRY?.siteBase || window.location.href));
           if (current.searchParams.get("tab") !== state.adminContext) {
             current.searchParams.set("tab", state.adminContext);
             current.searchParams.set("active", "1");
@@ -73,7 +73,7 @@ function integratedFrames() {
       }
       if (id === "adminTasksFrame" && ["scheduled","green"].includes(state.adminToolTab)) {
         try {
-          const current = applyOAuthContext(new URL(frame.src, window.location.href));
+          const current = applyOAuthContext(new URL(frame.src, window.P2K_APP_ENTRY?.siteBase || window.location.href));
           if (current.searchParams.get("tab") !== state.adminToolTab) {
             current.searchParams.set("tab", state.adminToolTab);
             current.searchParams.set("active", "1");

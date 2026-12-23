@@ -4,7 +4,7 @@
 window.P2K_DASHBOARD_MODULES = window.P2K_DASHBOARD_MODULES || {};
 window.P2K_DASHBOARD_MODULES.adminTools = Object.freeze({create(context) {
 const { byId, integratedAdminHref, preservedURL, config } = context;
-const requestedUi = new URLSearchParams(location.search).get("ui");
+const requestedUi = window.P2K_APP_ENTRY?.ui || new URLSearchParams(location.search).get("ui");
 const dashboardUi = ["v3","v4"].includes(requestedUi) ? requestedUi : "v2";
 const v3 = dashboardUi === "v4";
 const tools = [
@@ -50,9 +50,9 @@ const tools = [
 ];
 const categoryLabels = { matches: "Matches", players: "Players", team: "Team", opponents: "Opponents", monitoring: "Monitoring", more: "More" };
 function publicPageHref(page, extra = {}) {
-const url=preservedURL("ui-v2.html");
+const url=preservedURL(window.P2K_APP_ENTRY?.path || "ui-v2.html");
 ["view","adminCategory","adminDetail","adminDetailTab","adminTool","adminContext","adminToolTab","assistant","assistantFilter"].forEach(key=>url.searchParams.delete(key));
-url.searchParams.set("ui",dashboardUi);url.searchParams.set("page",page||"dashboard");
+if (!window.P2K_APP_ENTRY) url.searchParams.set("ui",dashboardUi);url.searchParams.set("page",page||"dashboard");
 Object.entries(extra).forEach(([key,value])=>{if(value!=null&&String(value)!=="")url.searchParams.set(key,String(value))});
 return url.href;
 }

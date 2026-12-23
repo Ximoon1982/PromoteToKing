@@ -45,7 +45,7 @@
   }
 
   function endpoint(base, action, params = {}) {
-    const url = new URL(base, window.location.href);
+    const url = new URL(base, window.P2K_APP_ENTRY?.siteBase || window.location.href);
     if (action) url.searchParams.set("action", action);
     Object.entries(params).forEach(([key, value]) => {
       if (value !== null && value !== undefined && String(value) !== "") url.searchParams.set(key, String(value));

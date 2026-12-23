@@ -2,15 +2,37 @@
 (() => {
   "use strict";
   const params = new URLSearchParams(window.location.search);
+  const official = document.documentElement?.dataset?.p2kAppEntry === "official";
   let selected = String(params.get("ui") || "").trim().toLowerCase();
+  if (official) {
+    // The application entry point is independent of the legacy UI-selection URL.
+    // Explicit alternative-interface links and the historical widget bookmark remain supported.
+    if (params.get("adminDetail") === "widgets-v3") selected = "v4";
+    if (["v1", "v2", "v4"].includes(selected)) {
+      const legacy = new URL(selected === "v1" ? "/index.html" : "/ui-v2.html", window.location.href);
+      legacy.search = window.location.search;
+      legacy.searchParams.set("ui", selected);
+      legacy.hash = window.location.hash;
+      window.location.replace(legacy.href);
+      return;
+    }
+    selected = "v3";
+    const canonical = new URL(window.location.href);
+    if (canonical.pathname === "/app" || canonical.pathname === "/app/index.html") canonical.pathname = "/app/";
+    canonical.searchParams.delete("ui");
+    if (canonical.href !== window.location.href) window.history.replaceState(window.history.state, "", canonical.href);
+    // Relative asset/API URLs must not inherit the nested application path.
+    // Use this context only for official-shell resource and navigation resolution.
+    window.P2K_APP_ENTRY = Object.freeze({ui:"v3", path:canonical.pathname, siteBase:new URL("/", canonical).href});
+  }
   // Old explicit widget-administration bookmarks retain their configuration.
   if (selected === "v3" && params.get("adminDetail") === "widgets-v3") selected = "v4";
   const page = (window.location.pathname.split("/").pop() || "index.html").toLowerCase();
-  const onDashboard = page === "ui-v2.html";
+  const onDashboard = official || page === "ui-v2.html";
   const allowed = ["v2", "v3", "v4"].includes(selected);
   if (!onDashboard && !allowed) return;
   if (onDashboard && allowed) {
-    if (params.get("ui") !== selected) {
+    if (!official && params.get("ui") !== selected) {
       const canonical = new URL(window.location.href);
       canonical.searchParams.set("ui", selected);
       window.location.replace(canonical.href);

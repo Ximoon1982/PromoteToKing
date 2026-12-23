@@ -6,7 +6,7 @@ const clubURL = config.clubUrl || `https://www.chess.com/club/${encodeURICompone
 const clubProfileAPI = `https://api.chess.com/pub/club/${encodeURIComponent(clubSlug)}`;
 const clubMatchesAPI = `${clubProfileAPI}/matches`;
 const query = new URLSearchParams(window.location.search);
-const mySpaceEnabled = query.get("ui") === "v3" && query.get("adminDetail") !== "widgets-v3";
+const mySpaceEnabled = (window.P2K_APP_ENTRY?.ui || query.get("ui")) === "v3" && query.get("adminDetail") !== "widgets-v3";
 const publicPages = ["dashboard", "insights", "hall", "administration", ...(mySpaceEnabled ? ["my-space"] : [])];
 const tableStateFromURL = (prefix, defaults) => {
 const params = new URLSearchParams(window.location.search);
@@ -237,7 +237,7 @@ const challengeProgress = member => {
 const matchURL = match => String(match?.url || match?.["@id"] || "").replace("https://api.chess.com/pub/match/", "https://www.chess.com/club/matches/");
 const publicReadCache = new Map();
 async function loadJSON(url, options = {}) {
-const resolved = new URL(String(url || ""), window.location.href);
+const resolved = new URL(String(url || ""), window.P2K_APP_ENTRY?.siteBase || window.location.href);
 const isSameOrigin = resolved.origin === window.location.origin;
 if (!isSameOrigin && window.P2K_API_CLIENT?.json) {
 return window.P2K_API_CLIENT.json(resolved.href, { attempts: 2, ...options });
@@ -258,7 +258,7 @@ throw new Error(payload?.error?.message || payload?.message || `HTTP ${response.
 return payload;
 }
 async function loadPublicCachedJSON(url, { ttl = 120000, force = false, ...options } = {}) {
-const resolved = new URL(String(url || ""), window.location.href);
+const resolved = new URL(String(url || ""), window.P2K_APP_ENTRY?.siteBase || window.location.href);
 const isTeamPointsDatabase = /\/server\/team-points\/public\//i.test(resolved.pathname);
 const key = resolved.href;
 const cached = publicReadCache.get(key);
@@ -281,7 +281,7 @@ return target;
 const dashboardAuthenticated=()=>window.P2K_AUTH?.mode==="real-oauth"&&Boolean(window.P2K_AUTH?.getSession?.()?.username);
 const viewed=()=>dashboardAuthenticated()?(window.P2K_AUTH?.getDisplayUsername?.()||state.session?.username||window.P2K_AUTH?.getSession?.()?.username||""):"";
 function preservedURL(route,{classic=false}={}) {
-const target=new URL(route,location.href);
+const target=new URL(route, window.P2K_APP_ENTRY?.siteBase || location.href);
 for(const [key,value] of query){if(key!=="ui"&&!target.searchParams.has(key))target.searchParams.append(key,value)}
 applyOAuthContext(target);
 if (!target.searchParams.has("release")) target.searchParams.set("release", String(config.version || "2.10.6.11"));
@@ -340,7 +340,7 @@ host.innerHTML = adminPanelMarkup();
 host.querySelectorAll("[data-admin-category]").forEach(button => {button.setAttribute("aria-pressed", String(button.dataset.adminCategory === state.category));button.addEventListener("click", () => {state.category = button.dataset.adminCategory;state.adminDetail="";state.adminDetailTab="";state.adminToolTab="";adminShellActivate();if (state.category === "misc") renderTools();writeNavigationState();});});
 host.addEventListener("click",event=>{
   const route=event.target.closest?.("[data-admin-shell-route]");
-  if(route){event.preventDefault();const u=new URL(route.href,location.href);adminShellOpenDetail(u.searchParams.get("adminCategory")||state.category,u.searchParams.get("adminDetail")||"",u.searchParams.get("adminDetailTab")||"",{toolTab:u.searchParams.get("adminToolTab")||""});return;}
+  if(route){event.preventDefault();const u=new URL(route.href, window.P2K_APP_ENTRY?.siteBase || location.href);adminShellOpenDetail(u.searchParams.get("adminCategory")||state.category,u.searchParams.get("adminDetail")||"",u.searchParams.get("adminDetailTab")||"",{toolTab:u.searchParams.get("adminToolTab")||""});return;}
   const card=event.target.closest?.("[data-admin-detail]");if(card&&!event.target.closest("a,button,input,select,textarea")){adminShellOpenDetail(card.dataset.adminDetailCategory||state.category,card.dataset.adminDetail||"",card.dataset.adminDetailTab||"");}
   const tab=event.target.closest?.("[data-admin-detail-tab]");if(tab){event.preventDefault();adminShellOpenDetail(state.category,state.adminDetail,tab.dataset.adminDetailTab||"",{toolTab:""});}
 });
@@ -667,7 +667,7 @@ const { integratedFrames, setIntegratedFrameActivity, ensureIntegratedFrame } = 
     if (window.P2K_DASHBOARD_HALL) return Promise.resolve(window.P2K_DASHBOARD_HALL);
     if (dashboardHallModulePromise) return dashboardHallModulePromise;
     dashboardHallModulePromise = loadFeatureScriptWithRetry(
-      "assets/js/pages/dashboard-hall.js?v=2.11.5-bf6a828490f57",
+      "assets/js/pages/dashboard-hall.js?v=p2k-2.17.0-b-route-1",
       () => typeof window.P2K_CREATE_DASHBOARD_HALL === "function",
       "Dashboard Hall module"
     ).then(() => {

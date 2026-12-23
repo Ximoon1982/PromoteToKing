@@ -86,7 +86,7 @@
   function now() { return Date.now(); }
 
   function normalizeUrl(value) {
-    try { return new URL(String(value || ""), window.location.href).href; }
+    try { return new URL(String(value || ""), window.P2K_APP_ENTRY?.siteBase || window.location.href).href; }
     catch (_) { return String(value || ""); }
   }
 

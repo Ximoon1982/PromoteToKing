@@ -1,0 +1,79 @@
+name: P2K 2.17.0 B qualification
+on:
+  push:
+    branches: ['release/v2.17.0']
+    paths:
+      - '.github/workflows/p2k-v2170-b.yml'
+      - 'app/**'
+      - 'tests/b217_*'
+      - 'tools/build-p2k-v2170-b.py'
+      - 'tools/generate-p2k-app-shell.py'
+      - 'docs/v2170-b.md'
+      - 'assets/js/**'
+      - 'ui-v2.html'
+      - 'PublicRouter.php'
+      - 'PreviewRouter.php'
+      - '.htaccess'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite,sodium,curl
+          coverage: none
+      - name: Route, callback, shell and legacy regressions
+        run: |
+          python3 tools/generate-p2k-app-shell.py --check
+          php -l PublicRouter.php
+          php -l PreviewRouter.php
+          php tests/b217_base_contract.php
+          php tests/b217_routing.php
+          node tests/a217_gate.cjs
+          node tests/b217_gate.cjs
+          php tests/ms2_routes.php
+          php tests/pyr4_short_url.php
+          php tests/ms1_guides.php
+          php tests/ms3_guides.php
+          php tests/ms4_guides.php
+          php tests/ms5_guides.php
+          python3 tests/ms3_preferences.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.17.0-A-installer
+          run-id: 51405669787
+          github-token: ${{ github.token }}
+          path: base
+      - name: Build cumulative candidate and verify real installer, slots and rollback
+        run: |
+          python3 tools/build-p2k-v2170-b.py base/P2K_2.17.0_A_RC_8fbefa89bf7f.zip
+          php tests/rcp1_release_zip.php dist/P2K_2.17.0_B_RC_*.zip
+          php tests/b217_install.php base/P2K_2.17.0_A_RC_8fbefa89bf7f.zip dist/P2K_2.17.0_B_RC_*.zip
+          (cd dist && sha256sum -c P2K_2170_B_SHA256SUMS.txt)
+      - name: Browser regressions and actual nested application entry
+        run: |
+          python3 -m pip install playwright pillow
+          if ! command -v google-chrome && ! command -v chromium; then python3 -m playwright install chromium; fi
+          python3 tests/ms1_browser.py
+          python3 tests/ms3_assistant_browser.py
+          python3 tests/b217_browser.py dist/P2K_2.17.0_B_RC_*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.17.0-B-installer
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.17.0-B-browser-proofs
+          path: b217-proofs/*.png
+          if-no-files-found: error
+          retention-days: 30

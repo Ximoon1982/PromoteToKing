@@ -99,7 +99,7 @@ function hallImage(rank, framed = false) {
 
   function openTournamentView(username, { podium = false } = {}) {
     const frame = byId("tournamentsFrame");
-    const url = new URL("Tournaments.html", window.location.href);
+    const url = new URL("Tournaments.html", window.P2K_APP_ENTRY?.siteBase || window.location.href);
     url.searchParams.set("embedded", "1");
     url.searchParams.set(podium ? "podium" : "player", username);
     if (podium) url.searchParams.set("panel", "ranking");

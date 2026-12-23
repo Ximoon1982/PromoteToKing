@@ -22,7 +22,7 @@
   function flagEnabled() {
     const params = new URLSearchParams(window.location.search);
     const page = (window.location.pathname.split("/").pop() || "index.html").toLowerCase();
-    if (page === "ui-v2.html") return true;
+    if (page === "ui-v2.html" || window.P2K_APP_ENTRY) return true;
     const explicitValue = params.get("oauth") ?? params.get("simulatedOAuth");
     if (explicitValue !== null) {
       return TRUE_VALUES.has(String(explicitValue).trim().toLowerCase());

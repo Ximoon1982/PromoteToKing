@@ -184,7 +184,7 @@ const { state, byId, viewed, preservedURL, config, escapeHTML, number, setText, 
       .filter(slot => slot && !slot.querySelector("img") && /^[a-z0-9_-]{1,160}$/.test(slot.dataset.opponentSlug || ""));
     const slugs = [...new Set(missing.map(slot => slot.dataset.opponentSlug))].sort();
     if (!slugs.length) return;
-    const url = new URL("server/team-points/public/opponent-icons.php", location.href);
+    const url = new URL("server/team-points/public/opponent-icons.php", window.P2K_APP_ENTRY?.siteBase || location.href);
     url.searchParams.set("slugs", slugs.join(","));
     url.searchParams.set("cache_only", "1");
     // One non-blocking read of the existing profile snapshots, never a PubAPI refresh.

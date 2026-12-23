@@ -121,7 +121,7 @@
 // v2.11.0 canonical Administration routing. Old adminTool bookmarks remain usable,
 // but retired migration/reconciliation bookmarks land on their supported successors.
 (() => {
-  if (!/\/ui-v2\.html$/i.test(window.location.pathname)) return;
+  if (!window.P2K_APP_ENTRY && !/\/ui-v2\.html$/i.test(window.location.pathname)) return;
   const url = new URL(window.location.href);
   if (url.searchParams.get("page") !== "administration" || !url.searchParams.get("adminTool")) return;
   const tool = String(url.searchParams.get("adminTool") || "").toLowerCase();
@@ -142,7 +142,7 @@
   };
   const target = map[tool] || ["misc", "", ""];
   ["page", "adminTool", "adminContext"].forEach(key => url.searchParams.delete(key));
-  url.searchParams.set("ui", "v2");
+  if (!window.P2K_APP_ENTRY) url.searchParams.set("ui", "v2");
   url.searchParams.set("view", "admin");
   url.searchParams.set("adminCategory", target[0]);
   if (target[1]) url.searchParams.set("adminDetail", target[1]); else url.searchParams.delete("adminDetail");

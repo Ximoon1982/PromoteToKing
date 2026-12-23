@@ -40,7 +40,7 @@
 
       function normalizeUrl(value) {
         let url;
-        try { url = new URL(String(value || ""), window.location.href); }
+        try { url = new URL(String(value || ""), window.P2K_APP_ENTRY?.siteBase || window.location.href); }
         catch (cause) {
           throw apiError("The API URL is invalid.", {
             category: "client", code: "INVALID_URL", retryable: false, cause

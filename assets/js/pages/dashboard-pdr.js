@@ -1,7 +1,7 @@
 /* Fixed Dashboard v3 and guest showcase for every shared dashboard shell. */
 (() => {
   "use strict";
-  const selected=new URLSearchParams(location.search).get("ui");
+  const selected=window.P2K_APP_ENTRY?.ui || new URLSearchParams(location.search).get("ui");
   if(!["v2","v3","v4"].includes(selected))return;
   const fixed=selected==="v3";
   const authenticated=()=>window.P2K_AUTH?.mode==="real-oauth"&&Boolean(window.P2K_AUTH?.getSession?.()?.username);
@@ -29,7 +29,7 @@
       const frame=document.createElement("iframe");
       frame.className="pdr-frame";frame.title=spec.title;
       frame.dataset.pdrWidget=spec.key;frame.loading="lazy";frame.referrerPolicy="same-origin";
-      const url=new URL(spec.path,location.href);
+      const url=new URL(spec.path, window.P2K_APP_ENTRY?.siteBase || location.href);
       url.searchParams.set("surface","public-dashboard");
       url.searchParams.set("theme",getComputedStyle(document.documentElement).colorScheme==="light"?"light":"dark");
       for(const [key,value] of Object.entries(spec.params))url.searchParams.set(key,value);

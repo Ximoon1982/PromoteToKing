@@ -9,7 +9,7 @@ if (entry && typeof entry === "object") return adminEntryUsername(entry.username
 const value = String(entry || "").trim();
 if (!value) return "";
 try {
-const url = new URL(value, window.location.href);
+const url = new URL(value, window.P2K_APP_ENTRY?.siteBase || window.location.href);
 const parts = url.pathname.split("/").filter(Boolean);
 const playerIndex = parts.findIndex(part => ["player", "member"].includes(part.toLowerCase()));
 return decodeURIComponent(playerIndex >= 0 ? parts[playerIndex + 1] || "" : parts.at(-1) || "").toLowerCase();
@@ -105,7 +105,7 @@ function removeAdminPriorityCard() {
 byId("dashboardAdminPriorityCard")?.remove();
 }
 function integratedAdminHref(tool, extra = {}) {
-const url=new URL("ui-v2.html",location.href);url.searchParams.set("ui",["v3","v4"].includes(new URLSearchParams(location.search).get("ui"))?new URLSearchParams(location.search).get("ui"):"v2");url.searchParams.set("page", "administration");url.searchParams.set("adminTool",tool);
+const url=new URL(window.P2K_APP_ENTRY?.path || "ui-v2.html", window.P2K_APP_ENTRY?.siteBase || location.href);if (!window.P2K_APP_ENTRY) url.searchParams.set("ui",["v3","v4"].includes(new URLSearchParams(location.search).get("ui"))?new URLSearchParams(location.search).get("ui"):"v2");url.searchParams.set("page", "administration");url.searchParams.set("adminTool",tool);
 Object.entries(extra).forEach(([key,value])=>{if(value!=null&&String(value)!=="")url.searchParams.set(key,String(value))});return url.href;
 }
 function adminPriorityActionHref(item) {
@@ -179,10 +179,10 @@ window.addEventListener("message", event => {
     // Only return to the authenticated, same-origin embedded Administrator widget.
     const sourceFrame = Array.from(document.querySelectorAll("iframe")).find(frame => {
         try { return frame.contentWindow === event.source &&
-            new URL(frame.src,location.href).origin === location.origin &&
-            /\/server\/widgets\/public\/embed\.php$|\/server\/widgets\/public\/administrator\.php$/.test(new URL(frame.src,location.href).pathname) &&
-            (new URL(frame.src,location.href).searchParams.get("widget") === "administrator" ||
-                new URL(frame.src,location.href).pathname.endsWith("/administrator.php")); }
+            new URL(frame.src, window.P2K_APP_ENTRY?.siteBase || location.href).origin === location.origin &&
+            /\/server\/widgets\/public\/embed\.php$|\/server\/widgets\/public\/administrator\.php$/.test(new URL(frame.src, window.P2K_APP_ENTRY?.siteBase || location.href).pathname) &&
+            (new URL(frame.src, window.P2K_APP_ENTRY?.siteBase || location.href).searchParams.get("widget") === "administrator" ||
+                new URL(frame.src, window.P2K_APP_ENTRY?.siteBase || location.href).pathname.endsWith("/administrator.php")); }
         catch { return false; }
     });
     if (!sourceFrame) return;
