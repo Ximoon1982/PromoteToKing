@@ -15,7 +15,7 @@
   const suppressedBy = featureDisabled ? "feature_disabled" : gpc ? "gpc" : dnt ? "dnt" : null;
   const endpoint = embedded
     ? new URL("../../../api/traffic/", script.src).href
-    : new URL(cfg.serverStorage?.trafficAnalyticsEndpoint || "api/traffic/", location.href).href;
+    : new URL(cfg.serverStorage?.trafficAnalyticsEndpoint || "api/traffic/", window.P2K_APP_ENTRY?.siteBase || location.href).href;
   const eligible = !suppressedBy;
   const randomKey = () => {
     if (!window.crypto?.getRandomValues) return "";

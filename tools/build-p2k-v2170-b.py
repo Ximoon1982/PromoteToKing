@@ -11,7 +11,7 @@ JS=(
 'assets/js/admin/admin-session-controller.js','assets/js/admin/admin-shell.js','assets/js/admin/embedded-detail-host.js','assets/js/admin/tool-registry.js',
 'assets/js/dashboard/insights-controller.js','assets/js/dashboard/match-assistant.js','assets/js/dashboard/personal-home.js',
 'assets/js/pages/dashboard-hall.js','assets/js/pages/dashboard-insights.js','assets/js/pages/dashboard-pdr.js','assets/js/pages/dashboard-v2.js','assets/js/pages/ui-version-gate.js',
-'assets/js/shared/api-cache.js','assets/js/shared/api-client.js','assets/js/shared/api-oauth-context.js','assets/js/shared/api-request-semantics.js','assets/js/shared/authenticated-member-refresh.js','assets/js/shared/detailed-analysis-host.js','assets/js/shared/simulated-oauth.js','assets/js/shared/team-points-client.js','assets/js/site-config.js')
+'assets/js/shared/api-cache.js','assets/js/shared/api-client.js','assets/js/shared/api-oauth-context.js','assets/js/shared/api-request-semantics.js','assets/js/shared/authenticated-member-refresh.js','assets/js/shared/detailed-analysis-host.js','assets/js/shared/simulated-oauth.js','assets/js/shared/team-points-client.js','assets/js/shared/traffic-analytics.js','assets/js/site-config.js')
 def sha(data):return hashlib.sha256(data).hexdigest()
 def load(path):
     with zipfile.ZipFile(path) as z:
