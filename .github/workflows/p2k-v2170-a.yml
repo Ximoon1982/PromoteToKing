@@ -1,0 +1,69 @@
+name: P2K 2.17.0 A qualification
+on:
+  push:
+    branches: ['release/v2.17.0']
+    paths:
+      - 'VERSION'
+      - '.github/workflows/p2k-v2170-a.yml'
+      - 'tools/build-p2k-v2170-a.py'
+      - 'tools/a217_route_inventory.py'
+      - 'tests/a217_*'
+      - 'docs/v2170-a-routing.md'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite,sodium,curl
+          coverage: none
+      - name: Current routing, OAuth return and guides regression
+        run: |
+          php tests/a217_route_contract.php
+          node tests/a217_gate.cjs
+          php tests/ms2_routes.php
+          php tests/pyr4_short_url.php
+          php tests/ms1_guides.php
+          php tests/ms3_guides.php
+          php tests/ms4_guides.php
+          php tests/ms5_guides.php
+          python3 tests/ms3_preferences.py
+          python3 tools/a217_route_inventory.py proof/P2K_2170_A_route_inventory.tsv
+          cp docs/v2170-a-routing.md proof/P2K_2170_A_routing_audit.md
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.16.12-MS5F-installer
+          run-id: 51348320690
+          github-token: ${{ github.token }}
+          path: base
+      - name: Verify cumulative candidate and real Release Control installer
+        run: |
+          python3 tools/build-p2k-v2170-a.py base/P2K_2.16.12_MS5F_RC_39192eb22633.zip
+          php tests/rcp1_release_zip.php dist/P2K_2.17.0_A_RC_*.zip
+          (cd dist && sha256sum -c P2K_2170_A_SHA256SUMS.txt)
+      - name: Chromium dashboard and assistant regression
+        run: |
+          python3 -m pip install playwright pillow
+          if ! command -v google-chrome && ! command -v chromium; then python3 -m playwright install chromium; fi
+          python3 tests/ms1_browser.py
+          python3 tests/ms3_assistant_browser.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.17.0-A-installer
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.17.0-A-audit
+          path: proof/*
+          if-no-files-found: error
+          retention-days: 30
