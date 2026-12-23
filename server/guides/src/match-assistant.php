@@ -30,6 +30,6 @@
 <p>Remember: even a player who is not at the top of our rating list can help considerably, particularly in restricted-rating matches. The point is to find the right board for you.</p>
 <h2 id="next" class="guide-section-title">From recommendation to registration</h2>
 <p>Click the match title to open its Chess.com page. Check the actual start date, format and lineup, and join if you can commit to the games. Registration and actual board selection are managed by Chess.com, not by P2K. Ratings and lineups may change between now and the match start.</p>
-<p>Use the search field if you are looking for a specific opponent, or load more results. To update the underlying ratings and registrations, select <strong>Refresh matches</strong>. Want to receive some of these opportunities without opening the assistant every day? That's what our <a href="/api/guides/?guide=recruitment-alerts">Personal Recruitment Alerts</a> are for.</p>
+<p>Use the search field if you are looking for a specific opponent, or load more results. To update the underlying ratings and registrations, select <strong>Refresh matches</strong>. Want to receive some of these opportunities without opening the assistant every day? That's what our <a href="/guides/?guide=recruitment-alerts">Personal Recruitment Alerts</a> are for.</p>
 <p><strong>See you on the boards!</strong></p>
 </article>

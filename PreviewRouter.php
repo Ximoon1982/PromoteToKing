@@ -61,6 +61,7 @@ function p2k_preview_relative_path(string $pathPart): string
     if (preg_match('~^/recap2026(?:/[A-Za-z0-9_-]{1,80})?/?$~D', $decoded)) return 'assets/recap/index.html';
     $relative = ltrim($decoded, '/');
     if ($relative === 'emailalerts' || $relative === 'emailalerts/') return 'api/emailalerts/index.php';
+    if ($relative === 'guides' || $relative === 'guides/') return 'api/guides/index.php';
     if ($relative === '') $relative = 'index.html';
     if (str_ends_with($relative, '/')) {
         $relative .= $relative === 'TGP/MatchAnalyzer/' || preg_match('~^api/[^/]+/$~D', $relative) ? 'index.php' : 'index.html';

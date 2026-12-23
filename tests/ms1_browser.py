@@ -71,6 +71,7 @@ with sync_playwright() as pw:
  load('v3')
  expect(page.locator('#dashboardMySpaceTab')).to_be_visible()
  expect(page.locator('#mySpaceGuest')).to_be_visible()
+ expect(page.locator('#mySpaceGuest a[href="/guides/"]')).to_be_visible()
  expect(page.locator('#mySpaceMember')).to_be_hidden()
  assert not fetches
  page.locator('#mySpaceSignIn').click();assert page.evaluate('loginCount')==1
@@ -140,7 +141,8 @@ with sync_playwright() as pw:
  expect(page.locator('#mySpacePreferencesStatus')).to_have_text('Preferences saved.')
  assert pref_saves[0]['preferences']==dict(timezone='Europe/Paris',category='league',variant='chess960',duration='short',eligibility='all')
  tab('home').click();tab('guides').click();expect(panel('guides')).to_be_visible()
- assert panel('guides').locator('a').count()==10
+ assert panel('guides').locator('a').count()==11
+ expect(panel('guides').locator('a[href="/guides/"]')).to_be_visible()
  assert panel('guides').locator('.my-space-guide-group').count()==3
  assert panel('guides').locator('.my-space-guide-row').count()==10
  expect(panel('guides').locator('a[href="/api/guides/?guide=recruitment-alerts"]')).to_be_visible()
@@ -195,3 +197,4 @@ with sync_playwright() as pw:
  assert 'mySpace.render(!showAdmin && state.publicPage === "my-space");' in JS
  browser.close()
  print('PASS MS4: card hub and artwork, guest, member, back/focus/history, v3 gating, lazy PRA, scoped embedded cleanup, identity isolation, direct links, mobile, standalone frame protocol')
+

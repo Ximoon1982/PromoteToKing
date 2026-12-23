@@ -7,3 +7,17 @@
 
 .guide-figure{margin:14px 0 20px;text-align:center}.guide-figure figcaption{font-size:.9rem;color:var(--muted);font-style:italic;line-height:1.45}
 .guide-table-scroll{overflow:auto;max-width:100%;margin:12px 0 20px}.guide-table-scroll table{border-collapse:collapse;width:100%;font-size:.95rem}.guide-table-scroll th,.guide-table-scroll td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--border)}.guide-table-scroll th{color:var(--accent);white-space:normal}.guide-table-scroll th:not(:first-child),.guide-table-scroll td:not(:first-child){text-align:right}
+
+/* Public catalogue and collapsible canonical achievement families. */
+.guide-index-group{margin:24px 0}.guide-index-group h2{font-size:1.15rem;margin:0 0 8px;color:var(--accent)}
+.guide-index-group ul{list-style:none;padding:0;margin:0;background:var(--panel);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.guide-index-group li+li{border-top:1px solid var(--border)}
+.guide-index-group a{display:flex;align-items:center;gap:14px;padding:13px 16px;text-decoration:none}
+.guide-index-group a:hover{background:var(--bg)}.guide-index-group a:focus-visible{outline-offset:-3px}
+.guide-index-icon{flex:0 0 38px;text-align:center;border:1px solid var(--border);border-radius:8px;font-size:24px;line-height:38px}
+.guide-index-copy{flex:1;min-width:0;display:grid;gap:3px;line-height:1.4}.guide-index-copy small{color:var(--muted);font-size:.9rem}
+.guide-achievement-family{border:1px solid var(--border);border-radius:8px;margin:9px 0;overflow:hidden}
+.guide-achievement-family summary{padding:10px 14px;cursor:pointer;font-weight:700;color:var(--accent)}
+.guide-achievement-family summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.guide-achievement-family ul{margin:0;padding:4px 16px 14px 34px}
+.guide-achievement-family li{margin:6px 0}.guide-achievement-family li span{color:var(--muted)}

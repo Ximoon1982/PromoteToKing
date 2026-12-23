@@ -48,6 +48,11 @@ DirectoryIndex index.html index.php
   RewriteRule ^emailalerts/?$ /PreviewRouter.php [L,QSA]
   RewriteRule ^emailalerts/?$ /PublicRouter.php [L,QSA]
 
+  # MS5: public, release-owned guides catalogue and articles (same preview guard).
+  RewriteCond %{HTTP:Cookie} "(^|;[[:space:]]*)P2KRC_PREVIEW=" [NC]
+  RewriteRule ^guides/?$ /PreviewRouter.php [L,QSA]
+  RewriteRule ^guides/?$ /PublicRouter.php [L,QSA]
+
   # Only the TGP MatchAnalyzer subfolder is P2K-owned; other TGP tools remain separate.
   RewriteCond %{HTTP:Cookie} "(^|;[[:space:]]*)P2KRC_PREVIEW=" [NC]
   RewriteRule ^TGP/MatchAnalyzer(?:/|$) /PreviewRouter.php [L]
