@@ -3,7 +3,7 @@
 <p><strong>Promoters!</strong></p>
 <p>With so many Daily matches open for registration, how do you choose the ones to play? You might be able to join 20 of them, but perhaps only three really need a player like you. That is exactly why we have the <strong>Match Assistant</strong>.</p>
 <p>It doesn't decide for you, and it certainly doesn't register you anywhere! It helps you find the matches where your participation could make a difference.</p>
-<p class="guide-center"><a class="guide-action" href="/FindMatch.htm">Open the Match Assistant →</a></p>
+<p class="guide-center"><a class="guide-action" href="/matchassistant/">Open the Match Assistant →</a></p>
 <h2>Table of contents</h2>
 <ol><li><a href="#find">Find your matches</a></li><li><a href="#filters">Make the selection yours</a></li><li><a href="#results">Understand the recommendations</a></li><li><a href="#next">From recommendation to registration</a></li></ol>
 

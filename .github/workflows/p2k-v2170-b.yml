@@ -19,6 +19,8 @@ permissions:
   actions: read
 jobs:
   qualify:
+    # Milestone B was qualified at this immutable commit; later increments have their own workflow.
+    if: github.sha == '1f76adfefee4d12a95c4d28b0b15027373429945'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:

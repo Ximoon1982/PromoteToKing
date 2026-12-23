@@ -1336,3 +1336,9 @@ a.my-space-card:hover{text-decoration:none}
 .member-guide-link[hidden]{display:none!important}
 @media(max-width:620px){.my-space-guide-row{padding:10px 11px;gap:10px}.my-space-guide-icon{flex-basis:32px;height:32px;font-size:21px}.my-space-guide-copy strong{font-size:.95rem}.my-space-guide-copy small{font-size:.82rem}.member-guide-links{justify-content:flex-start}}
 @media(prefers-reduced-motion:reduce){.my-space-guide-row{transition:none}}
+
+/* C: one public guide catalogue/article browsing context within My Space. */
+.my-space-guides{width:100%;max-width:none;margin:0 auto 24px}
+.my-space-guides-actions{margin:0 0 10px;text-align:right}
+.my-space-guides-frame{display:block;width:100%;height: min(78vh,900px);min-height:480px;border:0;border-radius:10px;background:transparent}
+@media(max-width:620px){.my-space-guides-frame{height:74vh;min-height:380px}}

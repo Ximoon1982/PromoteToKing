@@ -146,7 +146,7 @@
   }
 
   async function requestPlan(state) {
-    const response = await fetch(new URL(PLAN_ENDPOINT, window.P2K_APP_ENTRY?.siteBase || window.location.href).href, {
+    const response = await fetch(new URL(PLAN_ENDPOINT, window.P2K_APP_ENTRY?.siteBase || window.P2K_ASSISTANT_ENTRY?.siteBase || window.location.href).href, {
       method: "POST",
       credentials: "same-origin",
       cache: "no-store",

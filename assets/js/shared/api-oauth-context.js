@@ -382,7 +382,7 @@
     const postController = new AbortController();
     const postTimer = window.setTimeout(() => postController.abort(), postTimeoutMs);
     try {
-      const endpoint = new URL(OAUTH_GATEWAY_ENDPOINT, window.P2K_APP_ENTRY?.siteBase || window.location.href); endpoint.searchParams.set("action", "batch");
+      const endpoint = new URL(OAUTH_GATEWAY_ENDPOINT, window.P2K_APP_ENTRY?.siteBase || window.P2K_ASSISTANT_ENTRY?.siteBase || window.location.href); endpoint.searchParams.set("action", "batch");
       const response = await nativeFetch(endpoint.href, {
         method:"POST", credentials:"same-origin", cache:"no-store", signal:postController.signal,
         headers:{"Content-Type":"application/json","Accept":"application/json","X-P2K-OAuth-CSRF":csrf},

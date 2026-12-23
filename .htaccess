@@ -53,6 +53,11 @@ DirectoryIndex index.html index.php
   RewriteRule ^app(?:/index\.html|/)?$ /PreviewRouter.php [L,QSA]
   RewriteRule ^app(?:/index\.html|/)?$ /PublicRouter.php [L,QSA]
 
+  # 2.17.0-C: dedicated Match Assistant; preserve root and FindMatch.htm.
+  RewriteCond %{HTTP:Cookie} "(^|;[[:space:]]*)P2KRC_PREVIEW=" [NC]
+  RewriteRule ^matchassistant(?:/index\.html|/)?$ /PreviewRouter.php [L,QSA]
+  RewriteRule ^matchassistant(?:/index\.html|/)?$ /PublicRouter.php [L,QSA]
+
   # MS5: public, release-owned guides catalogue and articles (same preview guard).
   RewriteCond %{HTTP:Cookie} "(^|;[[:space:]]*)P2KRC_PREVIEW=" [NC]
   RewriteRule ^guides/?$ /PreviewRouter.php [L,QSA]

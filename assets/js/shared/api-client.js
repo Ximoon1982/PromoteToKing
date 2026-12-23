@@ -102,7 +102,7 @@
     if (!batch.length) return;
     observationInFlight = true;
     const body = JSON.stringify({ observations: batch });
-    nativeFetch(new URL(OBSERVATION_ENDPOINT, window.P2K_APP_ENTRY?.siteBase || window.location.href).href, {
+    nativeFetch(new URL(OBSERVATION_ENDPOINT, window.P2K_APP_ENTRY?.siteBase || window.P2K_ASSISTANT_ENTRY?.siteBase || window.location.href).href, {
       method: "POST", credentials: "same-origin", cache: "no-store",
       headers: { "Content-Type": "application/json", Accept: "application/json", "X-P2K-Observation": "1" },
       body, keepalive: body.length < 60000

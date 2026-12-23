@@ -362,7 +362,7 @@
         const loading = modal?.querySelector(".p2k-detailed-analysis-loading");
         if (!modal || !frame) return;
         const matchId = rawReference.match(/(\d+)(?:\/)?$/)?.[1] || rawReference;
-        const url = new URL(window.P2K_SITE_CONFIG?.routes?.analyzeMatchModal || "AnalyzeMatchModal.html", window.location.href);
+        const url = new URL(window.P2K_SITE_CONFIG?.routes?.analyzeMatchModal || "AnalyzeMatchModal.html", window.P2K_ASSISTANT_ENTRY?.siteBase || window.location.href);
         url.searchParams.set("match", matchId);
                 if (loading) loading.style.display = "flex";
         frame.src = url.href;

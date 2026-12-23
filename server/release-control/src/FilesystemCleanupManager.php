@@ -248,7 +248,7 @@ final class FilesystemCleanupManager
             if ($first !== '') $protected[$first] = true;
         }
         fclose($fh);
-        foreach (['data','logs','storage','server','assets','.htaccess','ReleaseControl.php','PreviewRouter.php','PublicRouter.php','VERSION','ui-v2.html','app'] as $always) {
+        foreach (['data','logs','storage','server','assets','.htaccess','ReleaseControl.php','PreviewRouter.php','PublicRouter.php','VERSION','ui-v2.html','app','matchassistant'] as $always) {
             $protected[$always] = true;
         }
         return $protected;

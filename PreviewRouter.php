@@ -60,6 +60,7 @@ function p2k_preview_relative_path(string $pathPart): string
     // P2K RECAP2026: only an edition root or a username maps to the release-owned shell.
     if (preg_match('~^/recap2026(?:/[A-Za-z0-9_-]{1,80})?/?$~D', $decoded)) return 'assets/recap/index.html';
     if (in_array($decoded, ['/app', '/app/', '/app/index.html'], true)) return 'app/index.html';
+    if (in_array($decoded, ['/matchassistant', '/matchassistant/', '/matchassistant/index.html'], true)) return 'matchassistant/index.html';
     $relative = ltrim($decoded, '/');
     if ($relative === 'emailalerts' || $relative === 'emailalerts/') return 'api/emailalerts/index.php';
     if ($relative === 'guides' || $relative === 'guides/') return 'api/guides/index.php';

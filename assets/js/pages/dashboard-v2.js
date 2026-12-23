@@ -34,6 +34,7 @@ return {
 view: requestedView,
 publicPage,
 mySpaceSubtab: window.P2K_DASHBOARD_MODULES.mySpace.normalize(params.get("tab")),
+mySpaceGuide: window.P2K_DASHBOARD_MODULES.mySpace.normalizeGuide(params.get("guide")),
 adminSubtab: ["upcoming","creation","challenge","open","live-ranks","tasks","logs","diagnostics","storage","intelligence","reconciliation","members","migration"].includes(String(params.get("adminTool")||"")) ? String(params.get("adminTool")) : "upcoming",
 adminContext: String(params.get("adminContext") || ""),
 insightsSubtab,
@@ -64,6 +65,7 @@ adminResolved: false,
 view: initialNavigation.view,
 publicPage: initialNavigation.publicPage,
 mySpaceSubtab: initialNavigation.mySpaceSubtab,
+mySpaceGuide: initialNavigation.mySpaceGuide,
 insightsSubtab: initialNavigation.insightsSubtab,
 hallSubtab: initialNavigation.hallSubtab,
 adminSubtab: initialNavigation.adminSubtab || "upcoming",
@@ -406,6 +408,8 @@ if (mySpaceEnabled && state.publicPage === "my-space") {
   if (state.mySpaceSubtab === "home") url.searchParams.delete("tab");
   else url.searchParams.set("tab", state.mySpaceSubtab);
 } else if (url.searchParams.get("page") === "my-space") url.searchParams.delete("tab");
+if (mySpaceEnabled && state.publicPage === "my-space" && state.mySpaceSubtab === "guides" && state.mySpaceGuide) url.searchParams.set("guide",state.mySpaceGuide);
+else url.searchParams.delete("guide");
 url.searchParams.set("page", state.publicPage || "dashboard");
 if(state.view === "public" && state.publicPage === "administration") {
 url.searchParams.set("adminTool",state.adminSubtab);
@@ -526,7 +530,7 @@ if(!dashboardAuthenticated()&&["hall","insights"].includes(page)){
 const adminVisible = dashboardAuthenticated() && state.admin && !memberViewRequested();
 state.publicPage = publicPages.includes(page) && (page !== "administration" || adminVisible || !state.adminResolved) ? page : "dashboard";
 // Clicking the main My Space tab returns to its hub; direct URLs and popstate keep their section.
-if (state.publicPage === "my-space" && updateHistory) state.mySpaceSubtab = "home";
+if (state.publicPage === "my-space" && updateHistory) {state.mySpaceSubtab = "home";state.mySpaceGuide = "";}
 if (state.publicPage === "insights" && ["team", "members", "matches", "arenas", "opponents"].includes(insightsSubtab)) state.insightsSubtab = insightsSubtab;
 if (state.publicPage === "hall" && ["daily", "live", "tournaments", "achievements"].includes(hallSubtab)) state.hallSubtab = hallSubtab;
 renderView();

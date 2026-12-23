@@ -186,6 +186,7 @@ const navigation = navigationFromURL();
 state.view = navigation.view;
 state.publicPage = navigation.publicPage;
 state.mySpaceSubtab = navigation.mySpaceSubtab;
+state.mySpaceGuide = navigation.mySpaceGuide;
 state.insightsSubtab = navigation.insightsSubtab;
 state.hallSubtab = navigation.hallSubtab;
 state.adminSubtab = navigation.adminSubtab || "upcoming";

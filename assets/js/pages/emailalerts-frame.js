@@ -9,7 +9,7 @@
   try {
     if (window.frameElement?.id === "mySpaceAlertsFrame") {
       document.documentElement.classList.add("pra-in-my-space");
-      for (const link of document.querySelectorAll('a[href="/"], a[href^="/server/team-points/public/oauth.php?action=login"], a[href^="/api/guides/"]')) {
+      for (const link of document.querySelectorAll('a[href="/"], a[href^="/server/team-points/public/oauth.php?action=login"], a[href^="/api/guides/"], a[href^="/guides/"]')) {
         link.target = "_top";
       }
     }

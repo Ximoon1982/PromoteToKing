@@ -13,20 +13,20 @@
 <link href="assets/css/simulated-oauth.css?v=p2k-2.15.0-admin-preview-1" rel="stylesheet"/>
 <link href="assets/css/detailed-analysis-host.css?v=2.11.5-bf6a828490f57" rel="stylesheet"/>
 <link href="assets/css/info-popover.css?v=2.11.5-bf6a828490f57" rel="stylesheet"/>
-<link href="assets/css/dashboard-v2.css?v=2.16.10-pdr-access-1" rel="stylesheet"/>
+<link href="assets/css/dashboard-v2.css?v=p2k-2.17.0-c-route-1" rel="stylesheet"/>
 <link href="assets/css/data-table.css?v=2.11.5-bf6a828490f57" rel="stylesheet"/>
 <link href="assets/css/v2-4-17-integrated.css?v=2.11.5-bf6a828490f57" rel="stylesheet"/>
 <script defer src="config/site-branding.js?v=2.16.10-pdr-access-1"></script>
 <script defer src="assets/js/site-config.js?v=p2k-2.17.0-b-route-1"></script>
-<script defer src="assets/js/shared/api-cache.js?v=p2k-2.17.0-b-route-1"></script>
-<script defer src="assets/js/shared/api-request-semantics.js?v=p2k-2.17.0-b-route-1"></script><script src="assets/js/shared/api-oauth-context.js?v=p2k-2.17.0-b-route-1"></script>
+<script defer src="assets/js/shared/api-cache.js?v=p2k-2.17.0-c-route-1"></script>
+<script defer src="assets/js/shared/api-request-semantics.js?v=p2k-2.17.0-c-route-1"></script><script src="assets/js/shared/api-oauth-context.js?v=p2k-2.17.0-c-route-1"></script>
 <script defer src="assets/js/shared/api-transport.js?v=2.11.5-bf6a828490f57"></script><script src="assets/js/shared/api-request-coordinator.js?v=2.11.5-bf6a828490f57"></script>
-<script defer src="assets/js/shared/api-client.js?v=p2k-2.17.0-b-route-1"></script>
-<script defer src="assets/js/shared/real-oauth.js?v=p2k-2.15.0-admin-preview-1"></script><script defer src="assets/js/shared/simulated-oauth.js?v=p2k-2.17.0-b-route-1"></script><script defer src="assets/js/shared/authenticated-member-refresh.js?v=p2k-2.17.0-b-route-1"></script>
-<script defer src="assets/js/shared/team-points-client.js?v=p2k-2.17.0-b-route-1"></script>
+<script defer src="assets/js/shared/api-client.js?v=p2k-2.17.0-c-route-1"></script>
+<script defer src="assets/js/shared/real-oauth.js?v=p2k-2.15.0-admin-preview-1"></script><script defer src="assets/js/shared/simulated-oauth.js?v=p2k-2.17.0-b-route-1"></script><script defer src="assets/js/shared/authenticated-member-refresh.js?v=p2k-2.17.0-c-route-1"></script>
+<script defer src="assets/js/shared/team-points-client.js?v=p2k-2.17.0-c-route-1"></script>
 <script defer src="assets/js/shared/data-table.js?v=2.11.5-bf6a828490f57"></script>
 <script defer src="assets/js/shared/rank-ladder.js?v=2.11.5-bf6a828490f57"></script>
-<script defer src="assets/js/shared/detailed-analysis-host.js?v=p2k-2.17.0-b-route-1"></script>
+<script defer src="assets/js/shared/detailed-analysis-host.js?v=p2k-2.17.0-c-route-1"></script>
 <script defer src="assets/js/shared/info-popover.js?v=2.11.5-bf6a828490f57"></script>
 <script defer src="assets/js/shared/progressive-loader.js?v=2.11.5-bf6a828490f57"></script>
 <script defer src="assets/js/shared/active-convergence-refresh.js?v=2.11.5-bf6a828490f57"></script>
@@ -41,11 +41,11 @@
 <script defer src="assets/js/dashboard/team-summary.js?v=2.11.5-bf6a828490f57"></script>
 <script defer src="assets/js/dashboard/match-assistant.js?v=p2k-2.17.0-b-route-1"></script>
 <script defer src="assets/js/dashboard/match-list-dialog.js?v=p2k-2.15.10-timezones-1"></script>
-<script defer src="assets/js/dashboard/dashboard-bootstrap.js?v=2.16.10-pdr-access-1"></script>
+<script defer src="assets/js/dashboard/dashboard-bootstrap.js?v=p2k-2.17.0-c-route-1"></script>
 <script defer src="assets/js/shared/member-preferences.js?v=2.16.12-ms3"></script>
 <script defer src="assets/js/dashboard/preferences-panel.js?v=2.16.12-ms3"></script>
-<script defer src="assets/js/dashboard/my-space.js?v=2.16.12-ms1"></script>
-<script defer src="assets/js/pages/dashboard-v2.js?v=p2k-2.17.0-b-route-1"></script>
+<script defer src="assets/js/dashboard/my-space.js?v=p2k-2.17.0-c-route-1"></script>
+<script defer src="assets/js/pages/dashboard-v2.js?v=p2k-2.17.0-c-route-1"></script>
 <link href="assets/css/responsive-unification.css?v=2.11.5-bf6a828490f57" rel="stylesheet"/>
 
 <!-- P2K_TROPHY_R5FIX38_BEGIN -->
@@ -83,7 +83,7 @@
 <button data-public-page="administration" id="dashboardAdministrationTab" type="button" hidden><svg aria-hidden="true" class="dashboard-tab-icon" focusable="false" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6l-8-3Z"/><path d="M8 12h8M12 8v8"/></svg><span>Administration</span></button></nav>
 
 <section class="dashboard-panel" id="publicDashboardPanel">
-<div class="member-guide-links"><a class="member-guide-link" href="/guides/">Guides &amp; Resources</a><a class="member-guide-link" hidden data-member-guide="dashboard" href="/api/guides/?guide=dashboard" target="_blank" rel="noopener">Dashboard guide ↗</a></div>
+<div class="member-guide-links"><a class="member-guide-link" data-open-guide="" href="/guides/">Guides &amp; Resources</a><a class="member-guide-link" hidden data-member-guide="dashboard" href="/guides/?guide=dashboard">Dashboard guide</a></div>
 <div class="dashboard-primary-grid">
 <section aria-labelledby="personalStatsTitle" class="dashboard-card dashboard-personal-card">
 <div class="dashboard-card-head">
@@ -169,7 +169,7 @@
 <div id="recommendationsDefaultView">
 <div class="dashboard-card-head dashboard-recommendations-head">
 <div><h3 id="recommendationsTitle">Recommended matches</h3><p id="recommendationsSubtitle">Log in to load personalized recommendations.</p></div>
-<a class="member-guide-link" hidden data-member-guide="dashboard" href="/api/guides/?guide=match-assistant" target="_blank" rel="noopener">Match Assistant guide ↗</a>
+<a class="member-guide-link" hidden data-member-guide="dashboard" href="/guides/?guide=match-assistant">Match Assistant guide</a>
 <button class="dashboard-button dashboard-button-primary" id="findMoreMatchesLink" type="button" disabled>Find more matches</button>
 </div>
 <div aria-live="polite" class="dashboard-loading-list" id="recommendationsLoading"><span></span><span></span><span></span></div>
@@ -193,7 +193,7 @@
     <button data-insights-subtab="arenas" type="button" role="tab" aria-selected="false">Arenas</button>
     <button data-insights-subtab="opponents" type="button" role="tab" aria-selected="false">Opponents</button>
   </div>
-<div class="member-guide-links"><a class="member-guide-link" hidden data-member-guide="insights" href="/api/guides/?guide=dashboard" target="_blank" rel="noopener">Dashboard &amp; Insights guide ↗</a><a class="member-guide-link" hidden data-member-guide="insights:matches" href="/api/guides/?guide=team-matches" target="_blank" rel="noopener">Matches &amp; leagues guide ↗</a><a class="member-guide-link" hidden data-member-guide="insights:arenas" href="/api/guides/?guide=arenas-tournaments" target="_blank" rel="noopener">Arenas guide ↗</a></div>
+<div class="member-guide-links"><a class="member-guide-link" hidden data-member-guide="insights" href="/guides/?guide=dashboard">Dashboard &amp; Insights guide</a><a class="member-guide-link" hidden data-member-guide="insights:matches" href="/guides/?guide=team-matches">Matches &amp; leagues guide</a><a class="member-guide-link" hidden data-member-guide="insights:arenas" href="/guides/?guide=arenas-tournaments">Arenas guide</a></div>
   <div data-insights-panel="team" role="tabpanel">
     <iframe class="dashboard-integrated-frame" id="teamInsightsFrame" title="Team insights" data-src="TeamInsights.html?embedded=1&release=2.10.5"></iframe>
   </div>
@@ -321,7 +321,7 @@
   <button data-hall-subtab="live" type="button" role="tab" aria-selected="false">Live ranks</button>
   <button data-hall-subtab="tournaments" type="button" role="tab" aria-selected="false">Tournaments</button>
 </div>
-<div class="member-guide-links"><a class="member-guide-link" hidden data-member-guide="hall" href="/api/guides/?guide=hall-profile" target="_blank" rel="noopener">Hall of Fame &amp; profile guide ↗</a><a class="member-guide-link" hidden data-member-guide="hall:achievements" href="/api/guides/?guide=achievements" target="_blank" rel="noopener">Achievements guide ↗</a><a class="member-guide-link" hidden data-member-guide="hall:daily" href="/api/guides/?guide=points-ranks" target="_blank" rel="noopener">Points &amp; ranks guide ↗</a><a class="member-guide-link" hidden data-member-guide="hall:live" href="/api/guides/?guide=points-ranks" target="_blank" rel="noopener">Points &amp; ranks guide ↗</a><a class="member-guide-link" hidden data-member-guide="hall:tournaments" href="/api/guides/?guide=arenas-tournaments" target="_blank" rel="noopener">Tournaments guide ↗</a></div>
+<div class="member-guide-links"><a class="member-guide-link" hidden data-member-guide="hall" href="/guides/?guide=hall-profile">Hall of Fame &amp; profile guide</a><a class="member-guide-link" hidden data-member-guide="hall:achievements" href="/guides/?guide=achievements">Achievements guide</a><a class="member-guide-link" hidden data-member-guide="hall:daily" href="/guides/?guide=points-ranks">Points &amp; ranks guide</a><a class="member-guide-link" hidden data-member-guide="hall:live" href="/guides/?guide=points-ranks">Points &amp; ranks guide</a><a class="member-guide-link" hidden data-member-guide="hall:tournaments" href="/guides/?guide=arenas-tournaments">Tournaments guide</a></div>
 <form class="dashboard-hall-search dashboard-hall-unified-search" id="hallMemberSearchForm">
 <label for="hallMemberSearch"><span>Find a player across the Hall of Fame</span></label>
 <div><input autocomplete="off" id="hallMemberSearch" maxlength="80" placeholder="Daily ranks, Live ranks, tournament medals and achievements" type="search"><button class="dashboard-button dashboard-button-primary" type="submit">Search</button><button aria-hidden="true" class="dashboard-button" hidden id="hallResetSearch" tabindex="-1" type="button">Clear</button></div>
@@ -364,10 +364,10 @@
   <section class="dashboard-card my-space-intro" id="mySpaceGuest" hidden>
     <h2>Make yourself at home</h2>
     <p>Sign in with Chess.com to manage your recruitment alerts and revisit your year with Promote to King. Our guides are open to everyone.</p>
-    <button class="my-space-action" id="mySpaceSignIn" type="button">Sign in with Chess.com</button> <a class="my-space-action" href="/guides/">Guides &amp; Resources</a>
+    <button class="my-space-action" id="mySpaceSignIn" type="button">Sign in with Chess.com</button> <a class="my-space-action" data-open-guide="" href="/guides/">Guides &amp; Resources</a>
   </section>
-  <div id="mySpaceMember" hidden>
     <button type="button" class="my-space-back" id="mySpaceBack" data-my-space-subtab="home" hidden>← Back to My Space</button>
+  <div id="mySpaceMember" hidden>
     <section data-my-space-panel="home" aria-label="My Space sections" hidden>
       <div class="my-space-cards">
         <button type="button" class="my-space-card" data-my-space-subtab="alerts">
@@ -433,14 +433,11 @@
       <p>Look back on your chess journey with Promote to King, your achievements and your contribution to the team.</p>
       <a class="my-space-action" href="/recap2026/" target="_blank" rel="noopener noreferrer">Discover your 2026 recap ↗</a>
     </section>
-    <section class="my-space-guides" data-my-space-panel="guides" hidden aria-labelledby="mySpaceGuidesHeading">
-<h2 id="mySpaceGuidesHeading">Guides &amp; Resources</h2>
-<p><a href="/guides/" target="_blank" rel="noopener">Open Guides &amp; Resources as a standalone page ↗</a></p>
-<section class="my-space-guide-group" aria-labelledby="guideGroup0"><h3 id="guideGroup0">Discover the club</h3><ul><li><a class="my-space-guide-row" href="/api/guides/?guide=concept"><span class="my-space-guide-icon" aria-hidden="true">♔</span><span class="my-space-guide-copy"><strong>The Promote to King Concept</strong><small>The spirit of the club, our activities, organisation and ways to contribute.</small></span><span class="my-space-guide-arrow" aria-hidden="true">›</span></a></li><li><a class="my-space-guide-row" href="/api/guides/?guide=welcome"><span class="my-space-guide-icon" aria-hidden="true">☀</span><span class="my-space-guide-copy"><strong>Welcome to Promote to King</strong><small>Your first steps on the P2K website.</small></span><span class="my-space-guide-arrow" aria-hidden="true">›</span></a></li></ul></section>
-<section class="my-space-guide-group" aria-labelledby="guideGroup1"><h3 id="guideGroup1">Tools &amp; Services</h3><ul><li><a class="my-space-guide-row" href="/api/guides/?guide=dashboard"><span class="my-space-guide-icon" aria-hidden="true">▦</span><span class="my-space-guide-copy"><strong>Your P2K Dashboard</strong><small>The personal panel, club showcase, navigation and My Space.</small></span><span class="my-space-guide-arrow" aria-hidden="true">›</span></a></li><li><a class="my-space-guide-row" href="/api/guides/?guide=match-assistant"><span class="my-space-guide-icon" aria-hidden="true">⚔</span><span class="my-space-guide-copy"><strong>Match Assistant</strong><small>Find matches where you can make a difference.</small></span><span class="my-space-guide-arrow" aria-hidden="true">›</span></a></li><li><a class="my-space-guide-row" href="/api/guides/?guide=recruitment-alerts"><span class="my-space-guide-icon" aria-hidden="true">✉</span><span class="my-space-guide-copy"><strong>Personal Recruitment Alerts</strong><small>Receive match recommendations by email, on your terms.</small></span><span class="my-space-guide-arrow" aria-hidden="true">›</span></a></li></ul></section>
-<section class="my-space-guide-group" aria-labelledby="guideGroup2"><h3 id="guideGroup2">Activities &amp; Progression</h3><ul><li><a class="my-space-guide-row" href="/api/guides/?guide=points-ranks"><span class="my-space-guide-icon" aria-hidden="true">♙</span><span class="my-space-guide-copy"><strong>Daily &amp; Live Team Points and Ranks</strong><small>Understand your points, ranks and career progression.</small></span><span class="my-space-guide-arrow" aria-hidden="true">›</span></a></li><li><a class="my-space-guide-row" href="/api/guides/?guide=achievements"><span class="my-space-guide-icon" aria-hidden="true">★</span><span class="my-space-guide-copy"><strong>Achievements &amp; Challenges</strong><small>Discover badges, challenges and the rewards of participation.</small></span><span class="my-space-guide-arrow" aria-hidden="true">›</span></a></li><li><a class="my-space-guide-row" href="/api/guides/?guide=team-matches"><span class="my-space-guide-icon" aria-hidden="true">⚑</span><span class="my-space-guide-copy"><strong>Team Matches &amp; Leagues</strong><small>Find your way through daily friendlies and league fixtures.</small></span><span class="my-space-guide-arrow" aria-hidden="true">›</span></a></li><li><a class="my-space-guide-row" href="/api/guides/?guide=arenas-tournaments"><span class="my-space-guide-icon" aria-hidden="true">♜</span><span class="my-space-guide-copy"><strong>Arenas &amp; Internal Tournaments</strong><small>Play live events and discover the club’s tournament competitions.</small></span><span class="my-space-guide-arrow" aria-hidden="true">›</span></a></li><li><a class="my-space-guide-row" href="/api/guides/?guide=hall-profile"><span class="my-space-guide-icon" aria-hidden="true">♛</span><span class="my-space-guide-copy"><strong>Hall of Fame &amp; Unified Player Profile</strong><small>Explore rankings, medals, achievements and the story of each player.</small></span><span class="my-space-guide-arrow" aria-hidden="true">›</span></a></li></ul></section>
-</section>
   </div>
+    <section class="my-space-guides" data-my-space-panel="guides" hidden aria-label="Guides &amp; Resources">
+      <p class="my-space-guides-actions"><a href="/guides/" target="_blank" rel="noopener noreferrer">Open Guides &amp; Resources as a standalone page ↗</a></p>
+      <iframe id="mySpaceGuidesFrame" class="my-space-guides-frame" title="Guides &amp; Resources"></iframe>
+    </section>
 </section>
 <section class="dashboard-panel p2k-administration-page" id="administrationPage" hidden>
 <nav class="dashboard-integrated-subtabs dashboard-hall-subtabs p2k-admin-subtabs" aria-label="Administration sections" role="tablist">

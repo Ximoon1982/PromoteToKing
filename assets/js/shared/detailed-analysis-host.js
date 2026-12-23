@@ -44,7 +44,7 @@
     const frame = modal.querySelector(".p2k-shell-analysis-frame");
     const loading = modal.querySelector(".p2k-shell-analysis-loading");
     const route = window.P2K_SITE_CONFIG?.routes?.analyzeMatchModal || "AnalyzeMatchModal.html";
-    const url = new URL(route, window.P2K_APP_ENTRY?.siteBase || window.location.href);
+    const url = new URL(route, window.P2K_APP_ENTRY?.siteBase || window.P2K_ASSISTANT_ENTRY?.siteBase || window.location.href);
     url.searchParams.set("match", match);
     if (loading) loading.hidden = false;
     frame.src = url.href;
