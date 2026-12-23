@@ -28,8 +28,8 @@ function renderGuide(string $query='',string $user='',string $method='GET',strin
 }
 try{
     $guest=renderGuide('guide=recruitment-alerts&oauth=1&username=ximoon');
-    check(str_contains($guest,'STATUS:401')&&!str_contains($guest,'class="guide-article"'),'guest cannot see guide');
-    check(str_contains($guest,'return=%2Fapi%2Fguides%2F%3Fguide%3Drecruitment-alerts'),'same-guide OAuth return');
+    check(str_contains($guest,'STATUS:200')&&str_contains($guest,'class="guide-article"'),'guest can read public guide');
+    check(str_contains($guest,'href="/guides/"'),'return to public catalogue');
     $member=renderGuide('guide=recruitment-alerts','member');
     check(str_contains($member,'STATUS:200')&&str_contains($member,'Table of contents')&&str_contains($member,'Delivery options'),'authenticated original manual');
     preg_match_all('~src="(/assets/guides/[^"]+\.webp)"~',$member,$images);
@@ -38,15 +38,16 @@ try{
     check(str_contains(renderGuide('guide=../../private','member'),'STATUS:404'),'invalid selector');
     check(str_contains(renderGuide('guide[]=recruitment-alerts','member'),'STATUS:404'),'array selector rejected');
     check(str_contains(renderGuide('guide=recruitment-alerts','member','POST'),'STATUS:405'),'method rejected');
-    check(str_contains(renderGuide('','throw'),'STATUS:503'),'auth failure fail closed');
+    check(str_contains(renderGuide('','throw'),'STATUS:200'),'public catalogue does not consult OAuth');
     check(str_contains(renderGuide('','','GET','1','1'),'STATUS:200'),'authorized read-only preview');
-    check(str_contains(renderGuide('','member','GET','1','0'),'STATUS:401'),'unapproved preview denied');
+    check(str_contains(renderGuide('','member','GET','1','0'),'STATUS:200'),'public endpoint independent of identity; preview guard is in PreviewRouter');
     $direct=shell_exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg($tmp.'/server/guides/src/recruitment-alerts.php'));
     check(!str_contains((string)$direct,'Promoters!'),'direct include guarded');
     require_once $root.'/server/release-control/src/ReleaseSlotPolicy.php';
     check(\P2K\ReleaseControl\ReleaseSlotPolicy::isReleaseOwnedPath('api/guides/index.php'),'guide is release-owned');
-    echo "PASS MS1 guide auth, exact return path, allowlist, assets, preview and direct access guard\n";
+    echo "PASS MS1 public recruitment guide, catalogue return path, allowlist, assets, preview and direct access guard\n";
 }finally{
     $files=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);
     foreach($files as $file){if($file->isDir())rmdir($file->getPathname());else unlink($file->getPathname());}rmdir($tmp);
 }
+

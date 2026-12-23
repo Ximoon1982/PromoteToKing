@@ -74,6 +74,9 @@ jobs:
         if: steps.assets.outputs.complete == 'true'
         run: |
           php tests/ms5_guides.php
+          php tests/ms1_guides.php
+          php tests/ms3_guides.php
+          php tests/ms4_guides.php
           python3 tools/build-p2k-v21612-ms5.py base/P2K_2.16.12_MS4_RC_551282e5dec8.zip
           php tests/rcp1_release_zip.php dist/P2K_2.16.12_MS5_RC_*.zip
           (cd dist && sha256sum -c P2K_MS5_SHA256SUMS.txt)
