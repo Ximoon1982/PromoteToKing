@@ -11,7 +11,7 @@
 <p>Sign in with Chess.com on the P2K website. On the dashboard, look for your personalized recommendations. These are up to five opportunities where the assistant thinks you could help. <strong>Find more matches</strong> opens the full assistant. You can also use its standalone page.</p>
 <p>Working on the whole list takes a little while: we check the club's open registrations, your ratings in the two Daily formats, and the lineups. If you have not signed in, you can enter your Chess.com username on the standalone page and select <strong>Explore matches</strong>.</p>
 <h2 id="filters" class="guide-section-title">Make the selection yours</h2>
-<p class="guide-center"><img src="/assets/guides/match-assistant/01-filters.webp" alt="The actual Match Assistant filter groups and Explore matches button" loading="lazy" decoding="async"></p>
+<p class="guide-center"><img src="/assets/guides/illustrations/match-assistant/01-filters-214c732883090478.webp" alt="The actual Match Assistant filter groups and Explore matches button" loading="lazy" decoding="async"></p>
 <p class="guide-center"><em>Example — The assistant with its normal filters, before exploring matches.</em></p>
 <ul>
 <li><strong>Match type:</strong> Standard Daily chess, Chess960, or both.</li>
@@ -23,7 +23,7 @@
 </ul>
 <p>Changing the filters after analysis uses the results already loaded, so there is no need to run an entire scan again. In <a href="/?ui=v3&amp;page=my-space&amp;tab=preferences">My Space → My Preferences</a>, you can save the format, match category, time control, eligibility view and match time zone you usually prefer. The filters you change in the assistant itself are temporary.</p>
 <h2 id="results" class="guide-section-title">Understand the recommendations</h2>
-<p class="guide-center"><img src="/assets/guides/match-assistant/02-results.webp" alt="Example Match Assistant results with recommendation score and eligibility details" loading="lazy" decoding="async"></p>
+<p class="guide-center"><img src="/assets/guides/illustrations/match-assistant/02-results-918e9146f2e4407a.webp" alt="Example Match Assistant results with recommendation score and eligibility details" loading="lazy" decoding="async"></p>
 <p class="guide-center"><em>Example recommendations, using sample ratings and registrations. Real results change as the lineups evolve.</em></p>
 <p>Take a look at the start date, your rating for the format, and the accepted rating range. The eligible label also considers whether the team can still accept registrations and whether your rating is likely to place you in the selected lineup.</p>
 <p>The score out of 100 is a <strong>recruitment recommendation</strong>, not a percentage chance of winning! If the other team has more eligible players, if we still need players to reach the minimum, or if your rating could improve our lineup, the assistant can give the match a higher score. Priority league matches and approaching starts can also contribute. Select the little information button for the reasons.</p>

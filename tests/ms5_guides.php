@@ -34,7 +34,7 @@ mustMS5(substr_count($achievement,'data-achievement="')===count($catalog),'Incom
 foreach($catalog as $item){mustMS5(str_contains($achievement,'data-achievement="'.$item['key'].'"'),'Missing achievement '.$item['key']);mustMS5(str_contains($achievement,htmlspecialchars($item['label'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8')),'Missing name');mustMS5(str_contains($achievement,htmlspecialchars($item['description'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8')),'Missing criterion');}
 mustMS5(substr_count($achievement,'class="guide-achievement-family"')===count(array_unique(array_column($catalog,'family'))),'Family grouping mismatch');
 mustMS5(!preg_match('~<details[^>]*\bopen\b~',$achievement),'Families must be folded initially');
-[$points,]=renderMS5(['guide'=>'points-ranks']);mustMS5(str_contains($points,'04-live-points.webp')&&str_contains($points,'three wins in a row bring you 9 points'),'Live illustration and scoring missing');
+[$points,]=renderMS5(['guide'=>'points-ranks']);mustMS5(preg_match('~04-live-points-[a-f0-9]{16}\.webp~',$points)===1&&str_contains($points,'three wins in a row bring you 9 points'),'Live illustration and scoring missing');
 define('P2K_PUBLIC_ROUTER_HELPER_ONLY',true);define('P2K_PREVIEW_ROUTER_HELPER_ONLY',true);
 require $root.'/PublicRouter.php';require $root.'/PreviewRouter.php';
 foreach(['p2k_public_relative_path','p2k_preview_relative_path'] as $map){

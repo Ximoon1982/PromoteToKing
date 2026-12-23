@@ -38,11 +38,11 @@
 <p><a id="signin" name="signin"></a></p>
 <h2 class="guide-section-title">02. Sign in with Chess.com</h2>
 <p>First, open <a href="/emailalerts/"><strong></strong></a><strong><a href="/emailalerts/">www.promotetoking.org/emailalerts/</a></strong> on your computer or phone. You will also find links to this page in the recruitment emails.</p>
-<p class="guide-center"><img src="/assets/guides/recruitment-alerts/01-sign-in.webp" alt="P2K sign-in page for a logged-out user" width="1470" height="407" loading="lazy" decoding="async"></p>
+<p class="guide-center"><img src="/assets/guides/illustrations/recruitment-alerts/01-sign-in-aaf122a34e7f842c.webp" alt="P2K sign-in page for a logged-out user" width="1470" height="407" loading="lazy" decoding="async"></p>
 <p class="guide-center"><em>The recruitment alerts page when you are not signed in.</em></p>
 <p>Click <strong>Sign in with Chess.com</strong>. You are redirected to Chess.com, where you use your usual account. If you are already connected there, you may not need to enter your credentials again. Follow the Chess.com instructions and authorise the connection if requested.</p>
 <p>On the authorisation screen, check that it is your own Chess.com account and click <strong>Approve</strong> to continue. The application may appear as ClubAssistant.</p>
-<p class="guide-center"><img src="/assets/guides/recruitment-alerts/02-chesscom-authorization.webp" alt="Illustration of the Chess.com ClubAssistant authorisation screen for SamplePromoter" width="1145" height="1373" loading="lazy" decoding="async"></p>
+<p class="guide-center"><img src="/assets/guides/illustrations/recruitment-alerts/02-chesscom-authorization-e6210059a0a9be12.webp" alt="Illustration of the Chess.com ClubAssistant authorisation screen for SamplePromoter" width="1145" height="1373" loading="lazy" decoding="async"></p>
 <p class="guide-center"><em>Illustration — The Chess.com authorisation screen for an example account.</em></p>
 <h2 class="guide-section-title">Promote to King does not ask for your Chess.com password. Enter it only on the genuine Chess.com sign-in page if required. The external login page may look different depending on your device and whether you are already signed in.</h2>
 <p>Once Chess.com has completed the connection, you return to our site. Make sure that the username displayed at the top is the account you use in Promote to King.</p>
@@ -55,7 +55,7 @@
 <li>Read the privacy information and tick the consent box.</li>
 <li>Click <strong>Register and verify email</strong>.</li>
 </ol>
-<p class="guide-center"><img src="/assets/guides/recruitment-alerts/03-register-email.webp" alt="Logged-in first registration page with email input and consent" width="1500" height="833" loading="lazy" decoding="async"></p>
+<p class="guide-center"><img src="/assets/guides/illustrations/recruitment-alerts/03-register-email-10667b46a1cf18a3.webp" alt="Logged-in first registration page with email input and consent" width="1500" height="833" loading="lazy" decoding="async"></p>
 <p class="guide-center"><em>Register an email address and give your consent. The example address is not a real mailbox.</em></p>
 <p>The website will request verification automatically. This is not your subscription being active yet: we first need to make sure that the address belongs to you.</p>
 <p class="guide-back"><a href="#contents">Back to the contents ↑</a></p>
@@ -64,7 +64,7 @@
 <p>The verification request is sent. Usually you only need to wait a little for the email to arrive. Do check the spam folder if you cannot find it.</p>
 <h3>Open the verification email</h3>
 <p>Look for an email from Promote to King with the subject <strong>Promote to King — verify your email address</strong>. Open it and click <strong>Verify email address</strong>. The code in the example below is deliberately not a real code.</p>
-<p class="guide-center"><img src="/assets/guides/recruitment-alerts/04-verification-email.webp" alt="Example verification email rendered by the actual email template" width="1476" height="451" loading="lazy" decoding="async"></p>
+<p class="guide-center"><img src="/assets/guides/illustrations/recruitment-alerts/04-verification-email-7ac0c06aa0a50a53.webp" alt="Example verification email rendered by the actual email template" width="1476" height="451" loading="lazy" decoding="async"></p>
 <p class="guide-center"><em>The verification email. Use the link in your own email.</em></p>
 <p>If you open the email on another device, you may be asked to sign in again with Chess.com. Use the same account that requested verification. If the link cannot resume automatically, reopen it once you have signed in.</p>
 <p>Alternatively, copy the verification code from your own email, paste it into the <strong>Verification code</strong> field and click <strong>Confirm email address</strong>. If a previous request is no longer usable, request another verification email using the button on the page. Resending is subject to a cooldown.</p>
@@ -74,7 +74,7 @@
 <p><a id="frequency" name="frequency"></a></p>
 <h2 class="guide-section-title">05. Choose your frequency</h2>
 <p>Now for the interesting part: how often do <em>you</em> want to hear from us?</p>
-<p class="guide-center"><img src="/assets/guides/recruitment-alerts/05-default-preferences.webp" alt="Default weekly PRA subscription with default delivery options folded" width="1500" height="1190" loading="lazy" decoding="async"></p>
+<p class="guide-center"><img src="/assets/guides/illustrations/recruitment-alerts/05-default-preferences-61172f98d20e4aa6.webp" alt="Default weekly PRA subscription with default delivery options folded" width="1500" height="1190" loading="lazy" decoding="async"></p>
 <p class="guide-center"><em>Example — The normal subscription page with the default weekly schedule and Delivery options collapsed (10 matches / 7 days).</em></p>
 <ul>
 <li><strong>Daily digest:</strong> the standard schedule is every day at 08:00 in your selected time zone.</li>
@@ -109,7 +109,7 @@
 <li><strong>Maximum matches per digest:</strong> move the slider to choose from 5 to 10 matches. The default is 10.</li>
 <li><strong>Upcoming match window:</strong> move the slider to choose how far ahead to look, from 5 to 10 days. The default is 7 days.</li>
 </ul>
-<p class="guide-center"><img src="/assets/guides/recruitment-alerts/06-expanded-options.webp" alt="Advanced scheduling, individual time controls and the expanded Delivery options sliders" width="1500" height="1566" loading="lazy" decoding="async"></p>
+<p class="guide-center"><img src="/assets/guides/illustrations/recruitment-alerts/06-expanded-options-806f3e1acb26cf45.webp" alt="Advanced scheduling, individual time controls and the expanded Delivery options sliders" width="1500" height="1566" loading="lazy" decoding="async"></p>
 <p class="guide-center"><em>Example — Mondays, Wednesdays and Fridays at 18:00; 2, 3 and 5 days per move; up to 5 matches over the next 10 days.</em></p>
 <p>The number beside each slider and the summary update as you move it. You can fold the section again and save your choices with the other preferences.</p>
 <p>For instance, you might want just the five most relevant matches starting in the next ten days. The system first checks which matches qualify in your chosen window, then includes the highest-priority suggestions up to your selected maximum. There is no minimum number of matches required: if only two qualify, you receive two, and if none qualify, there is no digest.</p>
@@ -133,7 +133,7 @@
 <h2 class="guide-section-title">10. What will you receive?</h2>
 <h3>A digest</h3>
 <p>So, what will you actually get in your inbox? A list of relevant matches, with the information you need to decide whether to join: the opponent, starting time, category, variant, time control, rating range and — most importantly — <strong>why your participation would help</strong>.</p>
-<p class="guide-center"><img src="/assets/guides/recruitment-alerts/07-digest-example.webp" alt="Daily digest example generated by the production mail renderer" width="1200" height="1544" loading="lazy" decoding="async"></p>
+<p class="guide-center"><img src="/assets/guides/illustrations/recruitment-alerts/07-digest-example-7b0942db2319515f.webp" alt="Daily digest example generated by the production mail renderer" width="1200" height="1544" loading="lazy" decoding="async"></p>
 <p class="guide-center"><em>Example digest, with fictional matches and illustrative calculated lineup estimates.</em></p>
 <p>Sometimes we need more players to field a stronger, larger team. Sometimes your rating could strengthen an existing lineup. When enough reliable information is available and your contribution could improve the estimated probability of winnin, the email can show that improvement.</p>
 <p>These numbers are estimates based on the registered lineups, not a promise about the final result. Click <strong>Join match</strong> to open the corresponding Chess.com match. You still decide whether to join; the email does not register you automatically.</p>
