@@ -34,6 +34,6 @@ if (!in_array($theme, ['auto','light','dark'], true)) $theme='auto';
     </div>
   </header>
   <div id="pmWidgetRows" class="pm-widget-rows" aria-live="polite"><div class="pm-widget-empty">Loading priority matches…</div></div>
-  <div class="pm-widget-footer"><a href="https://www.promotetoking.org/" target="_blank" rel="noopener noreferrer">Open P2K match selection assistant</a></div>
+  <div class="pm-widget-footer"><a href="https://www.promotetoking.org/matchassistant/" target="_blank" rel="noopener noreferrer">Open P2K match selection assistant</a></div>
 </section>
 <script src="../../../assets/js/events-showcase-line-v2122.js?v=p2k-2.15.11-compact-local-2<?=$v3 ? '-ui-v3-1' : ''?>"></script></body></html>

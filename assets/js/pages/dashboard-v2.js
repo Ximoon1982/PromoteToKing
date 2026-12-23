@@ -400,6 +400,13 @@ else url.searchParams.delete(key);
 }
 }
 function writeNavigationState({ replace = false } = {}) {
+// An unauthenticated deep link still displays only the guest surface. Keep
+// its exact entry/query until login (or deliberate navigation), rather than
+// silently returning an intending member to the dashboard after OAuth.
+if (replace && window.P2K_APP_ENTRY && !dashboardAuthenticated()) {
+  const requested = navigationFromURL();
+  if (requested.view === "admin" || ["hall","insights","administration"].includes(requested.publicPage) || requested.assistantOpen) return;
+}
 const url = new URL(window.location.href);
 url.searchParams.delete("trophy");
 if (state.view === "admin") url.searchParams.set("view", "admin");

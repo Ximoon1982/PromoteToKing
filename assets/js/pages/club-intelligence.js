@@ -93,11 +93,20 @@ function renderTraffic(d) {
     });
     else surfaces.push({name:name.replace(/-/g," "),kind:"Standalone widget",views,activity:"—",note:""});
   }
-  (d.top_pages||[]).forEach(r=>surfaces.push({
-    name:r.name,kind:"P2K website",views:Number(r.count||0),
-    activity:r.name==="/FindMatch.htm"?num(mas.analyses||0)+" analyses":"—",
-    note:r.name==="/FindMatch.htm"?"Search activity may originate on another page.":""
-  }));
+  // New report groups all alias counts before ranking. Compatibility with
+  // an older report is read-only and groups just its returned raw top pages.
+  const pageSurfaces=new Map();
+  for(const r of d.surface_pages||d.top_pages||[]){
+    const key=["/app","/app/","/app/index.html","/ui-v2.html"].includes(r.name)?"/app/":
+      ["/matchassistant","/matchassistant/","/matchassistant/index.html","/FindMatch.htm"].includes(r.name)?"/matchassistant/":r.name;
+    pageSurfaces.set(key,(pageSurfaces.get(key)||0)+Number(r.count||0));
+  }
+  for(const [name,views] of pageSurfaces)surfaces.push({
+    name:name==="/app/"?"Dashboard (all interfaces)":name==="/matchassistant/"?"Match Assistant":name,
+    kind:"P2K website",views,
+    activity:name==="/matchassistant/"?num(mas.analyses||0)+" analyses":"—",
+    note:name==="/matchassistant/"?"Includes legacy assistant; analyses can originate elsewhere.":name==="/app/"?"Includes legacy dashboard URLs.":""
+  });
   surfaces.sort((a,b)=>b.views-a.views||a.name.localeCompare(b.name));
   const surfaceRows=surfaces.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.kind)}</td><td>${num(r.views)}</td><td>${esc(r.activity)}</td><td>${esc(r.note||"—")}</td></tr>`);
   // These are SEARCHED usernames, not authenticated visitor identities. 
@@ -125,7 +134,7 @@ function renderTraffic(d) {
       table(["UTC date","P2K pages","Widget views","Visits (est.)","Visitor-days (est.)","Radar tab","Radar searches","Assistant searches","Analyses"],daily)+
     '</article>'+
     '<article class="ci-card"><h3>Activity by surface</h3>'+
-      '<p>Competition records anonymous views and tab selections; Club Operations records analysis searches, displays and full-Analyzer clicks. These are activity counts, not verified visitor identities.</p>'+
+      '<p>Competition records anonymous views and tab selections; Club Operations records analysis searches, displays and full-Analyzer clicks. These are activity counts, not verified visitor identities. Dashboard and Match Assistant aliases are grouped; the classic root and index remain separate because historical queries were not recorded.</p>'+
       table(["Surface","Type","Views","Engagement","Additional activity"],surfaceRows)+
     '</article>'+
     '<article class="ci-card"><h3>Searched usernames and completed analyses</h3>'+

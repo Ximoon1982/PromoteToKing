@@ -207,7 +207,7 @@ final class TrafficAnalytics
         $totals['views_per_session']=$totals['sessions']?round(($totals['pageviews']+$totals['widget_views'])/$totals['sessions'],2):0;
         $totals['average_duration_seconds']=$totals['sessions']?round($totals['duration_total_seconds']/$totals['sessions']):0;
         $totals['median_duration_seconds']=self::approxMedian($hist);
-        return ['days'=>$days,'summary'=>$totals,'trend'=>$rows,'top_pages'=>self::top($pages,50),'entry_pages'=>self::top($entries,30),'exit_pages'=>self::top($exits,30),'countries'=>self::top($countries,50),'referrers'=>self::top($referrers,50),'transitions'=>self::top($transitions,50),'duration_histogram'=>$hist,'widgets'=>self::top($widgets,50),
+        return ['days'=>$days,'summary'=>$totals,'trend'=>$rows,'top_pages'=>self::top($pages,50),'surface_pages'=>self::top(self::surfacePages($pages),50),'entry_pages'=>self::top($entries,30),'exit_pages'=>self::top($exits,30),'countries'=>self::top($countries,50),'referrers'=>self::top($referrers,50),'transitions'=>self::top($transitions,50),'duration_histogram'=>$hist,'widgets'=>self::top($widgets,50),
             'widget_tabs'=>self::top($widgetTabs,50),'widget_actions'=>self::top($widgetActions,50),
             'page_leaves'=>self::top($pageLeaves,50),'privacy'=>['mode'=>'first-party cookieless','persistent_client_identifier'=>false,'raw_ip_persisted'=>false,'query_strings_persisted'=>false,'full_external_referrers_persisted'=>false,'pseudonym_retention_hours'=>24,'session_idle_minutes'=>30,
             'visit_stitching'=>'ephemeral per-tab sessionStorage token where supported; legacy IP-only fallback',
@@ -282,6 +282,19 @@ final class TrafficAnalytics
     { if($old!==null&&isset($agg['duration_histogram'][$old]))$agg['duration_histogram'][$old]=max(0,(int)$agg['duration_histogram'][$old]-1);$agg['duration_histogram'][$new]=(int)($agg['duration_histogram'][$new]??0)+1; }
     private static function approxMedian(array $hist): int
     { $order=['0–29s'=>15,'30–59s'=>45,'1–2m'=>90,'2–5m'=>210,'5–10m'=>450,'10–30m'=>1200,'30m+'=>1800];$total=array_sum(array_map('intval',$hist));if($total<=0)return 0;$target=($total+1)/2;$n=0;foreach($order as $k=>$mid){$n+=(int)($hist[$k]??0);if($n>=$target)return $mid;}return 0; }
+    private static function surfacePages(array $pages): array
+    {
+        $grouped=[];
+        foreach($pages as $path=>$count){
+            $surface=match($path){
+                '/app','/app/','/app/index.html','/ui-v2.html'=>'/app/',
+                '/matchassistant','/matchassistant/','/matchassistant/index.html','/FindMatch.htm'=>'/matchassistant/',
+                default=>$path
+            };
+            $grouped[$surface]=($grouped[$surface]??0)+(int)$count;
+        }
+        return $grouped;
+    }
     private static function top(array $map,int $limit): array
     { arsort($map,SORT_NUMERIC);$out=[];foreach(array_slice($map,0,$limit,true) as $name=>$count)$out[]=['name'=>(string)$name,'count'=>(int)$count];return $out; }
     private static function compactOldAggregates(string $dir,int $now): void

@@ -14,6 +14,7 @@ permissions:
   actions: read
 jobs:
   qualify:
+    if: github.sha == '6f6f987f3ff3c46ebcaf7b0c4b9f82149bab6590'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:

@@ -30,7 +30,7 @@ const openedActionGroups=new Set();
 function actionHref(row){
  const matchId=Number(row.matchId||row.match_id||0);
  if(matchId>0){
-   const p=new URL('ui-v2.html',root);p.searchParams.set('ui','v2');
+   const p=new URL('app/',root);
    p.searchParams.set('page','administration');p.searchParams.set('adminTool','open');
    p.searchParams.set('club','promote-to-king');p.searchParams.set('scope','promote-to-king');
    p.searchParams.set('match',String(row.apiUrl||row.url||'https://www.chess.com/club/matches/'+matchId));
@@ -107,7 +107,7 @@ function fallbackHealth(fresh,runtime){
    const tone=age>3600?'bad':age>900?'warn':'good';
    health.push({name,detail:'Last verified '+minutes+' min ago · target '+Math.round(target/60)+' min',tone,url:path});
  };
- const maintenance='ui-v2.html?ui=v2&page=administration&adminTool=tasks';
+ const maintenance='app/?page=administration&adminTool=tasks';
  push('Green club match index',matches.index_age_seconds,green.targets?.club_index_seconds||300,maintenance);
  push('Green member roster',roster.age_seconds,green.targets?.roster_seconds||600,maintenance);
  if(runtime){

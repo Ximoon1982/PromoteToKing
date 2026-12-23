@@ -107,7 +107,7 @@ body[data-surface="public-dashboard"][data-widget="hall-of-fame"] .p2kw-hof-list
 <?php if($published||$preview): ?>
 <?php if(!$competitionChild): ?><script src="../../../assets/js/shared/traffic-analytics.js?v=2.15.10-widgets-activity-1" data-p2k-traffic-analytics data-p2k-widget-collector defer></script><?php endif; ?>
 <?php if($widget==='competition'): ?>
-<script src="../../../assets/js/widgets/p2k-competition-v2159.js?v=p2k-2159-competition-3<?=$v3 ? '-ui-v3-1' : ''?>" defer></script>
+<script src="../../../assets/js/widgets/p2k-competition-v2159.js?v=p2k-2.17.0-d-route-1<?=$v3 ? '-ui-v3-1' : ''?>" defer></script>
 <?php elseif($widget==='recruitment-radar'): ?>
 <script src="../../../assets/js/shared/recruitment-lineup-core.js?v=p2k-2159-rivalry-green-1" defer></script>
 <script src="../../../assets/js/widgets/p2k-recruitment-radar-v2159.js?v=p2k-2.16.12-pra-g33<?=$v3 ? '-ui-v3-1' : ''?>" defer></script>

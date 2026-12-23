@@ -8,6 +8,14 @@
   window.__P2K_TRAFFIC_ANALYTICS_LOADED__ = true;
   const script = document.currentScript;
   const embedded = !!script?.hasAttribute("data-p2k-widget-collector");
+  // Automatic background recommendations are not a user-visible page.
+  // Never suppress a direct visit, a visible assistant or a widget.
+  if (!embedded && window.parent !== window) {
+    try {
+      if (window.frameElement?.classList.contains("dashboard-recommendation-engine") &&
+          new URL(location.href).searchParams.get("dashboardRecommendations")==="1") return;
+    } catch (_) { /* Cross-origin frames retain existing tracking policy. */ }
+  }
   const cfg = window.P2K_SITE_CONFIG || {};
   const featureDisabled = cfg.features?.trafficAnalytics === false;
   const gpc = navigator.globalPrivacyControl === true;

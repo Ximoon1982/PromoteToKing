@@ -74,7 +74,7 @@ if ($accessOnly) {
 header('Content-Type: text/html; charset=utf-8');
 if ($status !== 200) {
     $message = $status === 503 ? 'Administrator verification is temporarily unavailable. Please retry.' : 'Administrator access required. Sign in with an authorized Promote to King Chess.com account.';
-    echo '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Leaderboard Progression and Projection Monitor</title><body style="background:#171513;color:#eee;font-family:Arial,sans-serif;padding:24px"><h1>Leaderboard Progression and Projection Monitor</h1><p>' . htmlspecialchars($message, ENT_QUOTES, 'UTF-8') . '</p><p><a style="color:#ffd078" href="/ui-v2.html?ui=v2&amp;view=admin&amp;adminCategory=team">Return to Team administration</a></p></body></html>';
+    echo '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Leaderboard Progression and Projection Monitor</title><body style="background:#171513;color:#eee;font-family:Arial,sans-serif;padding:24px"><h1>Leaderboard Progression and Projection Monitor</h1><p>' . htmlspecialchars($message, ENT_QUOTES, 'UTF-8') . '</p><p><a style="color:#ffd078" href="/app/?view=admin&amp;adminCategory=team">Return to Team administration</a></p></body></html>';
     exit;
 }
 ?>

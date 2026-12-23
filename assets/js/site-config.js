@@ -12,6 +12,7 @@
     : Array.isArray(branding.adminUsernames) ? branding.adminUsernames : [];
   const routes = Object.freeze({
     find: "FindMatch.htm",
+    matchAssistant: configuredClubSlug === "promote-to-king" ? "/matchassistant/" : (existing.routes?.find || "FindMatch.htm"),
     upcoming: "AnalyzeMatches.htm",
     creation: "MatchCreationAnalyzer.htm",
     open: "AnalyzeMatch.html",

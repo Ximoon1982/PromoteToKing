@@ -9,7 +9,7 @@
 <p>In Multi-Club Arenas (MCA), represent Promote to King and earn points as you play: a win is worth 2 points, a draw 1 and a loss none. A second win in a row earns 3 points, and each further consecutive win earns 4. For instance, three wins in a row bring you 9 points. A new winning streak starts after a game you do not win.</p>
 <p>Your personal Live points are the sum of your recorded MCA scores for P2K. The arena's collective club result may count only a specified number of top scorers; your personal score and Live rank reflect your own contribution. This is separate from Daily Team Points. <a href="https://support.chess.com/en/articles/16952230-how-do-multi-club-arenas-work-on-chess-com">Read how Multi-Club Arenas work on Chess.com</a>.</p>
 <figure class="guide-figure"><img src="/assets/guides/illustrations/dashboard/04-live-points-d784a14883987a8d.webp" alt="The Live personal dashboard with accumulated points, arena placement, wins and streak statistics" loading="lazy" decoding="async"><figcaption>Switch to Live on your dashboard to follow your own arena contribution. Sample data.</figcaption></figure>
-<p>Compare your two records from the Daily / Live switch on <a href="/?ui=v3">your dashboard</a>.</p>
+<p>Compare your two records from the Daily / Live switch on <a href="/app/">your dashboard</a>.</p>
 <h2 id="ranks" class="guide-section-title">Your next rank</h2>
 <p>The table below gives the minimum points needed to reach each rank. You need not be a high-rated player to become a King!</p><div class="guide-table-scroll"><table>
   <thead>
@@ -33,7 +33,7 @@
     <tr><td>Ruby King</td><td>8,500</td><td>–</td></tr>
     <tr><td>Diamond King</td><td>10,000</td><td>–</td></tr>
   </tbody>
-</table></div><p>Use <a href="/?ui=v3&amp;page=hall&amp;hall=daily">Daily ranks</a> and <a href="/?ui=v3&amp;page=hall&amp;hall=live">Live ranks</a> in Hall of Fame. Select a rank to see the members in it; your own position and rank appear at the top. Select a player to open the unified profile.</p>
+</table></div><p>Use <a href="/app/?page=hall&amp;hall=daily">Daily ranks</a> and <a href="/app/?page=hall&amp;hall=live">Live ranks</a> in Hall of Fame. Select a rank to see the members in it; your own position and rank appear at the top. Select a player to open the unified profile.</p>
 <h2 id="career" class="guide-section-title">Your progression</h2>
 <p>Open your unified profile to follow your monthly points and cumulative career total. Chess pieces mark rank milestones where the dates have been reconciled. Hover or tap them to reveal the relevant rank details. Undated or approximate records may be annotated rather than treated as exact. <a href="/guides/?guide=hall-profile">Read about the unified profile</a>.</p>
 <p><strong>See you on the boards, Promoters!</strong></p>

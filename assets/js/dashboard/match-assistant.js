@@ -138,7 +138,7 @@ const { state, byId, viewed, preservedURL, config, escapeHTML, number, setText, 
     byId("dashboardMatchAssistantHost")?.appendChild(frame);
     state.recommendationTimer = window.setTimeout(() => {
       if (run !== state.recommendationRun) return;
-      const fallback = preservedURL(config.routes?.find || "FindMatch.htm");
+      const fallback = preservedURL(config.routes?.matchAssistant || config.routes?.find || "FindMatch.htm");
       fallback.searchParams.set("dashboardAssistant", "1");
       fallback.searchParams.set("username", username);
       disposeRecommendationFrame();
@@ -222,7 +222,7 @@ const { state, byId, viewed, preservedURL, config, escapeHTML, number, setText, 
     const title = document.createElement("a");
     title.className = "dashboard-recommendation-title";
     title.textContent = item.name || "Unnamed match";
-    title.href = item.url || preservedURL(config.routes?.find || "FindMatch.htm").href;
+    title.href = item.url || preservedURL(config.routes?.matchAssistant || config.routes?.find || "FindMatch.htm").href;
     if (item.url) { title.target = "_blank"; title.rel = "noopener noreferrer"; }
     const date = document.createElement("span");
     date.className = "dashboard-recommendation-date";
@@ -275,7 +275,7 @@ const { state, byId, viewed, preservedURL, config, escapeHTML, number, setText, 
     const view = document.createElement("a");
     view.className = "dashboard-button dashboard-recommendation-view";
     view.textContent = "View";
-    view.href = item.url || preservedURL(config.routes?.find || "FindMatch.htm").href;
+    view.href = item.url || preservedURL(config.routes?.matchAssistant || config.routes?.find || "FindMatch.htm").href;
     if (item.url) { view.target = "_blank"; view.rel = "noopener noreferrer"; }
     article.append(line, view);
     return article;

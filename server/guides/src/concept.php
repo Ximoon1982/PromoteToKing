@@ -17,14 +17,14 @@
   <li><a href="https://www.chess.com/clubs/forum/view/list-of-open-matches">Open matches forum</a> – follow the topic for recruitment updates.</li>
 </ul>
 <p>Keep your club notifications enabled if you want to hear about new matches. Before registering, check the rating limits, the opposing lineup and your available playing time. Balanced matches make for better battles, and it is far better to finish a few matches well than to time out in many!</p>
-<p><a href="/?ui=v3&amp;page=insights&amp;insights=matches">Explore our recorded matches</a> and <a href="/guides/?guide=team-matches">read the Team Matches &amp; Leagues guide</a>.</p>
+<p><a href="/app/?page=insights&amp;insights=matches">Explore our recorded matches</a> and <a href="/guides/?guide=team-matches">read the Team Matches &amp; Leagues guide</a>.</p>
 
 <h2 id="find-your-next-match-with-the-match-assistant" class="guide-section-title">Find your next match with the Match Assistant</h2>
 <p>Not sure where you can help the team most? Our <strong>Match Assistant</strong> does the searching for you.</p>
 <p>Enter your Chess.com username and select <strong>Explore matches</strong>. The assistant uses your Daily and Chess960 ratings, checks your current registrations and identifies matches where your participation could help us reach the required team size, strengthen the lineup or improve our chances of winning.</p>
 <p>You can filter by chess format, registration status and league matches, and sort the results by recommendation or start date. You can then open the match directly on Chess.com and decide whether to join.</p>
 <p><strong><a href="https://www.promotetoking.org/?ui=v1">Open the P2K Match Assistant</a></strong></p>
-<p>Already signed in? <a href="/?ui=v3&amp;assistant=1">Open the Match Assistant on the website</a> · <a href="/guides/?guide=match-assistant">Illustrated guide</a>.</p>
+<p>Already signed in? <a href="/app/?assistant=1">Open the Match Assistant on the website</a> · <a href="/guides/?guide=match-assistant">Illustrated guide</a>.</p>
 
 <h2 id="personal-recruitment-alerts" class="guide-section-title">Personal Recruitment Alerts</h2>
 <p>Prefer to receive suitable match recommendations by email? Subscribe to P2K's optional <strong>Personal Recruitment Alerts</strong>.</p>
@@ -69,7 +69,7 @@
   <li><a href="https://www.chess.com/club/leaderboard/promote-to-king">Chess.com all-time club leaderboard</a></li>
   <li><a href="https://www.chess.com/clubs/forum/view/p2k-hall-of-fame">P2K Hall of Fame</a></li>
 </ul>
-<p>Follow your own progress on <a href="/?ui=v3">your dashboard</a>, or browse <a href="/?ui=v3&amp;page=hall&amp;hall=daily">Daily ranks</a> and <a href="/?ui=v3&amp;page=hall&amp;hall=live">Live ranks</a>. <a href="/guides/?guide=points-ranks">Understand the scoring and ranks</a>.</p>
+<p>Follow your own progress on <a href="/app/">your dashboard</a>, or browse <a href="/app/?page=hall&amp;hall=daily">Daily ranks</a> and <a href="/app/?page=hall&amp;hall=live">Live ranks</a>. <a href="/guides/?guide=points-ranks">Understand the scoring and ranks</a>.</p>
 
 <h2 id="performance-awards-and-club-tournaments" class="guide-section-title">Performance awards and club tournaments</h2>
 <p>We celebrate our members' achievements through monthly, quarterly and yearly rankings, awards and invitation-only tournaments.</p>
@@ -80,12 +80,12 @@
   <li><strong>Quarterly intra-rank tournaments:</strong> compete against fellow members from your eligible rank group and try to become its champion! The same one-on-one knock-out format applies, with three days per move and no vacation. Groups must have at least three members, with up to 250 invitations per group.</li>
 </ul>
 <p>Read more about our <a href="https://www.chess.com/announcements/view/team-members-ranking-and-performance-awards">rankings and performance awards</a> and <a href="https://www.chess.com/announcements/view/introducing-p2k-top-players-intra-ranks-tournaments">club tournaments</a>.</p>
-<p>Discover <a href="/?ui=v3&amp;page=hall&amp;hall=achievements">Achievements</a> and <a href="/?ui=v3&amp;page=hall&amp;hall=tournaments">Tournament history</a>, including the medal rankings. <a href="/guides/?guide=arenas-tournaments">Arenas &amp; Internal Tournaments guide</a>.</p>
+<p>Discover <a href="/app/?page=hall&amp;hall=achievements">Achievements</a> and <a href="/app/?page=hall&amp;hall=tournaments">Tournament history</a>, including the medal rankings. <a href="/guides/?guide=arenas-tournaments">Arenas &amp; Internal Tournaments guide</a>.</p>
 
 <h2 id="live-chess-and-leagues" class="guide-section-title">Live chess and leagues</h2>
 <p>Like a faster pace? Represent P2K in Multi-Club Arenas and cheer on your teammates as we compete together against other clubs. Check our <a href="https://www.chess.com/clubs/upcomingevents/promote-to-king">upcoming events</a> for opportunities to play.</p>
 <p>We also compete in organised leagues, including One World League (1WL), TCMAC, TMCL, PCL and KOTML. League competitions are a great way to contribute to the club's success, with opportunities for players across rating ranges.</p>
-<p>See <a href="/?ui=v3&amp;page=insights&amp;insights=arenas">Arena Insights</a> for our MCA participation and results, or <a href="/?ui=v3&amp;page=insights&amp;insights=matches">Match Insights</a> for our Daily results.</p>
+<p>See <a href="/app/?page=insights&amp;insights=arenas">Arena Insights</a> for our MCA participation and results, or <a href="/app/?page=insights&amp;insights=matches">Match Insights</a> for our Daily results.</p>
 
 <h2 id="vote-chess" class="guide-section-title">Vote chess</h2>
 <p>In vote chess, we play together as a team: discuss the position, explore candidate moves and vote for our next move. You can join as many games as you like.</p>

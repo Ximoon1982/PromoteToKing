@@ -171,7 +171,7 @@
 
   function returnPath() {
     const u = new URL(window.location.href); u.searchParams.delete("oauth"); u.searchParams.delete("oauth_result"); u.searchParams.delete("simulatedOAuth");
-    return `${u.pathname}${u.search}`;
+    return `${u.pathname}${u.search}${u.hash}`;
   }
   function startLogin() {
     if (sessionStatusUnavailable) { window.alert("Chess.com OAuth is temporarily unavailable. Please retry shortly."); return; }

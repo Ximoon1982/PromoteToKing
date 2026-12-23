@@ -1,0 +1,78 @@
+name: P2K 2.17.0 D qualification
+on:
+  push:
+    branches: ['release/v2.17.0']
+    paths:
+      - '.github/workflows/p2k-v2170-d.yml'
+      - 'tests/d217_*'
+      - 'tools/build-p2k-v2170-d.py'
+      - 'docs/v2170-d.md'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite,sodium,curl
+          coverage: none
+      - name: Route, callback, canonical links and traffic regression tests
+        run: |
+          python3 tools/generate-p2k-app-shell.py --check
+          python3 tools/generate-p2k-assistant-shell.py --check
+          git diff --name-only 6f6f987f3ff3c46ebcaf7b0c4b9f82149bab6590 HEAD -- '*.php' | while read -r p; do php -l "$p" || exit 1; done
+          git diff --name-only 6f6f987f3ff3c46ebcaf7b0c4b9f82149bab6590 HEAD -- '*.js' | while read -r p; do node --check "$p" || exit 1; done
+          php tests/c217_route_contract.php
+          php tests/d217_contract.php
+          node tests/d217_traffic.cjs
+          php tests/c217_guides.php
+          php tests/b217_routing.php
+          node tests/a217_gate.cjs
+          node tests/b217_gate.cjs
+          php tests/ms2_routes.php
+          php tests/pyr4_short_url.php
+          php tests/ms1_guides.php
+          php tests/ms3_guides.php
+          php tests/ms4_guides.php
+          php tests/ms5_guides.php
+          python3 tests/ms3_preferences.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.17.0-C-installer
+          run-id: 51425383713
+          github-token: ${{ github.token }}
+          path: base
+      - name: Cumulative candidate, Release Control, preview isolation and rollback
+        run: |
+          python3 tools/build-p2k-v2170-d.py base/P2K_2.17.0_C_RC_6f6f987f3ff3.zip
+          php tests/rcp1_release_zip.php dist/P2K_2.17.0_D_RC_*.zip
+          php tests/d217_install.php base/P2K_2.17.0_C_RC_6f6f987f3ff3.zip dist/P2K_2.17.0_D_RC_*.zip
+          (cd dist && sha256sum -c P2K_2170_D_SHA256SUMS.txt)
+      - name: Browser regressions, history and authentication return targets
+        run: |
+          python3 -m pip install playwright pillow
+          if ! command -v google-chrome && ! command -v chromium; then python3 -m playwright install chromium; fi
+          python3 tests/c217_my_space_browser.py
+          python3 tests/ms3_assistant_browser.py
+          python3 tests/b217_browser.py dist/P2K_2.17.0_D_RC_*.zip
+          python3 tests/c217_browser.py dist/P2K_2.17.0_D_RC_*.zip
+          python3 tests/d217_browser.py dist/P2K_2.17.0_D_RC_*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.17.0-D-installer
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.17.0-D-browser-proofs
+          path: d217-proofs/*.png
+          if-no-files-found: error
+          retention-days: 30

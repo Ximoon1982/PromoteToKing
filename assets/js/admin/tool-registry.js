@@ -66,7 +66,7 @@ if(tool.adminTool)return integratedAdminHref(tool.adminTool,tool.adminContext?{a
 if(tool.publicPage)return publicPageHref(tool.publicPage,tool.publicParams||{});
 if(tool.path)return standaloneToolHref(tool.path);
 if(tool.classic){const url=new URL(standaloneToolHref("index.html",{classic:true}));if(tool.classicAdminTab)url.searchParams.set("adminTab",tool.classicAdminTab);return url.href}
-return standaloneToolHref(config.routes?.[tool.route]||routeFallback(tool.route));
+return standaloneToolHref(tool.route === "find" ? (config.routes?.matchAssistant || config.routes?.find || routeFallback("find")) : (config.routes?.[tool.route] || routeFallback(tool.route)));
 }
 function renderTools() {
 const host = byId("adminToolGrid");

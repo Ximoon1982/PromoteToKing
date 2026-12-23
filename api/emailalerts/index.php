@@ -41,10 +41,10 @@ function adminPager(array $listing,string $name,string $label,string $anchor,arr
 function pageStart(string $title,bool $compact=false):void{
     $public=!($GLOBALS['admin']??false);
     $feedbackScript=$public?'<script defer src="/assets/js/pages/emailalerts-feedback.js?v=2.16.12-pra-g3-feedback"></script>':'';
-    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.12-pra-do"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script><script defer src="/assets/js/pages/emailalerts-delivery-options.js?v=2.16.12-pra-do"></script>'.$feedbackScript.'</head><body><main'.($compact?' class="pra-member"':'').($public?' data-pra-public="1"':'').'><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>'.h($title).' · Promote to King</title><link rel="stylesheet" href="/assets/css/emailalerts.css?v=2.16.12-pra-do"><script defer src="/assets/js/pages/emailalerts-frame.js?v=2.16.11-pra-a2"></script><script defer src="/assets/js/pages/emailalerts-delivery-options.js?v=2.16.12-pra-do"></script>'.$feedbackScript.'</head><body><main'.($compact?' class="pra-member"':'').($public?' data-pra-public="1"':'').'><header><img src="/assets/images/p2k-logo.jpg" width="56" height="56" alt=""><div><a class="brand" href="/app/">Promote to King</a><p>More than a game, more than a club.</p></div></header><h1>'.h($title).'</h1>';
 }
 function finish():never{echo '</main></body></html>';exit;}
-function notice(string $message,int $status=200):never{http_response_code($status);pageStart('Personal Recruitment Alerts');if(!($GLOBALS['admin']??false)&&($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&$status>=400)memberFeedbackText(['message'=>$message,'state'=>$status>=500?'warning':'error']);else echo '<p class="notice">'.h($message).'</p>';echo '<p><a href="/">Return to dashboard</a></p>';finish();}
+function notice(string $message,int $status=200):never{http_response_code($status);pageStart('Personal Recruitment Alerts');if(!($GLOBALS['admin']??false)&&($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&$status>=400)memberFeedbackText(['message'=>$message,'state'=>$status>=500?'warning':'error']);else echo '<p class="notice">'.h($message).'</p>';echo '<p><a href="/app/">Return to dashboard</a></p>';finish();}
 /** Public action feedback is emitted from the actual response, never inferred
  * from a click, query string or client-side storage. */
 function memberFeedback(string $action,string $message,string $state):void{
@@ -179,7 +179,7 @@ try{
                 pageStart('Recruitment Alerts — Administration');
                 echo '<p class="notice">A separate secured administrator session is required. Reconnect using your current Chess.com login.</p>';
                 echo '<p><button id="praReconnect" type="button">Reconnect administrator session</button></p><p id="praReconnectStatus" role="status"></p><script defer src="/assets/js/pages/emailalerts-reconnect.js?v=2.16.12-pra-g2"></script>';
-                echo '<p><a target="_top" href="/ui-v2.html?ui=v3&amp;view=admin&amp;adminCategory=members&amp;adminDetail=email-alerts">Return to Administration</a></p>';
+                echo '<p><a target="_top" href="/app/?view=admin&amp;adminCategory=members&amp;adminDetail=email-alerts">Return to Administration</a></p>';
                 finish();
             }
             if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
@@ -210,7 +210,7 @@ try{
         header("Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://images.chess.com https://images.chesscomfiles.com; form-action 'self'; frame-ancestors 'self'; base-uri 'none'");
         $prepared=\P2K\EmailAlerts\DigestSimulator::prepareRequest($webRoot,$preview,$post);
         pageStart('Recruitment Alerts — Administration');
-        echo '<p><a href="'.h(url()).'">Member subscription page</a> · <a href="/?ui=v3&amp;page=administration">Return to Administration</a></p><nav class="pra-tabs" aria-label="Recruitment administration">';
+        echo '<p><a href="'.h(url()).'">Member subscription page</a> · <a href="/app/?page=administration">Return to Administration</a></p><nav class="pra-tabs" aria-label="Recruitment administration">';
         foreach(praAdminTabs() as $key=>$label)if($key!=='diagnostics')echo '<a'.($key==='simulator'?' aria-current="page"':'').' href="'.h(adminUrl(['tab'=>$key,'plan_run'=>null,'campaign_select'=>null])).'">'.h($label).'</a>';
         echo '</nav><p class="pra-technical-link"><a href="'.h(adminUrl(['tab'=>'diagnostics','plan_run'=>null,'campaign_select'=>null])).'">Technical diagnostics &amp; installation</a></p>';
         \P2K\EmailAlerts\DigestSimulator::render($csrf,$adminCsrf,$preview,$prepared);
@@ -399,7 +399,7 @@ try{
         pageStart('Recruitment Alerts — Administration');
         if($tab==='critical')echo '<script defer src="/assets/js/shared/match-lineup-model.js?v=2.16.11-pra-e2-admin"></script>';
         echo '<script defer src="/assets/js/pages/emailalerts-pagination.js?v=2.16.12-pra-g32"></script>';
-        echo '<p><a href="'.h(url()).'">Member subscription page</a> · <a href="/?ui=v3&amp;page=administration">Return to Administration</a></p>';
+        echo '<p><a href="'.h(url()).'">Member subscription page</a> · <a href="/app/?page=administration">Return to Administration</a></p>';
         if($preview)echo '<p class="notice">Candidate preview: isolated read-only display. Production registry and key are not accessed.</p>';
         echo '<nav id="pra-tabs" class="pra-tabs" aria-label="Recruitment administration"'.($post&&$tab==='critical'?' data-pra-review="1"':'').'>';
         foreach($tabs as $key=>$label)if($key!=='diagnostics')echo '<a'.($tab===$key?' aria-current="page"':'').' href="'.h(adminUrl(['tab'=>$key,'plan_run'=>null,'campaign_select'=>null])).'">'.h($label).'</a>';
@@ -614,7 +614,7 @@ SHELL
     $own=(!$withdrawal&&$store)?$store->own($recordKey):null;
     $p=$own['preferences']??Registry::defaults();
     pageStart('Personal Recruitment Alerts',true);
-    echo '<p class="pra-identity">Signed in as <strong>'.h($user).'</strong> · <a href="/">Return to dashboard</a></p>';
+    echo '<p class="pra-identity">Signed in as <strong>'.h($user).'</strong> · <a href="/app/">Return to dashboard</a></p>';
     echo '<p class="pra-intro">Receive personalized recommendations for matches where your participation can make a difference. <a href="/guides/?guide=recruitment-alerts">Read the illustrated guide.</a></p>';
     if($preview)echo '<p class="notice">Candidate preview: no access to the production registry and no writes.</p>';
     $feedbackAction=$post&&is_string($_POST['action']??null)?$_POST['action']:'';

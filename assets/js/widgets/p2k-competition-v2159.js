@@ -11,7 +11,7 @@
   if(!main)return;
 
   const root=new URL('../../../',document.currentScript.src);
-  const matchAssistant='https://www.promotetoking.org/';
+  const matchAssistant='https://www.promotetoking.org/matchassistant/';
   const explicitTheme=(document.documentElement.className.match(/(?:^|\s)p2kw-theme-(auto|light|dark)(?:\s|$)/)||[])[1]||'auto';
   const preview=document.body.dataset.preview==='1';
   const modes=[

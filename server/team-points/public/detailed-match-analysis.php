@@ -50,7 +50,7 @@ if ($accessOnly) {
 header('Content-Type: text/html; charset=utf-8');
 if ($status !== 200) {
     $message = $status === 503 ? 'Administrator verification is temporarily unavailable. Please retry.' : 'Administrator access required. Sign in with an authorized Promote to King Chess.com account.';
-    echo '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Detailed match analysis</title><body style="background:#171513;color:#eee;font-family:Arial,sans-serif;padding:24px"><h1>Detailed match analysis</h1><p>' . htmlspecialchars($message, ENT_QUOTES, 'UTF-8') . '</p><p><a style="color:#ffd078" href="/FindMatch.htm">Return to Match Assistant</a></p></body></html>';
+    echo '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Detailed match analysis</title><body style="background:#171513;color:#eee;font-family:Arial,sans-serif;padding:24px"><h1>Detailed match analysis</h1><p>' . htmlspecialchars($message, ENT_QUOTES, 'UTF-8') . '</p><p><a style="color:#ffd078" href="/matchassistant/">Return to Match Assistant</a></p></body></html>';
     exit;
 }
 ?>

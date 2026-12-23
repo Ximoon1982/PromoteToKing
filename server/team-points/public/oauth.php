@@ -9,7 +9,7 @@ use P2K\TeamPoints\RuntimeTelemetry;
 try{
     $action=strtolower(trim((string)($_GET['action']??'session')));
     if($action==='session'){Http::method('GET');Http::json(OAuthSession::sessionInfo());}
-    if($action==='login'){Http::method('GET');OAuthSession::login((string)($_GET['return']??'/ui-v2.html?ui=v2'));}
+    if($action==='login'){Http::method('GET');OAuthSession::login((string)($_GET['return']??'/app/'));}
     if($action==='logout'){Http::method('POST');$body=Http::body();Http::json(OAuthSession::logout((string)($_SERVER['HTTP_X_P2K_OAUTH_CSRF']??$body['csrf']??'')));}
     if($action==='batch'){Http::method('POST');$body=Http::body();$requests=is_array($body['requests']??null)?$body['requests']:[];$concurrency=max(1,min(256,(int)($body['concurrency']??32)));$rawRate=(float)($body['rate_cps']??0);$rate=is_finite($rawRate)&&$rawRate>0?$rawRate:0.0;$traffic=strtolower(trim((string)($body['traffic_class']??'foreground')))==='background'?'background':'foreground';Http::json(OAuthSession::batch($requests,$concurrency,(string)($_SERVER['HTTP_X_P2K_OAUTH_CSRF']??$body['csrf']??''),$rate,$traffic));}
     if($action==='throughput'){Http::method('GET');Auth::requireAdmin();$minutes=max(1,min(60,(int)($_GET['minutes']??10)));Http::json(['ok'=>true,'minutes'=>$minutes,'rows'=>RuntimeTelemetry::chessApiThroughput($minutes)]);}

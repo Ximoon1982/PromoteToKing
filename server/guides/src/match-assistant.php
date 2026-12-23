@@ -21,7 +21,7 @@
 <li><strong>Eligibility:</strong> normally we show matches where the team is unlocked, your rating is within the allowed range and you are projected to make the playing lineup. You can broaden the view to inspect matches where these conditions are not met; that does not make you eligible to play them.</li>
 <li><strong>Sorting:</strong> choose recommendation score or scheduled start date.</li>
 </ul>
-<p>Changing the filters after analysis uses the results already loaded, so there is no need to run an entire scan again. In <a href="/?ui=v3&amp;page=my-space&amp;tab=preferences">My Space → My Preferences</a>, you can save the format, match category, time control, eligibility view and match time zone you usually prefer. The filters you change in the assistant itself are temporary.</p>
+<p>Changing the filters after analysis uses the results already loaded, so there is no need to run an entire scan again. In <a href="/app/?page=my-space&amp;tab=preferences">My Space → My Preferences</a>, you can save the format, match category, time control, eligibility view and match time zone you usually prefer. The filters you change in the assistant itself are temporary.</p>
 <h2 id="results" class="guide-section-title">Understand the recommendations</h2>
 <p class="guide-center"><img src="/assets/guides/illustrations/match-assistant/02-results-918e9146f2e4407a.webp" alt="Example Match Assistant results with recommendation score and eligibility details" loading="lazy" decoding="async"></p>
 <p class="guide-center"><em>Example recommendations, using sample ratings and registrations. Real results change as the lineups evolve.</em></p>

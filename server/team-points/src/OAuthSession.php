@@ -309,7 +309,7 @@ final class OAuthSession
     {
         self::start();$cfg=self::config();
         $pending=$_SESSION['oauth_pending']??null;
-        $returnTo=self::safeReturn(is_array($pending)?(string)($pending['return_to']??'/ui-v2.html?ui=v2'):'/ui-v2.html?ui=v2');
+        $returnTo=self::safeReturn(is_array($pending)?(string)($pending['return_to']??'/app/'):'/app/');
         try {
             if(isset($_GET['error']))throw new \RuntimeException('Chess.com authorization failed: '.trim((string)($_GET['error_description']??$_GET['error'])));
             if(!self::configured($cfg))throw new \RuntimeException('OAuth configuration is incomplete.');
@@ -675,7 +675,25 @@ final class OAuthSession
 
     private static function safeReturn(string $value): string
     {
-        $value=trim($value);if($value===''||!str_starts_with($value,'/')||str_starts_with($value,'//'))return '/ui-v2.html?ui=v2';$p=parse_url($value);if(!is_array($p))return '/ui-v2.html?ui=v2';$path=(string)($p['path']??'/ui-v2.html');$query=[];if(isset($p['query']))parse_str((string)$p['query'],$query);unset($query['oauth'],$query['oauth_result'],$query['simulatedOAuth']);return $path.($query?'?'.http_build_query($query,'','&',PHP_QUERY_RFC3986):'');
+        if (preg_match('/[\x00-\x1f\x7f]/', $value)) return '/app/';
+        $value=trim($value);
+        if ($value==='' || !str_starts_with($value,'/') || str_starts_with($value,'//')) return '/app/';
+        $p=parse_url($value);
+        if (!is_array($p) || isset($p['scheme']) || isset($p['host'])) return '/app/';
+        $path=(string)($p['path']??'/app/');
+        $decoded=rawurldecode($path);
+        if (str_starts_with($decoded,'//') || str_contains($decoded,chr(92)) || preg_match('/[\x00-\x1f\x7f]/',$decoded)) return '/app/';
+        $query=[];
+        if(isset($p['query']))parse_str((string)$p['query'],$query);
+        unset($query['oauth'],$query['oauth_result'],$query['simulatedOAuth']);
+        return $path.($query?'?'.http_build_query($query,'','&',PHP_QUERY_RFC3986):'').(isset($p['fragment'])?'#'.$p['fragment']:'');
     }
-    private static function withOAuthResult(string $returnTo,string $result): string{$p=parse_url($returnTo);$path=(string)($p['path']??'/ui-v2.html');$q=[];if(isset($p['query']))parse_str((string)$p['query'],$q);unset($q['oauth'],$q['simulatedOAuth']);$q['oauth_result']=$result;return $path.'?'.http_build_query($q,'','&',PHP_QUERY_RFC3986);}
+    private static function withOAuthResult(string $returnTo,string $result): string
+    {
+        $p=parse_url(self::safeReturn($returnTo));
+        $path=(string)($p['path']??'/app/');$q=[];
+        if(isset($p['query']))parse_str((string)$p['query'],$q);
+        $q['oauth_result']=$result;
+        return $path.'?'.http_build_query($q,'','&',PHP_QUERY_RFC3986).(isset($p['fragment'])?'#'.$p['fragment']:'');
+    }
 }

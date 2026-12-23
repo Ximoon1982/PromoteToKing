@@ -43,6 +43,6 @@ foreach(['/','/ui-v2.html?ui=v3&page=my-space&tab=preferences','/FindMatch.htm?v
  $q=str_contains($dest,'?')?'&':'?';
  gate($with->invoke(null,$dest,'success')===$dest.$q.'oauth_result=success',"OAuth callback lost return $dest");
 }
-foreach(['','https://example.com/','//example.com/'] as $bad)gate($safe->invoke(null,$bad)==='/ui-v2.html?ui=v2','OAuth legacy fallback changed');
+foreach(['','https://example.com/','//example.com/'] as $bad)gate($safe->invoke(null,$bad)==='/app/','OAuth canonical fallback changed');
 gate($safe->invoke(null,'/ui-v2.html?ui=v3&oauth=1&oauth_result=success&simulatedOAuth=1')==='/ui-v2.html?ui=v3','Transient auth flags retained');
 echo "PASS C public/preview paths, transport, permission boundaries, both aliases, registered callback and explicit/legacy OAuth returns\n";
