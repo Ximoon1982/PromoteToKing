@@ -1342,3 +1342,5 @@ a.my-space-card:hover{text-decoration:none}
 .my-space-guides-actions{margin:0 0 10px;text-align:right}
 .my-space-guides-frame{display:block;width:100%;height: min(78vh,900px);min-height:480px;border:0;border-radius:10px;background:transparent}
 @media(max-width:620px){.my-space-guides-frame{height:74vh;min-height:380px}}
+/* E3: once the same-origin guide has been measured, use its natural height. */
+.my-space-guides-frame.is-auto-height{min-height:0;max-height:none}

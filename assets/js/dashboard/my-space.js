@@ -5,10 +5,92 @@
   const normalize = value => ["home","alerts","preferences","recap","guides"].includes(value) ? value : "home";
   const guideNames = new Set(["concept","welcome","dashboard","match-assistant","recruitment-alerts","points-ranks","achievements","team-matches","arenas-tournaments","hall-profile"]);
   const normalizeGuide = value => guideNames.has(value) ? value : "";
+  // Measure the actual same-origin guide document, not its viewport. The
+  // guide shell has natural height, so the iframe can shrink as well as grow.
+  // Keep the existing scrollable CSS fallback for an unavailable/non-guide document.
+  function createGuideFrameSizer(frame) {
+    if (!frame) return null;
+    let doc = null, shell = null, observer = null, animation = 0;
+    const visible = () => !frame.closest("[hidden]") && frame.getBoundingClientRect().width > 0;
+    function fit() {
+      if (!shell || !visible() || frame.contentDocument !== doc) return false;
+      const height = Math.ceil(Math.max(shell.getBoundingClientRect().height, shell.scrollHeight)) + 2;
+      if (!Number.isFinite(height) || height <= 2) return false;
+      frame.classList.add("is-auto-height");
+      if (frame.style.height !== height + "px") frame.style.height = height + "px";
+      return true;
+    }
+    function schedule() {
+      if (animation) return;
+      animation = global.requestAnimationFrame(() => { animation = 0; fit(); });
+    }
+    function scrollToGuide() {
+      if (!visible() || !fit()) return;
+      let target = null;
+      try {
+        const hash = doc.location.hash;
+        if (hash) target = doc.getElementById(decodeURIComponent(hash.slice(1)));
+      } catch (_) { /* malformed fragment: retain normal guide navigation */ }
+      if (target) {
+        // Scroll the outer document too; the iframe itself has no scroll range.
+        target.scrollIntoView({block:"start",behavior:"auto"});
+      } else {
+        frame.closest("[data-my-space-panel]")?.scrollIntoView({block:"start",behavior:"auto"});
+      }
+    }
+    function disconnect() {
+      observer?.disconnect();
+      observer = null;
+      if (animation) global.cancelAnimationFrame(animation);
+      animation = 0;
+      if (doc) {
+        doc.removeEventListener("load",schedule,true);
+        doc.removeEventListener("toggle",schedule,true);
+        try { doc.defaultView?.removeEventListener("hashchange",scrollToGuide); } catch (_) { /* document has navigated */ }
+      }
+      doc = null;
+      shell = null;
+    }
+    function loaded() {
+      disconnect();
+      try {
+        const current = frame.contentDocument;
+        const url = new URL(current.location.href);
+        if (url.origin === global.location.origin && url.searchParams.get("embed") === "1" &&
+            ["/guides/","/guides","/api/guides/","/api/guides/index.php"].includes(url.pathname) &&
+            current.body?.classList.contains("guide-embedded")) {
+          const content = current.querySelector(".guide-shell");
+          if (content) {
+            doc = current;
+            shell = content;
+            if (global.ResizeObserver) {
+              observer = new global.ResizeObserver(schedule);
+              observer.observe(shell);
+            }
+            // Also covers delayed images and details toggles without relying
+            // solely on observer delivery; resize handles older browsers.
+            doc.addEventListener("load",schedule,true);
+            doc.addEventListener("toggle",schedule,true);
+            doc.defaultView.addEventListener("hashchange",scrollToGuide);
+            doc.fonts?.ready.then(schedule);
+            scrollToGuide();
+            schedule();
+            return;
+          }
+        }
+      } catch (_) { /* cross-origin/unavailable document: safe fallback */ }
+      disconnect();
+      frame.classList.remove("is-auto-height");
+      frame.style.removeProperty("height");
+    }
+    frame.addEventListener("load",loaded);
+    global.addEventListener("resize",schedule);
+    return { schedule };
+  }
   modules.mySpace = {
     normalize, normalizeGuide,
     create({state, byId, enabled, authenticated, identity, writeNavigationState}) {
-      let loadedUser = "", active = false, loadedGuide = null;
+      let loadedUser = "", active = false, loadedGuide = null, guideSizer = null;
       const preferences = modules.preferencesPanel?.create(byId);
       function render(visible) {
         const tab = byId("dashboardMySpaceTab"), page = byId("mySpacePage");
@@ -72,6 +154,7 @@
         } else if (!guidesVisible) {
           loadedGuide = null;
         }
+        if (guidesVisible) guideSizer?.schedule();
         preferences?.render(user,active && selected === "preferences");
         if (active && user && selected === "alerts" && frame && !loadedUser) {
           loadedUser = user;
@@ -95,6 +178,7 @@
         }
       }
       function bind() {
+        guideSizer ||= createGuideFrameSizer(byId("mySpaceGuidesFrame"));
         byId("mySpacePage")?.querySelectorAll("[data-my-space-subtab]").forEach(button => {
           button.addEventListener("click", () => select(button.dataset.mySpaceSubtab));
         });
