@@ -76,7 +76,7 @@
 <ul>
   <li><strong>Season Performance Awards:</strong> awarded on the basis of quarterly results (January–March, April–June, July–September and October–December). Each member can earn only one seasonal award.</li>
   <li><strong>Most Performing Players of the Year:</strong> the three leading players of the year are recognised for their performance.</li>
-  <li><strong>Monthly Top 32 tournaments:</strong> the 32 members who score the most daily Team Points during a month are invited to compete in a one-on-one knock-out tournament, with three days per move and no vacation.</li>
+  <li><strong>Monthly Top 32 tournaments:</strong> the 32 members who score the most daily Team Points during a month are invited to compete in a one-on-one knock-out tournament, with two days per move and no vacation.</li>
   <li><strong>Quarterly intra-rank tournaments:</strong> compete against fellow members from your eligible rank group and try to become its champion! The same one-on-one knock-out format applies, with three days per move and no vacation. Groups must have at least three members, with up to 250 invitations per group.</li>
 </ul>
 <p>Read more about our <a href="https://www.chess.com/announcements/view/team-members-ranking-and-performance-awards">rankings and performance awards</a> and <a href="https://www.chess.com/announcements/view/introducing-p2k-top-players-intra-ranks-tournaments">club tournaments</a>.</p>

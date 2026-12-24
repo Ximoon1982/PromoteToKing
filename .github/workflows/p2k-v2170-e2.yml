@@ -1,0 +1,48 @@
+name: P2K 2.17.0 E2 Top 32 guide qualification
+on:
+  push:
+    branches: ['release/v2.17.0']
+    paths:
+      - '.github/workflows/p2k-v2170-e2.yml'
+      - 'tools/build-p2k-v2170-e2.py'
+      - 'tests/e2217_*'
+      - 'docs/v2170-e2.md'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite,sodium,curl
+          coverage: none
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.17.0-E1-installer
+          run-id: 51617281063
+          github-token: ${{ github.token }}
+          path: base
+      - name: Guide contracts and actual cumulative release
+        run: |
+          php -l server/guides/src/concept.php
+          php -l server/guides/src/arenas-tournaments.php
+          php tests/c217_guides.php
+          php tests/ms5_guides.php
+          php tests/c217_route_contract.php
+          python3 tools/build-p2k-v2170-e2.py base/P2K_2.17.0_E1_RC_29b53c8396b2.zip
+          php tests/rcp1_release_zip.php dist/P2K_2.17.0_E2_RC_*.zip
+          php tests/e2217_install.php base/P2K_2.17.0_E1_RC_29b53c8396b2.zip dist/P2K_2.17.0_E2_RC_*.zip
+          (cd dist && sha256sum -c P2K_2170_E2_SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.17.0-E2-installer
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
