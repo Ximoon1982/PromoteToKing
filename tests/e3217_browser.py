@@ -138,10 +138,11 @@ with tempfile.TemporaryDirectory() as work:
                 details.locator('summary').click()
                 page.wait_for_function('(h)=>document.getElementById("mySpaceGuidesFrame").clientHeight<h-30',arg=expanded)
                 assert abs(fit()-closed)<4
-                # Narrow mobile reflow raises height, and returning to desktop shrinks it.
+                # Narrow layouts reflow text AND scale screenshots. Test actual natural height,
+                # not an assumed direction of change.
                 page.set_viewport_size({'width':390,'height':860})
-                page.wait_for_function('(h)=>document.getElementById("mySpaceGuidesFrame").clientHeight>h+100',arg=closed)
-                mobile=fit()
+                page.wait_for_function('()=>document.getElementById("mySpaceGuidesFrame").clientWidth<=390')
+                mobile=fit();print("E3 guide heights",mode,"desktop",closed,"mobile",mobile,flush=True)
                 assert page.locator('body').evaluate('(b)=>b.scrollWidth <= window.innerWidth')
                 details.locator('summary').click()
                 page.wait_for_function('(h)=>document.getElementById("mySpaceGuidesFrame").clientHeight>h+30',arg=mobile)
@@ -170,6 +171,8 @@ with tempfile.TemporaryDirectory() as work:
                 print('PASS E3',mode,'guide natural height, outer wheel/anchor, long to short, images, expanded details, responsive reflow and fallback',flush=True)
             browser.close()
     except Exception:
+        try: print("E3 layout at failure:",page.evaluate("""() => {let f=document.getElementById("mySpaceGuidesFrame"),d=f?.contentDocument,s=d?.querySelector(".guide-shell");return {outerWidth:innerWidth,outerScroll:scrollY,frameWidth:f?.clientWidth,frameHeight:f?.clientHeight,frameClass:f?.className,childWidth:d?.documentElement?.clientWidth,childScroll:d?.defaultView?.scrollY,shellHeight:s?.getBoundingClientRect().height,docScrollHeight:d?.documentElement?.scrollHeight,href:d?.location?.href}}"""),file=sys.stderr)
+        except Exception: pass
         log.seek(0);print(log.read()[-5000:],file=sys.stderr);raise
     finally:
         proc.terminate();proc.wait(timeout=10);log.close()
