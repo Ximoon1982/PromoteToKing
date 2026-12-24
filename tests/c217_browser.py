@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Real candidate routing / assistant engine and public/embedded guides using Chromium."""
-import json,os,shutil,socket,subprocess,sys,tempfile,time,urllib.request,zipfile
+import json,os,re,shutil,socket,subprocess,sys,tempfile,time,urllib.request,zipfile
 from pathlib import Path
 from urllib.parse import urlparse,parse_qs
 from playwright.sync_api import sync_playwright,expect
@@ -98,15 +98,25 @@ with tempfile.TemporaryDirectory() as work:
                     expect(page.locator('#p2kSearchButton')).to_have_text('Refresh matches',timeout=20000)
                     expect(page.locator('#p2kStatusText')).to_contain_text('no daily matches open')
                     assert urlparse(page.url).path=='/FindMatch.htm'
-                # Current dashboard help -> guide article in the SAME app and guide iframe.
+                # E1: no contextual guide links on the main tabs; member/guest guides stay in My Space.
                 assert page.goto(origin+'/app/').status==200
                 page.wait_for_function('document.documentElement.dataset.p2kDashboardAccess === '+('"member"' if mode=='member' else '"guest"'))
-                help_link=page.locator('a[data-member-guide="dashboard"]').filter(has_text='Dashboard guide')
-                expect(help_link).to_be_visible()
-                help_link.click()
+                expect(page.locator('.member-guide-links, .member-guide-link, [data-member-guide]')).to_have_count(0)
+                if mode=='member':
+                    for area in ('insights','hall','dashboard'):
+                        page.locator(f'[data-public-page="{area}"]').click()
+                        expect(page.locator(f'[data-public-page="{area}"]')).to_have_class(re.compile(r'is-active'))
+                        expect(page.locator('.member-guide-links, .member-guide-link, [data-member-guide]')).to_have_count(0)
+                page.locator('#dashboardMySpaceTab').click()
+                if mode=='guest':
+                    page.locator('#mySpaceGuest a[data-open-guide]').click()
+                else:
+                    page.locator('[data-my-space-subtab="guides"]').click()
                 expect(page.locator('#mySpaceGuidesFrame')).to_be_visible(timeout=15000)
-                assert urlparse(page.url).path=='/app/' and 'guide=dashboard' in page.url
+                assert urlparse(page.url).path=='/app/' and 'tab=guides' in page.url
                 frame=page.frame_locator('#mySpaceGuidesFrame')
+                expect(frame.locator('h1')).to_have_text('Guides & Resources',timeout=15000)
+                frame.locator('a[href="/guides/?guide=dashboard&embed=1"]').click()
                 expect(frame.locator('h1')).to_have_text('Your P2K Dashboard',timeout=15000)
                 frame.locator('a[href="/guides/?guide=match-assistant&embed=1"]').first.click()
                 expect(frame.locator('h1')).to_have_text('Match Assistant')

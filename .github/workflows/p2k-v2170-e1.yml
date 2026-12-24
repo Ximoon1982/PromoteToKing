@@ -1,0 +1,56 @@
+name: P2K 2.17.0 E1 guide cleanup qualification
+on:
+  push:
+    branches: ['release/v2.17.0']
+    paths:
+      - '.github/workflows/p2k-v2170-e1.yml'
+      - 'tools/build-p2k-v2170-e1.py'
+      - 'tests/e1217_*'
+      - 'docs/v2170-e1.md'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite,sodium,curl
+          coverage: none
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.17.0-E-installer
+          run-id: 51439524268
+          github-token: ${{ github.token }}
+          path: base
+      - name: Exact cumulative package and preserved legacy routing
+        run: |
+          python3 tools/generate-p2k-app-shell.py --check
+          python3 tools/generate-p2k-assistant-shell.py --check
+          php tests/c217_route_contract.php
+          php tests/d217_contract.php
+          php tests/c217_guides.php
+          php tests/ms5_guides.php
+          python3 tools/build-p2k-v2170-e1.py base/P2K_2.17.0_E_RC_500323a8460b.zip
+          php tests/rcp1_release_zip.php dist/P2K_2.17.0_E1_RC_*.zip
+          php tests/e1217_install.php base/P2K_2.17.0_E_RC_500323a8460b.zip dist/P2K_2.17.0_E1_RC_*.zip
+          (cd dist && sha256sum -c P2K_2170_E1_SHA256SUMS.txt)
+      - name: Chromium guide navigation and existing member preferences
+        run: |
+          python3 -m pip install playwright pillow
+          if ! command -v google-chrome && ! command -v chromium; then python3 -m playwright install chromium; fi
+          python3 tests/c217_my_space_browser.py
+          python3 tests/c217_browser.py dist/P2K_2.17.0_E1_RC_*.zip
+          python3 tests/b217_browser.py dist/P2K_2.17.0_E1_RC_*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.17.0-E1-installer
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
