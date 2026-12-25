@@ -1,0 +1,56 @@
+name: P2K 2.17.0 MAF5 match revalidation qualification
+on:
+  push:
+    branches: ['release/v2.17.0']
+    paths:
+      - '.github/workflows/p2k-v2170-maf5.yml'
+      - 'tools/build-p2k-v2170-maf5.py'
+      - 'tests/maf5_*'
+      - 'docs/v2170-maf5.md'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite,sodium,curl
+          coverage: none
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.17.0-E31-installer
+          run-id: 51850988319
+          github-token: ${{ github.token }}
+          path: base
+      - name: Node and PHP transport qualification
+        run: |
+          php -l server/team-points/src/OAuthSession.php
+          php tests/maf5_oauth.php
+          for f in assets/js/shared/api-{transport,request-coordinator,oauth-context}.js assets/js/shared/match-history-ui.js assets/js/pages/analyze-match.js; do node --check "$f"; done
+          node tests/maf5_local.cjs
+      - name: Cumulative release and installation qualification
+        run: |
+          php tests/c217_route_contract.php
+          python3 tools/build-p2k-v2170-maf5.py base/P2K_2.17.0_E31_RC_8632c1b224a0.zip
+          php tests/rcp1_release_zip.php dist/P2K_2.17.0_MAF5_RC_*.zip
+          php tests/maf5_install.php base/P2K_2.17.0_E31_RC_8632c1b224a0.zip dist/P2K_2.17.0_MAF5_RC_*.zip
+          (cd dist && sha256sum -c P2K_2170_MAF5_SHA256SUMS.txt)
+      - name: Chromium Open Match Analyzer behavior
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install --with-deps chromium
+          CHROMIUM="$(python3 -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')" python3 tests/maf5_browser.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.17.0-MAF5-installer
+          path: |
+            dist/P2K_2.17.0_MAF5_RC_*.zip
+            dist/P2K_2170_MAF5_SHA256SUMS.txt
+          if-no-files-found: error

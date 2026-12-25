@@ -14,6 +14,11 @@
       } = dependencies;
       const backgroundRefreshes = new Map();
 
+      function explicitRetryAllowed(error) {
+        return error.retryable && ![401,403,429].includes(Number(error.status)) &&
+          Math.max(Number(error.notBeforeMs||0)-Date.now(),Number(error.retryAfterMs||0))<=5000;
+      }
+
       async function refresh(url, cachedEntry, options) {
         const cache = window.P2K_API_CACHE || null;
         const priority = Number.isFinite(Number(options.priority)) ? Number(options.priority) : endpointPriority(url);
@@ -38,7 +43,9 @@
             },
             { priority, signal: sharedSignal || options.signal, url }
           );
-          if (options.cacheMode !== "no-store" && cache?.put) await cache.put(snapshot);
+          const keep = !options.freshMatch || snapshot.sourceCheck?.freshness === "recent";
+          if (keep && options.cacheMode !== "no-store" && cache?.put) await cache.put(snapshot);
+          if (!keep) return snapshot;
           try {
             window.dispatchEvent(new CustomEvent("p2k-api-cache-updated", {
               detail: { url, fetchedAt: snapshot.fetchedAt, transport: snapshot.transport }
@@ -152,10 +159,13 @@
           if (normalized.deferred === true) throw normalized;
           if (isTransient(normalized)) noteTransientFailure(normalized);
           const analyzer404=options.allowMatch404Fallback===true && Number(normalized.status)===404 && /^https:\/\/api\.chess\.com\/pub\/match\/\d+\/?$/.test(normalizedUrl);
-          if (cachedEntry && (isTransient(normalized)||analyzer404) && age <= Number(policy.staleIfErrorFor || policy.usableFor || 0)) {
+          // A cached body must not silently prevent the outer retry loop.
+          const fallbackNow = !options.freshMatch || options.finalAttempt || !explicitRetryAllowed(normalized);
+          if (fallbackNow && !isCancelled(normalized,options.signal) && cachedEntry && (isTransient(normalized)||analyzer404) && age <= Number(policy.staleIfErrorFor || policy.usableFor || 0)) {
             counters.staleIfErrorFallbacks += 1;
             const warning = {
-              url: normalizedUrl, category: normalized.category,
+              url: normalizedUrl, category: normalized.category, code:normalized.code,
+              status:normalized.status, transport:normalized.transport,
               fetchedAt: cachedEntry.fetchedAt, ageMs: age
             };
             recordWarning("Using cached data because the network refresh failed.", warning);
@@ -178,21 +188,21 @@
         options = { ...activity.options, acquisitionRoute: {} };
         // Scope the fresh policy to canonical single-match detail URLs only.
         options.freshMatch = options.freshMatch === true && /^https:\/\/api\.chess\.com\/pub\/match\/\d+\/?$/.test(normalizedUrl);
-        if (options.freshMatch) Object.assign(options, {cacheMode:"network-only", forcePayload:true, jsonpFallback:false, cacheProbe:null});
+        if (options.freshMatch) Object.assign(options, {cacheMode:"network-only", forcePayload:false, jsonpFallback:false, cacheProbe:null, deferMode:"return", trafficClass:"foreground"});
         const signal = options.signal || null;
-        const attempts = integer(options.attempts, defaultAttempts, 1, 6);
+        const attempts = Math.min(options.freshMatch?2:6,integer(options.attempts, defaultAttempts, 1, 6));
         let lastError = null;
         let deferrals = 0;
         try {
           for (let attempt = 1; attempt <= attempts; attempt += 1) {
             try {
-              const result = await jsonOnce(normalizedUrl, options);
+              const result = await jsonOnce(normalizedUrl, {...options,finalAttempt:attempt>=attempts});
               result.observationSource = options.observationSource;
               if (result.cacheState !== "STALE_IF_ERROR") {
                 result.observationClaimToken = options.observationClaimToken;
                 result.observationClaimKind = options.observationClaimKind;
               }
-              queueObservation(normalizedUrl, result.data, result);
+              if (!options.freshMatch || (result.cacheState!=="STALE_IF_ERROR"&&result.sourceCheck?.freshness==="recent")) queueObservation(normalizedUrl, result.data, result);
               return Object.freeze({ ...result, url: normalizedUrl, attempts: attempt, deferrals });
             } catch (error) {
               const normalized = normalizeError(error, normalizedUrl, signal);
@@ -215,7 +225,7 @@
               }
               lastError = normalized;
               recordError(normalized);
-              if (!normalized.retryable || attempt >= attempts) break;
+              if (!normalized.retryable || attempt >= attempts || (options.freshMatch&&!explicitRetryAllowed(normalized))) break;
               counters.retries += 1;
               const floor = normalized.notBeforeMs || Date.now() + (normalized.retryAfterMs || 0);
               // Jitter applies to our own backoff, never the upstream minimum.

@@ -209,7 +209,7 @@
       const previousX = localIndex === 0 ? left : (xFor(rows[localIndex - 1].point, localIndex - 1) + x) / 2;
       const nextX = localIndex === rows.length - 1 ? width - right : (x + xFor(rows[localIndex + 1].point, localIndex + 1)) / 2;
       const tooltip = [
-        point.isLive ? "Current live lineup" : formatTimestamp(point.trackedAt),
+        point.isLive ? "Latest verified API lineup" : formatTimestamp(point.trackedAt),
         `${homeName}: ${point.p2kCount} registered`,
         `${opponentName}: ${point.opponentCount} registered`,
         `Minimum required: ${point.minPlayers || 0}`,
@@ -220,7 +220,7 @@
         <circle cx="${x.toFixed(2)}" cy="${yPlayers(point.p2kCount).toFixed(2)}" r="${point.isLive ? 4.6 : 3.5}" fill="${HOME_COLOR}" stroke="${point.isLive ? "#fff" : "#171513"}" stroke-width="1.2" />
         <circle cx="${x.toFixed(2)}" cy="${yPlayers(point.opponentCount).toFixed(2)}" r="${point.isLive ? 4.6 : 3.5}" fill="${OPPONENT_COLOR}" stroke="${point.isLive ? "#fff" : "#171513"}" stroke-width="1.2" />
         <circle cx="${x.toFixed(2)}" cy="${yProbability(point.p2kWinProbability).toFixed(2)}" r="${point.isLive ? 4.2 : 3}" fill="${PROBABILITY_COLOR}" stroke="${point.isLive ? "#fff" : "#171513"}" stroke-width="1.2" />
-        <rect class="p2k-history-hit" data-p2k-history-index="${row.sourceIndex}" x="${previousX.toFixed(2)}" y="${top}" width="${Math.max(1, nextX - previousX).toFixed(2)}" height="${plotHeight}" fill="transparent" tabindex="0" role="button" aria-label="${escapeAttribute(point.isLive ? "Current live lineup" : formatTimestamp(point.trackedAt))}. Open lineup evolution."><title>${escapeAttribute(tooltip)}</title></rect>
+        <rect class="p2k-history-hit" data-p2k-history-index="${row.sourceIndex}" x="${previousX.toFixed(2)}" y="${top}" width="${Math.max(1, nextX - previousX).toFixed(2)}" height="${plotHeight}" fill="transparent" tabindex="0" role="button" aria-label="${escapeAttribute(point.isLive ? "Latest verified API lineup" : formatTimestamp(point.trackedAt))}. Open lineup evolution."><title>${escapeAttribute(tooltip)}</title></rect>
       </g>`;
     }).join("");
 
@@ -243,9 +243,9 @@
           <span><i class="p2k-chart-swatch" style="background:${OPPONENT_COLOR}"></i>${escapeHTML(opponentName)} registrations</span>
           <span><i class="p2k-chart-swatch p2k-history-minimum-swatch"></i>Minimum required</span>
           <span><i class="p2k-chart-swatch p2k-history-probability-swatch"></i>${HOME_SHORT} win probability</span>
-          ${points.some(point=>point.isLive)?'<span><i class="p2k-chart-swatch p2k-history-live-swatch"></i>Current live lineup</span>':''}
+          ${points.some(point=>point.isLive)?'<span><i class="p2k-chart-swatch p2k-history-live-swatch"></i>Latest verified API lineup</span>':''}
         </div>
-        <div class="p2k-chart-note">Real UTC timescale · ${points.some(point=>point.isLive)?"final point is the current verified lineup":"archived observations only; no verified live point"} · hover for exact values · click a point for changes.</div>
+        <div class="p2k-chart-note">Real UTC timescale · ${points.some(point=>point.isLive)?"final point is the latest verified API lineup":"archived observations only; no verified live point"} · hover for exact values · click a point for changes.</div>
         <div class="p2k-history-details-slot" aria-live="polite"></div>
       </div>`;
   }
@@ -437,11 +437,11 @@
     const panel = ensureDetailsPanel(host);
     if (openDetailsPanel && openDetailsPanel !== panel) closeDetails(openDetailsPanel);
     panel.querySelector(".p2k-history-details-title").textContent = "Lineup evolution";
-    panel.querySelector(".p2k-history-details-subtitle").textContent = `${point.isLive ? "Current live lineup" : formatTimestamp(point.trackedAt)} · Recording ${index + 1} of ${points.length}`;
+    panel.querySelector(".p2k-history-details-subtitle").textContent = `${point.isLive ? "Latest verified API lineup" : formatTimestamp(point.trackedAt)} · Recording ${index + 1} of ${points.length}`;
     const probability = 100 * Number(point.p2kWinProbability || 0);
     const previousProbability = previous ? 100 * Number(previous.p2kWinProbability || 0) : null;
     const delta = previousProbability === null ? null : probability - previousProbability;
-    const winRate = `<section class="p2k-history-winrate"><span>Modeled ${HOME_SHORT} win probability</span><strong>${probability.toFixed(1)}%</strong><small>${point.isLive ? "Current live model" : "Archived model"}${delta === null ? " · baseline" : ` · ${delta >= 0 ? "+" : ""}${delta.toFixed(1)} percentage points vs previous timeslot`}</small></section>`;
+    const winRate = `<section class="p2k-history-winrate"><span>Modeled ${HOME_SHORT} win probability</span><strong>${probability.toFixed(1)}%</strong><small>${point.isLive ? "Latest verified API model" : "Archived model"}${delta === null ? " · baseline" : ` · ${delta >= 0 ? "+" : ""}${delta.toFixed(1)} percentage points vs previous timeslot`}</small></section>`;
     panel.querySelector(".p2k-history-details-columns").innerHTML = winRate + point.teams.slice(0, 2).map((team, teamIndex) => teamPanel(team, previous?.teams?.[teamIndex], index === 0)).join("");
     panel.dataset.plainText = `${changesPlainText(point, previous, index, points.length)}\n\nModeled ${HOME_SHORT} win probability: ${probability.toFixed(1)}%${delta === null ? "" : ` (${delta >= 0 ? "+" : ""}${delta.toFixed(1)} pp vs previous)`}`;
     panel.dataset.index = String(index);
@@ -469,7 +469,7 @@
     const homeName = String(points.at(-1)?.teams?.[0]?.name || points.at(-1)?.p2kName || HOME_NAME);
     const opponentName = String(points.at(-1)?.teams?.[1]?.name || points.at(-1)?.opponentName || "Opponent");
     modal.open({
-      titleHTML: `Lineup evolution — ${escapeHTML(homeName)} vs ${escapeHTML(opponentName)}<button type="button" class="p2k-info-mark p2k-info-button" aria-expanded="false" aria-controls="p2kSharedInfoPopover" aria-label="Recruitment tracking graph information" data-p2k-info-message="The enlarged graph uses a real UTC timescale and ends with the current verified lineup when available. Hover or tap for values and select a timeslot for player changes.">i</button>`,
+      titleHTML: `Lineup evolution — ${escapeHTML(homeName)} vs ${escapeHTML(opponentName)}<button type="button" class="p2k-info-mark p2k-info-button" aria-expanded="false" aria-controls="p2kSharedInfoPopover" aria-label="Recruitment tracking graph information" data-p2k-info-message="The enlarged graph uses a real UTC timescale and ends with the latest verified API lineup when available. Hover or tap for values and select a timeslot for player changes.">i</button>`,
       bodyHTML: `<div class="p2k-match-history p2k-history-large-host"></div>`,
       trigger,
       afterRender: body => {
@@ -495,7 +495,7 @@
   function createContext(id, result) {
     return {
       id: matchId(id),
-      liveMatch: ["MISS", "REFRESH"].includes(result?.cacheState) ? result.data : null,
+      liveMatch: ["MISS", "REFRESH"].includes(result?.cacheState) && (!result.sourceCheck || result.sourceCheck.freshness==="recent") ? result.data : null,
       observedAt: Number.isFinite(Number(result?.fetchedAt)) && Number(result.fetchedAt)>0 ? new Date(Number(result.fetchedAt)).toISOString() : "",
       archivePromise: null
     };

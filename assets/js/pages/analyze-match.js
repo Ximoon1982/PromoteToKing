@@ -1903,7 +1903,7 @@
     setStatus(`Loading match ${matchId}…`, "working", 25);
 
     try {
-      const acquired = await window.P2K_API_CLIENT.jsonDetailed(matchApiUrl, { cacheMode: "network-only", freshMatch: true, forcePayload: true, attempts: REQUEST_ATTEMPTS });
+      const acquired = await window.P2K_API_CLIENT.jsonDetailed(matchApiUrl, { cacheMode: "network-only", freshMatch: true, attempts: REQUEST_ATTEMPTS });
       const initialMatch = acquired.data;
       const historyContext = window.P2K_MATCH_HISTORY_UI?.createContext?.(matchId, acquired) || null;
       let rawMatch = initialMatch;
@@ -1956,13 +1956,18 @@
       const age = check?.age != null && /^\d+$/.test(check.age) ? Number(check.age) : null;
       const originDate = Date.parse(check?.date || "");
       const originLabel = Number.isFinite(originDate) ? new Intl.DateTimeFormat("en-GB",{dateStyle:"medium",timeStyle:"long"}).format(new Date(originDate)) : null;
+      const reason = acquired.warning ? [acquired.warning.category, acquired.warning.status>0?`HTTP ${acquired.warning.status}`:null,acquired.warning.code,acquired.warning.transport].filter(Boolean).join(" · ") : "unknown reason";
+      const validators = check ? [check.etag?`ETag ${check.etag}`:null,check.lastModified?`Last-Modified ${check.lastModified}`:null].filter(Boolean).join(", ") : "";
+      const qualityNote = check?.freshness==="aged"
+        ? " Chess.com returned an aged representation. Lineups may have changed; not recorded as fresh history."
+        : check?.freshness!=="recent" ? " Upstream freshness could not be established; not recorded as fresh history." : " Upstream update time is not guaranteed.";
       const freshnessNote = cachedFallback
-        ? ` Showing previously cached match data because the live refresh failed. Last verified: ${verifiedLabel}.`
-        : ` API response received: ${checkedLabel}${check ? ` (${check.route}, HTTP ${check.status}${age !== null ? `, upstream cache age ${age}s` : ""}${originLabel ? `, upstream Date ${originLabel}` : ""})` : ""}.${age > 0 ? " Chess.com reports a cached representation; upstream update time is not guaranteed." : ""}`;
+        ? ` Showing previously cached match data because the live refresh failed (${reason}; ${acquired.attempts} attempt(s)). Last cached verification: ${verifiedLabel}.`
+        : ` API ${check?.status===304?"revalidated unchanged":"response received"}: ${checkedLabel}${check ? ` (${check.route}, HTTP ${check.status}${age !== null ? `, upstream cache age ${age}s` : ""}${originLabel ? `, upstream Date ${originLabel}` : ""}${validators?`, ${validators}`:""})` : ""}.${qualityNote}`;
       const boardText = state.startedMatchData
         ? ` ${state.startedMatchData.boards.length} boards projected from the match response; no board endpoints requested.`
         : "";
-      setStatus(`Match ${matchId} loaded.${boardText}${TGP ? " Analysis from The Golden Phoenix perspective." : missingClubText + " Select either team to change the analysis perspective."}${freshnessNote}`, cachedFallback ? "working" : "success", 100);
+      setStatus(`Match ${matchId} loaded.${boardText}${TGP ? " Analysis from The Golden Phoenix perspective." : missingClubText + " Select either team to change the analysis perspective."}${freshnessNote}`, cachedFallback || check?.freshness!=="recent" ? "working" : "success", 100);
       if (TGP) void window.P2K_TGP_TRACKING?.refresh?.(matchId, rawMatch);
       document.title = `${rawMatch?.name || `Match ${matchId}`} — Open Match Analyzer`;
     } catch (error) {

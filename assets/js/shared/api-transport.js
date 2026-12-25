@@ -112,19 +112,45 @@
         }
       }
 
+      // HTTP response age is not a match modification timestamp.
+      function matchSourceCheck(response, bearer) {
+        const h=response.headers;
+        const checkedAt=bearer ? Number(h.get("x-p2k-upstream-checked-at-ms"))||0 : Date.now();
+        const rawAge=h.get("age");
+        const age=rawAge!==null&&/^[0-9]{1,10}$/.test(rawAge)?Number(rawAge):null;
+        const date=h.get("date"), dateMs=Date.parse(date||"");
+        const dateLag=checkedAt>0&&Number.isFinite(dateMs)&&dateMs<=checkedAt+5000?Math.max(0,Math.ceil((checkedAt-dateMs)/1000)):null;
+        const futureDate=checkedAt>0&&Number.isFinite(dateMs)&&dateMs>checkedAt+5000;
+        const effectiveAge=age===null?dateLag:dateLag===null?age:Math.max(age,dateLag);
+        const freshness=effectiveAge!==null&&effectiveAge>60?"aged":age!==null&&checkedAt>0&&!futureDate?"recent":"unknown";
+        return {route:bearer?"OAuth":"public API",status:response.status,age:rawAge,date,
+          checkedAt:checkedAt||null,effectiveAge,freshness,
+          etag:h.get("etag"),lastModified:h.get("last-modified")};
+      }
+
       async function fetchSnapshot(url, cachedEntry, options) {
         const signal = options.signal || null;
         const route = options.acquisitionRoute || {};
         const timeoutMs = integer(options.timeoutMs, defaultTimeoutMs, 1_000, 120_000);
         const baseHeaders = new Headers(options.headers || { Accept: "application/json" });
         const freshMatch = options.freshMatch === true && /^https:\/\/api\.chess\.com\/pub\/match\/\d+\/?$/.test(url);
-        const forcePayload = freshMatch || options.forcePayload === true;
+        // Validators are valuable only when we have a readable cached body.
+        // Explicit revalidation may still fall back to a normal full GET.
+        if (freshMatch) {
+          try {
+            const cached=JSON.parse(cachedEntry?.body||"null");
+            if (!cached || typeof cached!=="object" || !cached.teams) cachedEntry=null;
+          } catch (_) { cachedEntry=null; }
+          baseHeaders.delete("If-None-Match");
+          baseHeaders.delete("If-Modified-Since");
+        }
+        const forcePayload = options.forcePayload === true;
         if (forcePayload) {
           baseHeaders.delete("If-None-Match");
           baseHeaders.delete("If-Modified-Since");
         }
         const conditionalHeaders = new Headers(baseHeaders);
-        const hasConditional = !forcePayload && Boolean(cachedEntry?.etag || cachedEntry?.lastModified);
+        const hasConditional = !forcePayload && !(freshMatch&&route.skipConditional) && Boolean(cachedEntry?.etag || cachedEntry?.lastModified);
         if (hasConditional && cachedEntry?.etag) conditionalHeaders.set("If-None-Match", cachedEntry.etag);
         if (hasConditional && cachedEntry?.lastModified) conditionalHeaders.set("If-Modified-Since", cachedEntry.lastModified);
 
@@ -136,7 +162,13 @@
             trafficClass: options.trafficClass === "background" ? "background" : "foreground"
           });
         } catch (conditionalError) {
-          if (freshMatch || route.bearer || isCancelled(conditionalError, signal)) throw conditionalError;
+          if (freshMatch) {
+            // A public CORS conditional failure can be retried as a plain GET,
+            // within the same two-attempt budget (never another gateway route).
+            if (!route.bearer && hasConditional && !isCancelled(conditionalError,signal)) route.skipConditional=true;
+            throw conditionalError;
+          }
+          if (route.bearer || isCancelled(conditionalError, signal)) throw conditionalError;
           if (hasConditional) {
             counters.plainFetchRetries += 1;
             try {
@@ -158,7 +190,22 @@
           }
         }
 
-        if (response.status === 304 && cachedEntry && hasConditional) return { ...cachedEntry, fetchedAt: Date.now(), transport: "conditional-cache" };
+        // The acknowledgement also applies to 304, not just payload responses.
+        if (freshMatch && route.bearer && (response.ok || response.status===304) && response.headers.get("x-p2k-fresh-match") !== "1") {
+          throw apiError("OAuth gateway did not acknowledge the match revalidation.", {
+            category:"server", code:"FRESH_MATCH_NOT_ACKNOWLEDGED", status:response.status, url, retryable:true
+          });
+        }
+        const sourceCheck=freshMatch ? matchSourceCheck(response, Boolean(route.bearer)) : null;
+        if (response.status === 304 && cachedEntry && hasConditional) {
+          if (!freshMatch) return { ...cachedEntry, fetchedAt: Date.now(), transport: "conditional-cache" };
+          // The exact body used to send the validators is the one revalidated.
+          sourceCheck.etag=sourceCheck.etag||cachedEntry.etag||null;
+          sourceCheck.lastModified=sourceCheck.lastModified||cachedEntry.lastModified||null;
+          return { ...cachedEntry, fetchedAt: Date.now(), transport:"conditional-cache", sourceCheck,
+            etag:response.headers.get("etag")||cachedEntry.etag,
+            lastModified:response.headers.get("last-modified")||cachedEntry.lastModified };
+        }
         if (!response.ok) {
           const status = Number(response.status) || 0;
           const category = categoryForStatus(status);
@@ -166,13 +213,6 @@
           throw apiError(`Unable to load ${url}: HTTP ${status}`, {
             ...category, status, url, transport: route.bearer ? "oauth-bearer" : "fetch", notBeforeMs,
             retryAfterMs: Math.max(0, notBeforeMs - Date.now())
-          });
-        }
-        // Do not label an old/mixed gateway deployment as a fresh upstream check.
-        // This is a full HTTP payload, not a claim that Chess.com itself has updated.
-        if (freshMatch && route.bearer && response.headers.get("x-p2k-fresh-match") !== "1") {
-          throw apiError("OAuth gateway did not acknowledge the fresh match request.", {
-            category:"server", code:"FRESH_MATCH_NOT_ACKNOWLEDGED", url, retryable:true
           });
         }
         const body = await response.text();
@@ -188,13 +228,7 @@
           headers: responseHeaders(response), etag: response.headers.get("etag") || "",
           lastModified: response.headers.get("last-modified") || "",
           fetchedAt: Date.now(), transport: "fetch",
-          ...(freshMatch ? {sourceCheck:{
-            route:route.bearer ? "OAuth" : "public API",
-            status:response.status,
-            age:response.headers.get("age"),
-            date:response.headers.get("date"),
-            checkedAt:route.bearer ? Number(response.headers.get("x-p2k-upstream-checked-at-ms")) || null : Date.now()
-          }} : {})
+          ...(freshMatch ? {sourceCheck} : {})
         };
       }
 

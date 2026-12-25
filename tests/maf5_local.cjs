@@ -1,0 +1,30 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
+const URL1='https://api.chess.com/pub/match/5012416';
+const window={setTimeout,clearTimeout,location:{href:'https://maf5.test/AnalyzeMatch.html',search:''},dispatchEvent(){},P2K_API_MODULES:{}};let cached=null,coalesces=0;
+window.P2K_API_CACHE={get:async()=>cached,put:async v=>{cached=v;return v},policyFor:()=>({freshFor:360000,usableFor:3600000,staleIfErrorFor:3600000}),coordinate:async(u,t)=>{coalesces++;return t()}};
+const ctx=vm.createContext({window,Response,Headers,Date,JSON,AbortController,document:{readyState:'complete',querySelector:()=>null,addEventListener(){}},URL,URLSearchParams,console,sessionStorage:{getItem:()=>null,setItem(){}},CustomEvent:class{}});
+for(const f of ['api-transport','api-request-coordinator','api-oauth-context','match-history-ui'])vm.runInContext(fs.readFileSync('assets/js/shared/'+f+'.js','utf8'),ctx);
+ctx.P2K_API_MODULES=window.P2K_API_MODULES;ctx.P2K_API_CACHE=window.P2K_API_CACHE;
+const fixture=fs.readFileSync('tests/maf5_browser.py','utf8').split("FIXTURE=r'''")[1].split("'''")[0];vm.runInContext('('+fixture+')()',ctx);
+ctx.mock=window.mock;ctx.oauth=window.oauth;ctx.P2K_API_CLIENT=window.P2K_API_CLIENT;
+(async()=>{
+ const api=window.P2K_API_CLIENT,m=window.mock,acquire=()=>api.jsonDetailed(URL1,{freshMatch:true,attempts:6});
+ await window.seed();
+ let r=await acquire();assert.equal(r.data.teams.team1.players.length,5);assert.equal(r.sourceCheck.status,200);assert.equal(m.rows.at(-1).headers['if-none-match'],'old');assert.equal(coalesces,0);
+ r=await acquire();assert.equal(r.sourceCheck.status,304);assert.equal(r.transport,'conditional-cache');assert.equal(m.rows.at(-1).headers['if-none-match'],'v5');assert.equal(r.sourceCheck.etag,'v5');
+ assert.equal(window.P2K_MATCH_HISTORY_UI.createContext('5012416',r).liveMatch,r.data);
+ m.n=7;m.failures=[503];r=await acquire();assert.equal(r.attempts,2);assert.equal(r.data.teams.team1.players.length,7);
+ const previous=cached,observations=m.observations.length;
+ m.failures=[503,503];r=await acquire();assert.equal(r.attempts,2);assert.equal(r.cacheState,'STALE_IF_ERROR');assert.equal(r.warning.status,503);assert.equal(r.warning.code,'SERVER_ERROR');assert.equal(cached,previous);assert.equal(m.observations.length,observations);
+ assert.equal(window.P2K_MATCH_HISTORY_UI.createContext('5012416',r).liveMatch,null);
+ m.n=8;m.age=956;r=await acquire();assert.equal(r.data.teams.team1.players.length,8);assert.equal(r.sourceCheck.freshness,'aged');assert.equal(cached,previous);assert.equal(m.observations.length,observations);
+ m.n=7;r=await acquire();assert.equal(r.sourceCheck.status,304);assert.equal(r.sourceCheck.freshness,'aged');assert.equal(cached,previous);
+ m.age=null;r=await acquire();assert.equal(r.sourceCheck.status,304);assert.equal(r.sourceCheck.freshness,'unknown');assert.equal(cached,previous);assert.equal(window.P2K_MATCH_HISTORY_UI.createContext('5012416',r).liveMatch,null);
+ m.age=0;m.n=8;m.ack=false;r=await acquire();assert.equal(r.warning.code,'FRESH_MATCH_NOT_ACKNOWLEDGED');assert.equal(r.attempts,2);assert.equal(cached,previous);
+ m.ack=true;m.n=9;cached=null;r=await acquire();assert.equal(r.data.teams.team1.players.length,9);assert.equal(m.rows.at(-1).headers['if-none-match'],undefined);
+ // Match Creation's ordinary network-only path still uses shared coordination.
+ r=await api.jsonDetailed(URL1,{cacheMode:'network-only'});assert.equal(r.transport,'conditional-cache');assert.equal(coalesces,1);
+ m.failures=[429];r=await acquire();assert.equal(r.attempts,1);assert.equal(r.warning.status,429);
+ window.oauth.setEnabled(false);m.n=10;m.failures=[0];r=await acquire();assert.equal(r.attempts,2);assert.equal(r.sourceCheck.route,'public API');assert.equal(m.direct[0].conditional,true);assert.equal(m.direct[1].conditional,false);assert.equal(m.direct[1].cache,'no-cache');
+ console.log('PASS MAF5 conditional 200/304, bounded retry/fallback, 429, aged and unknown responses, history, mixed gateway, cache miss, bulk and direct CORS path');
+})().catch(e=>{console.error(e);process.exit(1)});

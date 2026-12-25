@@ -401,11 +401,21 @@ final class OAuthSession
 
     private static function freshMatchHeaders(string $url,array $headers,bool $requested): array
     {
-        if(!self::isFreshMatch($url,$requested))return $headers;
-        unset($headers['if-none-match'],$headers['if-modified-since']);
-        $headers['cache-control']='no-cache, max-age=0';
-        $headers['pragma']='no-cache';
+        // MAF5: use the same validators and upstream request as Match Creation.
+        // The scoped flag requests response diagnostics only.
         return $headers;
+    }
+
+    // Explicit match observations with unestablished/aged HTTP freshness
+    // must not seed the authoritative cache at the current time.
+    private static function explicitMatchAttestationAllowed(array $row): bool
+    {
+        if(empty($row['fresh_match']))return true;
+        $h=(array)($row['headers']??[]);$checked=(int)($row['upstream_checked_at_ms']??0);
+        $age=(string)($h['age']??'');
+        if($checked<=0||preg_match('/^[0-9]{1,10}$/D',$age)!==1||(int)$age>60)return false;
+        $date=isset($h['date'])?strtotime((string)$h['date']):false;
+        return $date===false||($date*1000<=$checked+5000 && $checked-$date*1000<=60000);
     }
 
     private static function emptyBatch(string $token,float $requestedRateCps): array
@@ -658,7 +668,7 @@ final class OAuthSession
         // issuing a duplicate Chess.com request. Stale/error responses are excluded.
         try{
             $attestedGateway=new SharedChessGateway(null,\p2k_tp_config()['app']??[]);
-            foreach($results as $attested){$status=(int)($attested['status']??0);if($status<200||$status>=300)continue;$body=(string)($attested['body']??'');if($body==='')continue;$attestedGateway->ingestAttestedOAuth((string)($attested['url']??''),$status,$body,is_array($attested['headers']??null)?$attested['headers']:[],120,(int)($attested['observed_epoch']??0));}
+            foreach($results as $attested){$status=(int)($attested['status']??0);if($status<200||$status>=300||!self::explicitMatchAttestationAllowed($attested))continue;$body=(string)($attested['body']??'');if($body==='')continue;$attestedGateway->ingestAttestedOAuth((string)($attested['url']??''),$status,$body,is_array($attested['headers']??null)?$attested['headers']:[],120,(int)($attested['observed_epoch']??0));}
         }catch(\Throwable){}
         $cacheIngestMs=(microtime(true)-$cacheStarted)*1000;
         $timing=['curl_intervals_ms'=>$curlIntervals,'acquisition_ms'=>round($acquisitionMs,3),'cache_ingest_ms'=>round($cacheIngestMs,3),'reservation_call_ms'=>round($reservationCallMs,3),'reservation_attempts'=>$reservationAttempts,'reservation_misses'=>$reservationMisses,'first_launch_delay_ms'=>$launchTimes?round(($launchTimes[0]-$started)*1000,3):0,'launch_span_ms'=>count($launchTimes)>1?round((end($launchTimes)-$launchTimes[0])*1000,3):0];
