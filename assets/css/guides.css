@@ -24,3 +24,7 @@
 
 /* Embedded public catalogue only. */
 .guide-embedded .guide-shell{max-width:none;padding:12px 16px}.guide-embedded .guide-shell h1{margin:4px 0 12px}.guide-embedded .guide-index-group{margin:16px 0}
+
+/* E3.1: only the measured same-origin guide viewport loses its vertical scrollbar.
+   Standalone/external embeds and nested horizontal table scrollers keep their normal behavior. */
+html.p2k-guide-auto-height{overflow-y:hidden;scrollbar-gutter:auto}

@@ -12,10 +12,31 @@
     if (!frame) return null;
     let doc = null, shell = null, observer = null, animation = 0;
     const visible = () => !frame.closest("[hidden]") && frame.getBoundingClientRect().width > 0;
+    function resetFit() {
+      doc?.documentElement?.classList.remove("p2k-guide-auto-height");
+      frame.removeAttribute("scrolling");
+      frame.classList.remove("is-auto-height");
+      frame.style.removeProperty("height");
+    }
+    const naturalHeight = () => Math.ceil(Math.max(shell.getBoundingClientRect().height, shell.scrollHeight)) + 2;
     function fit() {
       if (!shell || !visible() || frame.contentDocument !== doc) return false;
-      const height = Math.ceil(Math.max(shell.getBoundingClientRect().height, shell.scrollHeight)) + 2;
-      if (!Number.isFinite(height) || height <= 2) return false;
+      const measured = naturalHeight();
+      if (!Number.isFinite(measured) || measured <= 2) {
+        resetFit();
+        return false;
+      }
+      // A correctly sized frame can still show a viewport scrollbar on
+      // some browsers/OS settings. Suppress it only for a measurable guide.
+      // The child rule does not affect the nested horizontal table scrollers.
+      doc.documentElement.classList.add("p2k-guide-auto-height");
+      if (frame.getAttribute("scrolling") !== "no") frame.setAttribute("scrolling","no");
+      // Removing a classic scrollbar gutter may change line wrapping.
+      const height = naturalHeight();
+      if (!Number.isFinite(height) || height <= 2) {
+        resetFit();
+        return false;
+      }
       frame.classList.add("is-auto-height");
       if (frame.style.height !== height + "px") frame.style.height = height + "px";
       return true;
@@ -48,6 +69,7 @@
         doc.removeEventListener("toggle",schedule,true);
         try { doc.defaultView?.removeEventListener("hashchange",scrollToGuide); } catch (_) { /* document has navigated */ }
       }
+      resetFit();
       doc = null;
       shell = null;
     }
@@ -80,8 +102,6 @@
         }
       } catch (_) { /* cross-origin/unavailable document: safe fallback */ }
       disconnect();
-      frame.classList.remove("is-auto-height");
-      frame.style.removeProperty("height");
     }
     frame.addEventListener("load",loaded);
     global.addEventListener("resize",schedule);
