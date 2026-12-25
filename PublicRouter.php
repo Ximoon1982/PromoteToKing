@@ -110,6 +110,17 @@ try {
     exit('P2K public routing unavailable: ' . $e->getMessage());
 }
 
+// 2.17.0-F: the selected slot, not the stable router or the physical root,
+// owns the homepage choice. Uploading F or rolling it back cannot switch an
+// older slot. Exact /index.html remains the explicit classic entry.
+if ($mode === 'slots' && $pathPart === '/' && $relative === 'index.html') {
+    $homepageMarker = rtrim($appRoot, '/\\') . '/app/default-homepage.txt';
+    if (is_file($homepageMarker) && !is_link($homepageMarker)
+        && @file_get_contents($homepageMarker, false, null, 0, 64) === "official-app-v1\n") {
+        $relative = 'app/index.html';
+    }
+}
+
 $file = rtrim($appRoot, '/\\') . '/' . $relative;
 if (is_dir($file)) {
     $candidate = rtrim($file, '/\\') . '/index.html';

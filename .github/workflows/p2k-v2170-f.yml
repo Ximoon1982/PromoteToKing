@@ -1,0 +1,73 @@
+name: P2K 2.17.0 F homepage cutover qualification
+on:
+  push:
+    branches: ['release/v2.17.0']
+    paths:
+      - '.github/workflows/p2k-v2170-f.yml'
+      - 'tests/f217_*'
+      - 'tools/build-p2k-v2170-f.py'
+      - 'docs/v2170-f.md'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite,sodium,curl
+          coverage: none
+      - name: Existing routing, OAuth, guides, MAF5 and new root gate
+        run: |
+          php -l PublicRouter.php
+          php -l PreviewRouter.php
+          php -l tests/f217_prepare_fixture.php
+          python3 tools/generate-p2k-app-shell.py --check
+          python3 tools/generate-p2k-assistant-shell.py --check
+          php tests/b217_routing.php
+          php tests/c217_route_contract.php
+          php tests/d217_contract.php
+          php tests/c217_guides.php
+          node tests/a217_gate.cjs
+          node tests/b217_gate.cjs
+          node tests/f217_gate.cjs
+          node tests/maf5_local.cjs
+          php tests/maf5_oauth.php
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.17.0-MAF5-installer
+          run-id: 51857819866
+          github-token: ${{ github.token }}
+          path: base
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.17.0-E31-installer
+          run-id: 51850988319
+          github-token: ${{ github.token }}
+          path: predecessor
+      - name: Actual cumulative installer and authenticated personal preview, promotion and rollback
+        run: |
+          python3 tools/build-p2k-v2170-f.py base/P2K_2.17.0_MAF5_RC_96ac85eccf0c.zip
+          php tests/rcp1_release_zip.php dist/P2K_2.17.0_F_RC_*.zip
+          python3 tests/f217_preview_http.py base/P2K_2.17.0_MAF5_RC_96ac85eccf0c.zip dist/P2K_2.17.0_F_RC_*.zip
+          python3 tests/f217_preview_http.py predecessor/P2K_2.17.0_E31_RC_8632c1b224a0.zip dist/P2K_2.17.0_F_RC_*.zip
+          (cd dist && sha256sum -c P2K_2170_F_SHA256SUMS.txt)
+      - name: Chromium actual promoted root guest, member, admin, mobile and legacy routing
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install --with-deps chromium
+          export CHROMIUM="$(python3 -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          python3 tests/f217_browser.py base/P2K_2.17.0_MAF5_RC_96ac85eccf0c.zip dist/P2K_2.17.0_F_RC_*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.17.0-F-installer
+          path: |
+            dist/P2K_2.17.0_F_RC_*.zip
+            dist/P2K_2170_F_SHA256SUMS.txt
+          if-no-files-found: error

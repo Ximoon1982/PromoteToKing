@@ -194,6 +194,16 @@ if ($appRoot === '' || !is_dir($appRoot)) {
     exit('Candidate preview tree is unavailable.');
 }
 
+// 2.17.0-F: only the already-authorized candidate's own release marker
+// can select the official homepage. The public slot is never consulted here.
+if ($pathPart === '/' && $relative === 'index.html') {
+    $homepageMarker = rtrim($appRoot, '/\\') . '/app/default-homepage.txt';
+    if (is_file($homepageMarker) && !is_link($homepageMarker)
+        && @file_get_contents($homepageMarker, false, null, 0, 64) === "official-app-v1\n") {
+        $relative = 'app/index.html';
+    }
+}
+
 $file = $appRoot . '/' . $relative;
 if (is_dir($file)) {
     $file = rtrim($file, '/\\') . '/index.html';

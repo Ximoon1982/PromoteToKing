@@ -5,6 +5,18 @@
   const official = document.documentElement?.dataset?.p2kAppEntry === "official";
   let selected = String(params.get("ui") || "").trim().toLowerCase();
   if (official) {
+    // Before F, the root supported classic tab bookmarks in the URL fragment.
+    // The server cannot see the fragment, so preserve those explicit bookmarks
+    // here, without redirecting ordinary root entry or official /app/ links.
+    const classicTab = ["find","upcoming","creation","open","recruit","challenges","teamPoints"].includes(window.location.hash.slice(1).trim());
+    if (window.location.pathname === "/" && !selected &&
+        (params.has("adminTab") || (classicTab && !params.has("page") && !params.has("view")))) {
+      const legacy = new URL("/index.html", window.location.href);
+      legacy.search = window.location.search;
+      legacy.hash = window.location.hash;
+      window.location.replace(legacy.href);
+      return;
+    }
     // The application entry point is independent of the legacy UI-selection URL.
     // Explicit alternative-interface links and the historical widget bookmark remain supported.
     if (params.get("adminDetail") === "widgets-v3") selected = "v4";
