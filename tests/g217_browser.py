@@ -5,6 +5,13 @@ from pathlib import Path
 from urllib.parse import urlparse,parse_qs
 from playwright.sync_api import sync_playwright,expect
 ROOT=Path(__file__).resolve().parents[1]
+def wait_traffic(page,path):
+    # Playwright's string wait_for_function retries with eval, which the
+    # actual production CSP forbids. Evaluate an explicit function via CDP.
+    for _ in range(100):
+        if page.evaluate('() => window.P2K_TRAFFIC_VIEW')==path:return
+        page.wait_for_timeout(100)
+    raise AssertionError((path,page.evaluate('() => ({view:window.P2K_TRAFFIC_VIEW,frame:document.getElementById("mySpaceGuidesFrame")?.contentDocument?.body?.outerHTML?.slice(0,200),src:document.getElementById("mySpaceGuidesFrame")?.src})')))
 def write(path,data):path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(data)
 with tempfile.TemporaryDirectory() as work:
     app=Path(work)/'site';app.mkdir()
@@ -110,12 +117,14 @@ with tempfile.TemporaryDirectory() as work:
                     assert 'page=insights' in page.url and 'insights=matches' in page.url
                     page.locator('[data-public-page="dashboard"]').click()
                     if mode=='member':
-                        page.wait_for_function('window.P2K_TRAFFIC_VIEW === "/app/dashboard/daily"')
+                        wait_traffic(page,'/app/dashboard/daily')
                         page.locator('#dashboardMySpaceTab').click()
                         page.locator('[data-my-space-subtab="guides"]').click()
-                        page.wait_for_function('window.P2K_TRAFFIC_VIEW === "/guides/"')
+                        expect(page.frame_locator('#mySpaceGuidesFrame').locator('h1')).to_have_text('Guides & Resources')
+                        wait_traffic(page,'/guides/')
                         page.frame_locator('#mySpaceGuidesFrame').locator('a[href*="guide=concept"]').click()
-                        page.wait_for_function('window.P2K_TRAFFIC_VIEW === "/guides/concept"')
+                        expect(page.frame_locator('#mySpaceGuidesFrame').locator('h1')).to_have_text('The Promote to King Concept')
+                        wait_traffic(page,'/guides/concept')
                         page.wait_for_timeout(500)
                         views=[r["path"] for r in traffic if r["event"]=="pageview"]
                         assert views.count('/guides/')==1 and views.count('/guides/concept')==1,views

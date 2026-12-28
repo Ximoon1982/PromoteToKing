@@ -165,6 +165,7 @@
           replacement.removeAttribute("style");
           frame.replaceWith(replacement);
           frame = replacement;
+          frame.addEventListener("load",frameTrafficLoaded);
           loadedUser = "";
           alertsTrafficPath=null;
         }
@@ -219,7 +220,8 @@
         }
       }
       function bind() {
-        document.addEventListener("load",frameTrafficLoaded,true);
+        byId("mySpaceGuidesFrame")?.addEventListener("load",frameTrafficLoaded);
+        byId("mySpaceAlertsFrame")?.addEventListener("load",frameTrafficLoaded);
         guideSizer ||= createGuideFrameSizer(byId("mySpaceGuidesFrame"));
         byId("mySpacePage")?.querySelectorAll("[data-my-space-subtab]").forEach(button => {
           button.addEventListener("click", () => select(button.dataset.mySpaceSubtab));
