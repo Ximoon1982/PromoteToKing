@@ -101,8 +101,10 @@ function renderTraffic(d) {
       ["/matchassistant","/matchassistant/","/matchassistant/index.html","/FindMatch.htm"].includes(r.name)?"/matchassistant/":r.name;
     pageSurfaces.set(key,(pageSurfaces.get(key)||0)+Number(r.count||0));
   }
+  const surfaceLabels={"/app/":"Dashboard (all interfaces)","/matchassistant/":"Match Assistant","/guides/":"Guides & Resources","/emailalerts/":"Recruitment Alerts","/trophies/":"Trophy Gallery","/recap2026/":"Year in Review 2026","/":"Historical homepage (unclassified)"};
+  const trafficRows=rows=>(rows||[]).map(r=>`<tr><td>${esc(r.name)}</td><td>${num(r.count)}</td></tr>`);
   for(const [name,views] of pageSurfaces)surfaces.push({
-    name:name==="/app/"?"Dashboard (all interfaces)":name==="/matchassistant/"?"Match Assistant":name,
+    name:surfaceLabels[name]||name,
     kind:"P2K website",views,
     activity:name==="/matchassistant/"?num(mas.analyses||0)+" analyses":"—",
     note:name==="/matchassistant/"?"Includes legacy assistant; analyses can originate elsewhere.":name==="/app/"?"Includes legacy dashboard URLs.":""
@@ -136,6 +138,10 @@ function renderTraffic(d) {
     '<article class="ci-card"><h3>Activity by surface</h3>'+
       '<p>Competition records anonymous views and tab selections; Club Operations records analysis searches, displays and full-Analyzer clicks. These are activity counts, not verified visitor identities. Dashboard and Match Assistant aliases are grouped; the classic root and index remain separate because historical queries were not recorded.</p>'+
       table(["Surface","Type","Views","Engagement","Additional activity"],surfaceRows)+
+      '<h3>Guide readership</h3><p>Includes catalogue and individual articles, both standalone and embedded.</p>'+
+      table(["Guide","Views"],trafficRows(d.guide_pages))+
+      '<h3>Website sections</h3><p>Logical navigation counts begin with increment G. Older homepage counts are not reassigned. These are aggregate section labels, not additional page views.</p>'+
+      table(["Section","Views"],trafficRows(d.dashboard_pages))+
     '</article>'+
     '<article class="ci-card"><h3>Searched usernames and completed analyses</h3>'+
       '<p>These are search TARGETS, not authenticated visitor identities. Assistant analyses span '+num(ma.range?.days||0)+

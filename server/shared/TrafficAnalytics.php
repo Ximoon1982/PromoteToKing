@@ -118,6 +118,7 @@ final class TrafficAnalytics
                 $session['active']=true;
                 if ($viewId !== '') {
                     $session['open_views'][$viewId]=$path;
+                    $session['current_view_id']=$viewId;
                     if (count($session['open_views'])>80) $session['open_views']=array_slice($session['open_views'],-80,null,true);
                 }
             }
@@ -154,7 +155,7 @@ final class TrafficAnalytics
                     unset($session['open_views'][$viewId]);
                     $agg['page_leaves'][$departed]=(int)($agg['page_leaves'][$departed]??0)+1;
                 }
-                $session['active']=false;
+                if ($viewId==='' || !isset($session['current_view_id']) || $session['current_view_id']===$viewId) $session['active']=false;
             } elseif ($kind === 'visibility') {
                 $session['active']=false;
             } elseif ($kind === 'resume') {
@@ -207,7 +208,7 @@ final class TrafficAnalytics
         $totals['views_per_session']=$totals['sessions']?round(($totals['pageviews']+$totals['widget_views'])/$totals['sessions'],2):0;
         $totals['average_duration_seconds']=$totals['sessions']?round($totals['duration_total_seconds']/$totals['sessions']):0;
         $totals['median_duration_seconds']=self::approxMedian($hist);
-        return ['days'=>$days,'summary'=>$totals,'trend'=>$rows,'top_pages'=>self::top($pages,50),'surface_pages'=>self::top(self::surfacePages($pages),50),'entry_pages'=>self::top($entries,30),'exit_pages'=>self::top($exits,30),'countries'=>self::top($countries,50),'referrers'=>self::top($referrers,50),'transitions'=>self::top($transitions,50),'duration_histogram'=>$hist,'widgets'=>self::top($widgets,50),
+        return ['days'=>$days,'summary'=>$totals,'trend'=>$rows,'top_pages'=>self::top($pages,50),'surface_pages'=>self::top(self::surfacePages($pages),50),'guide_pages'=>self::top(array_filter($pages,static fn($p)=>str_starts_with($p,'/guides/'),ARRAY_FILTER_USE_KEY),50),'dashboard_pages'=>self::top(array_filter($pages,static fn($p)=>str_starts_with($p,'/app/')&&$p!=='/app/',ARRAY_FILTER_USE_KEY),50),'entry_pages'=>self::top($entries,30),'exit_pages'=>self::top($exits,30),'countries'=>self::top($countries,50),'referrers'=>self::top($referrers,50),'transitions'=>self::top($transitions,50),'duration_histogram'=>$hist,'widgets'=>self::top($widgets,50),
             'widget_tabs'=>self::top($widgetTabs,50),'widget_actions'=>self::top($widgetActions,50),
             'page_leaves'=>self::top($pageLeaves,50),'privacy'=>['mode'=>'first-party cookieless','persistent_client_identifier'=>false,'raw_ip_persisted'=>false,'query_strings_persisted'=>false,'full_external_referrers_persisted'=>false,'pseudonym_retention_hours'=>24,'session_idle_minutes'=>30,
             'visit_stitching'=>'ephemeral per-tab sessionStorage token where supported; legacy IP-only fallback',
@@ -259,7 +260,15 @@ final class TrafficAnalytics
     }
     private static function normalizePath(string $value): string
     {
-        $parts=@parse_url($value);$path=is_array($parts)?(string)($parts['path']??'/'):$value;$path='/'.ltrim($path,'/');$path=preg_replace('~/+~','/',$path)?:'/';return substr($path,0,self::MAX_PATH_LENGTH);
+        $parts=@parse_url($value);$path=is_array($parts)?(string)($parts['path']??'/'):$value;$path='/'.ltrim($path,'/');$path=preg_replace('~/+~','/',$path)?:'/';
+        if(preg_match('~^/(?:recap2026|assets/recap)(?:/|$)~i',$path))return '/recap2026/';
+        if(preg_match('~^/(?:emailalerts|api/emailalerts)(?:/|$)~i',$path))return '/emailalerts/';
+        if(preg_match('~^/trophies(?:/|$)~i',$path))return '/trophies/';
+        if(preg_match('~^/guides/(concept|welcome|dashboard|match-assistant|recruitment-alerts|points-ranks|achievements|team-matches|arenas-tournaments|hall-profile)$~D',$path))return $path;
+        if(preg_match('~^/(?:guides|api/guides)(?:/|$)~i',$path))return '/guides/';
+        if(preg_match('~^/app/(?:dashboard/(?:guest|daily|live)|hall/(?:achievements|daily|live|tournaments)|insights/(?:team|members|matches|arenas|opponents)|my-space/(?:home|preferences)|administration)$~D',$path))return $path;
+        if(preg_match('~^/app(?:/|$)~i',$path))return '/app/';
+        return substr($path,0,self::MAX_PATH_LENGTH);
     }
     private static function normalizeReferrer(string $value,string $host): array
     {
@@ -286,11 +295,11 @@ final class TrafficAnalytics
     {
         $grouped=[];
         foreach($pages as $path=>$count){
-            $surface=match($path){
+            $surface=str_starts_with($path,'/guides/')?'/guides/':(str_starts_with($path,'/app/')?'/app/':match($path){
                 '/app','/app/','/app/index.html','/ui-v2.html'=>'/app/',
                 '/matchassistant','/matchassistant/','/matchassistant/index.html','/FindMatch.htm'=>'/matchassistant/',
                 default=>$path
-            };
+            });
             $grouped[$surface]=($grouped[$surface]??0)+(int)$count;
         }
         return $grouped;

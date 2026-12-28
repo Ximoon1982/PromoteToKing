@@ -1,5 +1,6 @@
 (() => {
 "use strict";
+window.P2K_TRAFFIC_DASHBOARD=true;
 const config = window.P2K_SITE_CONFIG || {};
 const clubSlug = config.clubSlug || "promote-to-king";
 const clubURL = config.clubUrl || `https://www.chess.com/club/${encodeURIComponent(clubSlug)}`;
@@ -400,6 +401,7 @@ else url.searchParams.delete(key);
 }
 }
 function writeNavigationState({ replace = false } = {}) {
+reportDashboardView();
 // An unauthenticated deep link still displays only the guest surface. Keep
 // its exact entry/query until login (or deliberate navigation), rather than
 // silently returning an intending member to the dashboard after OAuth.
@@ -472,7 +474,18 @@ button.tabIndex = active ? 0 : -1;
 });
 document.querySelectorAll("[data-hall-panel]").forEach(panel => { panel.hidden = panel.dataset.hallPanel !== state.hallSubtab; });
 }
-const mySpace = window.P2K_DASHBOARD_MODULES.mySpace.create({state, byId, enabled:mySpaceEnabled, authenticated:dashboardAuthenticated, identity:()=>window.P2K_AUTH?.getSession?.()?.username || "", writeNavigationState});
+const mySpace = window.P2K_DASHBOARD_MODULES.mySpace.create({state, byId, enabled:mySpaceEnabled, authenticated:dashboardAuthenticated, identity:()=>window.P2K_AUTH?.getSession?.()?.username || "", writeNavigationState, onTrafficView:reportDashboardView});
+function reportDashboardView() {
+  const visible=id=>{const panel=byId(id);return panel&&!panel.hidden;};
+  let path=null;
+  if (visible("adminDashboardHost") || visible("administrationPage")) path="/app/administration";
+  else if (visible("hallOfFamePage")) path="/app/hall/"+state.hallSubtab;
+  else if (visible("teamInsightsPage")) path="/app/insights/"+state.insightsSubtab;
+  else if (visible("mySpacePage")) path=mySpace.trafficPath();
+  else if (visible("publicDashboardPanel")) path=state.assistantOpen&&dashboardAuthenticated()?"/matchassistant/":"/app/dashboard/"+(dashboardAuthenticated()?state.personalMode:"guest");
+  window.P2K_TRAFFIC_VIEW=path;
+  window.P2K_TRAFFIC_ANALYTICS?.navigate?.(path);
+}
 function renderView() {
 const authenticated=dashboardAuthenticated();
 document.documentElement.dataset.p2kDashboardAccess=authenticated?"member":"guest";
@@ -526,6 +539,7 @@ const active = !showAdmin && button.dataset.publicPage === state.publicPage;
 button.classList.toggle("is-active", active);
 if (active) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
 });
+reportDashboardView();
 }
 function showPublicPage(page, { member = "", reset = false, hallSubtab = "", insightsSubtab = "", updateHistory = true, replaceHistory = false } = {}) {
 state.view = "public";

@@ -109,8 +109,26 @@
   }
   modules.mySpace = {
     normalize, normalizeGuide,
-    create({state, byId, enabled, authenticated, identity, writeNavigationState}) {
+    create({state, byId, enabled, authenticated, identity, writeNavigationState, onTrafficView}) {
       let loadedUser = "", active = false, loadedGuide = null, guideSizer = null;
+      let guideTrafficPath=null, alertsTrafficPath=null;
+      function frameTrafficLoaded(event) {
+        const frame=event.target;
+        if (!frame || !["mySpaceGuidesFrame","mySpaceAlertsFrame"].includes(frame.id)) return;
+        let path=null;
+        try { path=frame.contentDocument?.body?.dataset.p2kTrafficPage || null; } catch (_) {}
+        if (frame.id==="mySpaceGuidesFrame") {
+          guideTrafficPath=path==="/guides/" || (path?.startsWith("/guides/") && guideNames.has(path.slice(8))) ? path : null;
+        } else alertsTrafficPath=path==="/emailalerts/"?path:null;
+        onTrafficView?.();
+      }
+      function trafficPath() {
+        if (!active) return null;
+        if (state.mySpaceSubtab==="guides") return guideTrafficPath;
+        if (!authenticated()) return "/app/my-space/home";
+        if (state.mySpaceSubtab==="alerts") return alertsTrafficPath;
+        return state.mySpaceSubtab==="preferences"?"/app/my-space/preferences":"/app/my-space/home";
+      }
       const preferences = modules.preferencesPanel?.create(byId);
       function render(visible) {
         const tab = byId("dashboardMySpaceTab"), page = byId("mySpacePage");
@@ -148,6 +166,7 @@
           frame.replaceWith(replacement);
           frame = replacement;
           loadedUser = "";
+          alertsTrafficPath=null;
         }
         const selected = normalize(state.mySpaceSubtab);
         state.mySpaceSubtab = selected;
@@ -161,6 +180,7 @@
         const guideFrame = byId("mySpaceGuidesFrame");
         const guide = normalizeGuide(state.mySpaceGuide);
         if (guidesVisible && guideFrame && loadedGuide !== guide) {
+          guideTrafficPath=null;
           const url = new URL("/guides/", global.location.href);
           if (guide) url.searchParams.set("guide",guide);
           url.searchParams.set("embed","1");
@@ -173,6 +193,7 @@
           loadedGuide = guide;
         } else if (!guidesVisible) {
           loadedGuide = null;
+          guideTrafficPath=null;
         }
         if (guidesVisible) guideSizer?.schedule();
         preferences?.render(user,active && selected === "preferences");
@@ -198,13 +219,14 @@
         }
       }
       function bind() {
+        document.addEventListener("load",frameTrafficLoaded,true);
         guideSizer ||= createGuideFrameSizer(byId("mySpaceGuidesFrame"));
         byId("mySpacePage")?.querySelectorAll("[data-my-space-subtab]").forEach(button => {
           button.addEventListener("click", () => select(button.dataset.mySpaceSubtab));
         });
         byId("mySpaceSignIn")?.addEventListener("click", () => global.P2K_AUTH?.login?.());
       }
-      return { render, select, bind };
+      return { render, select, bind, trafficPath };
     }
   };
 })(window);

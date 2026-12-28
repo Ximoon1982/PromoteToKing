@@ -51,8 +51,9 @@ $h = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBST
   <title><?= $h($title) ?> · Promote to King</title>
   <link rel="icon" href="/assets/images/p2k-logo.jpg">
   <link rel="stylesheet" href="/assets/css/guides.css?v=2.16.12-ms5">
+<script defer data-p2k-traffic-analytics="1" src="/assets/js/shared/traffic-analytics.js?v=p2k-2.17.0-g-1"></script>
 </head>
-<body<?= $embedded ? ' class="guide-embedded"' : '' ?>>
+<body data-p2k-traffic-page="/guides/<?= $h($requested) ?>"<?= $embedded ? ' class="guide-embedded"' : '' ?>>
 <main class="guide-shell">
   <?php if (!$embedded): ?>
   <header class="guide-header">

@@ -16,6 +16,17 @@
           new URL(location.href).searchParams.get("dashboardRecommendations")==="1") return;
     } catch (_) { /* Cross-origin frames retain existing tracking policy. */ }
   }
+  if (!embedded && window.parent !== window) {
+    try {
+      const frame=window.frameElement;
+      if (window.parent.P2K_TRAFFIC_DASHBOARD && frame &&
+          (["mySpaceGuidesFrame","mySpaceAlertsFrame"].includes(frame.id) ||
+           frame.classList.contains("dashboard-integrated-frame") ||
+           frame.classList.contains("dashboard-assistant-frame"))) return;
+    } catch (_) { /* A standalone external embed records its own view. */ }
+  }
+  if (!embedded && document.body?.dataset.p2kTrafficPage === "/recap2026/" &&
+      new URL(location.href).searchParams.get("preview") === "1") return;
   const cfg = window.P2K_SITE_CONFIG || {};
   const featureDisabled = cfg.features?.trafficAnalytics === false;
   const gpc = navigator.globalPrivacyControl === true;
@@ -23,7 +34,7 @@
   const suppressedBy = featureDisabled ? "feature_disabled" : gpc ? "gpc" : dnt ? "dnt" : null;
   const endpoint = embedded
     ? new URL("../../../api/traffic/", script.src).href
-    : new URL(cfg.serverStorage?.trafficAnalyticsEndpoint || "api/traffic/", window.P2K_APP_ENTRY?.siteBase || window.P2K_ASSISTANT_ENTRY?.siteBase || location.href).href;
+    : new URL(cfg.serverStorage?.trafficAnalyticsEndpoint || "api/traffic/", window.P2K_APP_ENTRY?.siteBase || window.P2K_ASSISTANT_ENTRY?.siteBase || new URL("../../../", script.src).href).href;
   const eligible = !suppressedBy;
   const randomKey = () => {
     if (!window.crypto?.getRandomValues) return "";
@@ -44,11 +55,15 @@
     try { return new URL(value || location.href, location.href).pathname.replace(/\/{2,}/g, "/").slice(0, 180) || "/"; }
     catch { return "/"; }
   };
+  let currentPath = null;
+  let previousPath = null;
   const send = (event, options = {}) => {
     if (!eligible) return;
     const body = JSON.stringify({
-      event, path: cleanPath(options.path || location.href),
-      referrer: document.referrer || "", visit_key: tabKey, view_id: pageKey,
+      event, path: cleanPath(options.path || currentPath || location.href),
+      referrer: previousPath ? new URL(previousPath, location.origin).href : (() => {
+        try { const r=new URL(document.referrer); return r.origin+"/"; } catch (_) { return ""; }
+      })(), visit_key: tabKey, view_id: pageKey,
       widget: options.widget || "", action: options.action || ""
     });
     try {
@@ -62,9 +77,22 @@
   };
   let closed = false;
   const pageview = path => {
+    currentPath = cleanPath(path || document.body?.dataset.p2kTrafficPage || location.href);
     closed = false;
     pageKey = randomKey();
-    send("pageview", {path});
+    send("pageview", {path:currentPath});
+  };
+  const navigate = path => {
+    if (!eligible || embedded) return;
+    const next = path ? cleanPath(path) : null;
+    if (next === currentPath) return;
+    if (currentPath && !closed) {
+      send("pagehide", {path:currentPath});
+      previousPath = currentPath;
+    }
+    currentPath = null;
+    closed = true;
+    if (next) pageview(next);
   };
   const widget = embedded ? String(document.body?.dataset.widget || "showcase").toLowerCase() : "";
   const competitionChild = embedded && new URL(location.href).searchParams.get("via") === "competition";
@@ -84,7 +112,7 @@
     mode:"first-party cookieless; ephemeral per-tab visits"
   });
   window.P2K_TRAFFIC_ANALYTICS = Object.freeze({
-    pageview, widgetTab, widgetAction, privacyOptOut:gpc || dnt,
+    pageview, navigate, widgetTab, widgetAction, privacyOptOut:gpc || dnt,
     suppressionReason:suppressedBy, diagnostics, mode:"first-party-cookieless"
   });
   if (!eligible) return;
@@ -92,16 +120,18 @@
     if (embedded) {
       // The Competition parent records tab views; do not double-count child frames.
       if (!competitionChild) send("widgetview", {widget});
-    } else pageview();
+    } else if (window.P2K_TRAFFIC_DASHBOARD) navigate(window.P2K_TRAFFIC_VIEW || null);
+    else pageview();
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, {once:true});
   else start();
   window.addEventListener("pagehide", () => {
-    if (closed) return;
+    if (closed || (!embedded && !currentPath)) return;
     closed = true;
     send("pagehide", {widget});
   });
   document.addEventListener("visibilitychange", () => {
+    if (closed || (!embedded && !currentPath)) return;
     if (document.visibilityState === "hidden") send("visibility", {widget});
     else if (document.visibilityState === "visible") send("resume", {widget});
   });
@@ -109,7 +139,7 @@
     if (e.persisted) {
       closed = false;
       pageKey = randomKey();
-      if (!embedded) send("pageview"); else if (!competitionChild) send("widgetview", {widget});
+      if (!embedded && currentPath) send("pageview"); else if (embedded && !competitionChild) send("widgetview", {widget});
     }
   });
 })();

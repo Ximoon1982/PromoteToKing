@@ -37,7 +37,7 @@
 <p class="guide-back"><a href="#contents">Back to the contents ↑</a></p>
 <p><a id="signin" name="signin"></a></p>
 <h2 class="guide-section-title">02. Sign in with Chess.com</h2>
-<p>First, open <a href="/emailalerts/"><strong></strong></a><strong><a href="/emailalerts/">www.promotetoking.org/emailalerts/</a></strong> on your computer or phone. You will also find links to this page in the recruitment emails.</p>
+<p>First, open <strong><a href="/emailalerts/">www.promotetoking.org/emailalerts/</a></strong> on your computer or phone. You will also find links to this page in the recruitment emails.</p>
 <p class="guide-center"><img src="/assets/guides/illustrations/recruitment-alerts/01-sign-in-aaf122a34e7f842c.webp" alt="P2K sign-in page for a logged-out user" width="1470" height="407" loading="lazy" decoding="async"></p>
 <p class="guide-center"><em>The recruitment alerts page when you are not signed in.</em></p>
 <p>Click <strong>Sign in with Chess.com</strong>. You are redirected to Chess.com, where you use your usual account. If you are already connected there, you may not need to enter your credentials again. Follow the Chess.com instructions and authorise the connection if requested.</p>

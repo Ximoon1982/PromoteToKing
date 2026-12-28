@@ -17,7 +17,7 @@
 <h2 id="showcase" class="guide-section-title">What's happening in the club?</h2>
 <ul>
 <li><strong>Arenas:</strong> upcoming, registration and running live events, with the time control, start time and duration. Select an event to join on Chess.com.</li>
-<li><strong>Trophy Spotlight:</strong> a gallery of trophies earned by the team. Browse the trophies with the arrows and discover the title and award date.</li>
+<li><strong><a href="/trophies/">Trophy Spotlight</a>:</strong> a gallery of trophies earned by the team. Browse the trophies with the arrows and discover the title and award date.</li>
 <li><strong>Club Progress:</strong> follow the club's collective points progression. These are club points, not your personal Team Points. See how far we have come as a team!</li>
 <li><strong>Hall of Fame:</strong> quick access to the club's Daily and Live leaders. Change the period, look for a player, expand a leaderboard or switch to tournament results.</li>
 </ul>
