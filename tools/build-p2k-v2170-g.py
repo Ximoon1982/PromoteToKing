@@ -14,7 +14,8 @@ OVERLAY=(
  'assets/js/site-config.js','assets/recap/index.html','server/shared/TrafficAnalytics.php',
  'server/guides/src/concept.php','server/guides/src/dashboard.php','server/guides/src/welcome.php',
  'server/guides/src/team-matches.php','server/guides/src/recruitment-alerts.php',
- 'trophies/index.html','ui-v2.html','app/index.html','index.html','FindMatch.htm','matchassistant/index.html')
+ 'trophies/index.html')
+SHELLS=('ui-v2.html','app/index.html','index.html','FindMatch.htm','matchassistant/index.html')
 
 MARKER='app/default-homepage.txt'
 def verify(base,candidate):
@@ -45,6 +46,15 @@ def main():
     assert (ROOT/'VERSION').read_text().strip()=='2.17.0'
     payload,recovery=manifests.values()
     assert MARKER in payload and files['payload/'+MARKER]==b'official-app-v1\n'
+    # F's packaged shells already carry the full runtime identity on all scripts.
+    # G's tracked shell edits are only development cache query bumps; retain the
+    # F packaged shells and advance their existing complete stamp atomically.
+    import re
+    def unstamped_shell(data):
+        return re.sub(rb'(assets/js/(?:site-config\.js|dashboard/my-space\.js|pages/dashboard-v2\.js)\?v=)[^"]+',rb'\g<1>VERSION',data)
+    for p in SHELLS:
+        previous=subprocess.check_output(['git','show',BASE+':'+p],cwd=ROOT)
+        assert unstamped_shell(previous)==unstamped_shell((ROOT/p).read_bytes()),p
     for p in OVERLAY:
         files['payload/'+p]=(ROOT/p).read_bytes()
         payload.add(p)
