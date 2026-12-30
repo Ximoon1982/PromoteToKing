@@ -1,0 +1,81 @@
+name: P2K 2.17.0 H1 registration cache and completion qualification
+on:
+  push:
+    branches: ['release/v2.17.0']
+    paths:
+      - '.github/workflows/p2k-v2170-h1.yml'
+      - 'tests/h1217_*'
+      - 'tools/build-p2k-v2170-h1.py'
+      - 'docs/v2170-h1.md'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite,sodium,curl
+          coverage: none
+      - name: Existing routing, OAuth, traffic and registration regression
+        run: |
+          php -l PublicRouter.php
+          php -l PreviewRouter.php
+          python3 tools/generate-p2k-app-shell.py --check
+          python3 tools/generate-p2k-assistant-shell.py --check
+          php tests/b217_routing.php
+          php tests/c217_route_contract.php
+          php tests/d217_contract.php
+          php tests/c217_guides.php
+          node tests/a217_gate.cjs
+          node tests/b217_gate.cjs
+          node tests/f217_gate.cjs
+          node tests/maf5_local.cjs
+          php tests/maf5_oauth.php
+          php -l api/emailalerts/index.php
+          php tests/g217_traffic.php
+          node tests/g217_traffic.cjs
+          node --check assets/js/pages/match-creation-analyzer.js
+          node tests/registration_forecast_v2165.cjs
+          node tests/h217_registration.cjs
+          node tests/h1217_creation.cjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.17.0-H-installer
+          run-id: 52850586555
+          github-token: ${{ github.token }}
+          path: hbase
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.17.0-G-installer
+          run-id: 52267999540
+          github-token: ${{ github.token }}
+          path: gbase
+      - name: Actual cumulative installer and signed preview
+        run: |
+          (cd hbase && sha256sum -c P2K_2170_H_SHA256SUMS.txt)
+          python3 tools/build-p2k-v2170-h1.py hbase/P2K_2.17.0_H_RC_e7ebb22b2234.zip
+          php tests/rcp1_release_zip.php dist/P2K_2.17.0_H1_RC_*.zip
+          python3 tests/h217_preview_http.py gbase/P2K_2.17.0_G_RC_f8855b8db68b.zip dist/P2K_2.17.0_H1_RC_*.zip
+          python3 tests/h1217_preview_http.py hbase/P2K_2.17.0_H_RC_e7ebb22b2234.zip dist/P2K_2.17.0_H1_RC_*.zip
+          (cd dist && sha256sum -c P2K_2170_H1_SHA256SUMS.txt)
+      - name: Chromium forecast graph and promoted website qualification
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install --with-deps chromium
+          export CHROMIUM="$(python3 -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          CHROME_BIN="$CHROMIUM" node tests/registration_forecast_browser_v2165.cjs
+          python3 tests/g217_browser.py gbase/P2K_2.17.0_G_RC_f8855b8db68b.zip dist/P2K_2.17.0_H1_RC_*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.17.0-H1-installer
+          path: |
+            dist/P2K_2.17.0_H1_RC_*.zip
+            dist/P2K_2170_H1_SHA256SUMS.txt
+          if-no-files-found: error

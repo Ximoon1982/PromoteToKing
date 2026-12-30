@@ -400,7 +400,7 @@ try{
         $liveEnabled=$sender&&($channels['critical']['enabled']||$channels['digest']['enabled']);
         $liveLabel=$liveEnabled?'Critical: '.SenderStore::modeLabel($channels['critical']).' · Digests: '.SenderStore::modeLabel($channels['digest']):'Disabled — verification transport only';
         pageStart('Recruitment Alerts — Administration');
-        if($tab==='critical')echo '<script defer src="/assets/js/shared/match-lineup-model.js?v=2.16.11-pra-e2-admin"></script>';
+        if($tab==='critical')echo '<script defer src="/assets/js/shared/match-lineup-model.js?v=p2k-2.17.0-h1-lineup-1"></script>';
         echo '<script defer src="/assets/js/pages/emailalerts-pagination.js?v=2.16.12-pra-g32"></script>';
         echo '<p><a href="'.h(url()).'">Member subscription page</a> · <a href="/app/?page=administration">Return to Administration</a></p>';
         if($preview)echo '<p class="notice">Candidate preview: isolated read-only display. Production registry and key are not accessed.</p>';

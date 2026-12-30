@@ -171,6 +171,16 @@
           }));
       }
 
+      function forecastFailureItems(records = currentRecords) {
+        return (records?.registered || []).filter(record => record.forecastError).map(record => ({
+          matchName: record.name,
+          apiUrl: record.apiUrl,
+          webUrl: record.webUrl,
+          error: record.forecastError,
+          phase: "Registration forecast"
+        }));
+      }
+
       function attachAnalysisFailures(failures, title = "Match Creation analysis failures") {
         return window.CLUB_ANALYSIS_FAILURE_UI?.attach?.(statusText, failures, { title });
       }
@@ -183,10 +193,26 @@
       function greenText(s){
         return `Green projection lookup: ${s.requested} requested · ${s.batches} batches · ${s.returned} returned · ${s.usable} accepted · ${s.rejected} rejected${s.issues.length?" · "+s.issues.join("; "):""}. Browser cache hits do not enter this lookup.`;
       }
+      // Read the existing client and gateway counters only. No acquisition or
+      // rate-policy change: distinguish transport throughput from match progress.
+      function transportText(){
+        try {
+          const d=window.P2K_API_CLIENT?.diagnostics?.();
+          if(!d)return "Match transport: diagnostics unavailable.";
+          const fmt=v=>Number.isFinite(Number(v))?Number(v).toFixed(2):"—";
+          if(!d.oauthBearerMode)return "Match transport: "+(d.transportMode||"unknown")+" · configured concurrency "+(d.configuredConcurrency??"—")+".";
+          const shared=d.oauthGatewayControllerObservedAtMs>0
+            ?" · shared gateway target "+fmt(d.oauthGatewayRateTarget)+" req/s · observed launches "+fmt(d.oauthGatewayObservedLaunchCps)+" req/s · clean "+fmt(d.oauthGatewayObservedCleanCps)+" req/s"
+            :" · no shared gateway rate observation yet";
+          const m=d.oauthScheduler?.byEndpoint?.["match-detail"];
+          return "Match transport: OAuth Bearer gateway"+shared+(m?" · page match-detail batches "+m.posts+" · submitted "+m.submitted+" · returned "+m.returned+" · deferred "+m.deferred:"")+" · foreground queued "+(d.oauthGatewayForegroundQueued??0)+" · background queued "+(d.oauthGatewayBackgroundQueued??0)+". Gateway measurements are not match-rendering speed.";
+        } catch (_) { return "Match transport: diagnostics unavailable."; }
+      }
       function paintDiagnostics(){
         const nodes=document.querySelectorAll?.("[data-p2k-acquisition-counters]")||[];
         for(const node of nodes)node.textContent=acquisitionText(acquisitionStats);
         for(const node of document.querySelectorAll?.("[data-p2k-green-counters]")||[])node.textContent=greenText(greenStats);
+        for(const node of document.querySelectorAll?.("[data-p2k-transport-counters]")||[])node.textContent=transportText();
       }
       function acquisitionText(s){
         return "Match-detail acquisition operations: "+s.started+" started ("+s.background+" background) · "+s.payload+" payloads · "+s.unchanged+" HTTP 304 unchanged · "+s.failed+" failed · "+s.deferred+" deferred · "+s.cancelled+" cancelled. Counts are transport tasks, not physical HTTP requests or gateway-internal retries; club index excluded.";
@@ -583,6 +609,22 @@
             ? summaryStartTime
             : null;
 
+        let registrationForecast = null;
+        let forecastError = null;
+        if (status === "registered" && detail) {
+          try {
+            const teams = matchTeams(detail);
+            const own = teams.find(t => opponentSlug(t?.["@id"] || t?.url).toLowerCase() === P2K_CLUB_SLUG);
+            const other = teams.find(t => t !== own && opponentSlug(t?.["@id"] || t?.url).toLowerCase() === opponentSlug(summary?.opponent).toLowerCase()) ||
+              (own && teams.length === 2 ? teams.find(t => t !== own) : null);
+            registrationForecast = globalThis.P2K_REGISTRATION_FORECAST.analyze(detail, own, other);
+          } catch (error) {
+            forecastError = error instanceof Error ? error : new Error(String(error));
+            console.error("Registration forecast failed; acquired match detail retained", forecastError);
+            registrationForecast = { members: null, opponents: null, forecast: null, reason: "Registration forecast calculation failed" };
+          }
+        }
+
         return {
           status,
           summary,
@@ -597,12 +639,8 @@
           boards: normalizeBoards(facts?.boards),
           greenHistoricalAt: historic?.verified_at??(detail&&["GREEN","GREEN_AFTER_404"].includes(matchDetailProvenance.get(summary?.["@id"]))?greenDetails.get(summary?.["@id"])?.verified_at??null:null),
           greenPartial: Boolean(historic),
-          registrationForecast: status==="registered" && detail ? (() => {
-            const teams=matchTeams(detail);
-            const own=teams.find(t=>opponentSlug(t?.["@id"]||t?.url).toLowerCase()===P2K_CLUB_SLUG);
-            const other=teams.find(t=>t!==own&&opponentSlug(t?.["@id"]||t?.url).toLowerCase()===opponentSlug(summary?.opponent).toLowerCase())|| (own&&teams.length===2?teams.find(t=>t!==own):null);
-            return globalThis.P2K_REGISTRATION_FORECAST.analyze(detail,own,other);
-          })() : null,
+          registrationForecast,
+          forecastError,
           p2kScore: extractP2KScore(facts),
           opponentScore: extractOpponentScore(summary, facts),
           ownPlayers: players.own,
@@ -741,7 +779,7 @@
           recent30: plan.recent30.filter(record => record.detailState === "pending").length
         };
         const accountSettledRecord = record => {
-          if (!record || accounted.has(record)) return;
+          if (!record || record.detailState === "pending" || accounted.has(record)) return;
           accounted.add(record);
           pendingByStage.all = Math.max(0, pendingByStage.all - 1);
           if (registrationRecords.has(record)) pendingByStage.registration = Math.max(0, pendingByStage.registration - 1);
@@ -849,10 +887,21 @@
             }
           }
         );
-        records.processed = Math.min(records.requested, baseProcessed + detailBatch.succeeded.length + detailBatch.failures.length);
+        // A worker can throw outside its transport try/catch. Reconcile batch
+        // failures into the actual records, rather than counting them as settled
+        // while leaving their state pending.
+        for (const entry of detailBatch.failures) {
+          const record = entry.item;
+          if (record?.detailState === "pending") {
+            Object.assign(record, createRecord(record.summary, record.status, null, entry.error));
+            accountSettledRecord(record);
+          }
+        }
+        records.failed = orderedQueue.filter(record => record.detailState === "failed").length;
+        records.processed = orderedQueue.filter(record => record.detailState !== "pending").length;
         if (detailBatch.cancelled || activeController?.signal?.aborted) throw new CancelledError();
-        // Deferred work remains pending, not failed or falsely complete.
-        if (detailBatch.pending.length) throw new CancelledError();
+        // Never declare success from transport task counts alone.
+        if (detailBatch.pending.length || orderedQueue.some(record => record.detailState === "pending")) throw new CancelledError();
 
         return records;
       }
@@ -2200,6 +2249,8 @@
         }
 
         if(analysisState.phase!=="basic"){
+          const forecastFailures = forecastFailureItems(records).length;
+          if (forecastFailures) detailNote += '<div class="p2k-data-warning">'+forecastFailures+' registration forecast'+(forecastFailures===1?'':'s')+' could not be calculated. Acquired board counts and match details are retained.</div>';
           const countSource=(...sources)=>allRecords.filter(r=>r.detailState==="loaded"&&sources.includes(r.detailSource)).length;
           const cached=countSource("HIT","STALE","STALE_IF_ERROR"),fallback=countSource("STALE_IF_ERROR");
           const green=countSource("GREEN","GREEN_AFTER_404"),green404=countSource("GREEN_AFTER_404"),revalidated=countSource("REVALIDATED");
@@ -2208,7 +2259,7 @@
           const breakdown=[["Registration",records.registered],["Ongoing",records.inProgress],["Finished",records.finished]].map(([label,rs])=>`${label}: ${rs.filter(r=>r.detailSource==="GREEN"||r.detailSource==="GREEN_AFTER_404").length} full / ${rs.filter(r=>r.greenPartial).length} partial Green`).join(" · ");
           const historical=allRecords.filter(r=>r.greenHistoricalAt&&r.status!=="finished");
           if(historical.length)detailNote+=`<div class="p2k-detail-note">${historical.length} non-final matches use last verified Green data; oldest observation ${escapeHTML(new Date(Math.min(...historical.map(r=>r.greenHistoricalAt))*1000).toISOString())}. Scores may have changed.</div>`;
-          technicalNote+=`<div class="p2k-detail-note">Green reuse by status: ${breakdown}. ${partial} incomplete match details retain verified historical fields.</div><div class="p2k-detail-note">Detail coverage: ${cached} browser cached (${fallback} after acquisition error) · ${green} Green projections (${green404} with prior HTTP 404) · ${revalidated} HTTP 304 unchanged · ${acquired} acquired · ${unknown} source unclassified · ${failedCount} unavailable · ${pendingCount} pending.</div><div class="p2k-detail-note" data-p2k-acquisition-counters>${escapeHTML(acquisitionText(acquisitionStats))}</div><div class="p2k-detail-note" data-p2k-green-counters>${escapeHTML(greenText(greenStats))}</div>`;
+          technicalNote+=`<div class="p2k-detail-note">Green reuse by status: ${breakdown}. ${partial} incomplete match details retain verified historical fields.</div><div class="p2k-detail-note">Detail coverage: ${cached} browser cached (${fallback} after acquisition error) · ${green} Green projections (${green404} with prior HTTP 404) · ${revalidated} HTTP 304 unchanged · ${acquired} acquired · ${unknown} source unclassified · ${failedCount} unavailable · ${pendingCount} pending.</div><div class="p2k-detail-note" data-p2k-acquisition-counters>${escapeHTML(acquisitionText(acquisitionStats))}</div><div class="p2k-detail-note" data-p2k-green-counters>${escapeHTML(greenText(greenStats))}</div><div class="p2k-detail-note" data-p2k-transport-counters>${escapeHTML(transportText())}</div>`;
         }
         const diagnostics=technicalNote?`<details class="p2k-detail-note"><summary>Technical diagnostics</summary>${technicalNote}</details>`:"";
         const showBoardAverage =
@@ -2492,6 +2543,13 @@
           await loadDetailedRecords(currentRecords, runId, resume, targetStage, !synchronized);
           throwIfCancelled(runId);
 
+          const selectedPlan = detailQueuePlan(currentRecords);
+          const targetRecords = targetStage === "registration" ? selectedPlan.registration :
+            targetStage === "last30" ? [...selectedPlan.registration, ...selectedPlan.last30] :
+            [...currentRecords.registered, ...currentRecords.inProgress, ...currentRecords.finished];
+          if (targetRecords.some(record => record.detailState === "pending")) throw new CancelledError();
+          const forecastFailures = forecastFailureItems(currentRecords);
+
           if (targetStage !== "all") {
             const completedPlan = detailQueuePlan(currentRecords);
             isDetailedAnalysisPaused = completedPlan.all.some(
@@ -2506,9 +2564,12 @@
               ? "Step 1 — Registration"
               : "Step 2 — Last 30 days";
             setStatus(
-              completedLabel + " analysis complete. Loaded data is retained; choose another step or Resume analyzis to continue.",
-              "success"
+              completedLabel + (forecastFailures.length
+                ? " details loaded, but "+forecastFailures.length+" registration forecast(s) could not be calculated. Board counts are retained."
+                : " analysis complete. Loaded data is retained; choose another step or Resume analyzis to continue."),
+              forecastFailures.length ? "warning" : "success"
             );
+            if (forecastFailures.length) attachAnalysisFailures(forecastFailures, "Registration forecast calculation failures");
             return;
           }
           updateProgressStages(
@@ -2522,16 +2583,19 @@
           if (currentRecords.failed > 0) {
             isDetailedAnalysisPaused = true;
             setStatus(
-              `Detailed analyzis complete with ${currentRecords.failed} unavailable match detail${currentRecords.failed === 1 ? "" : "s"}. Loaded results are retained; retry only the failed requests.`,
+              `Detailed analyzis complete with ${currentRecords.failed} unavailable match detail${currentRecords.failed === 1 ? "" : "s"}${forecastFailures.length ? " and "+forecastFailures.length+" registration forecast calculation failure(s)" : ""}. Loaded results are retained; retry only the failed requests.`,
               "warning"
             );
-            attachAnalysisFailures(analysisFailureItems(), "Match Creation analysis failures");
+            attachAnalysisFailures([...analysisFailureItems(), ...forecastFailures], "Match Creation analysis failures");
+          } else if (forecastFailures.length) {
+            setStatus("Match details loaded; "+forecastFailures.length+" registration forecast(s) could not be calculated. Board counts are retained; reload the page to retry.", "warning");
+            attachAnalysisFailures(forecastFailures, "Registration forecast calculation failures");
           } else {
             setStatus("Detailed analyzis complete.", "success");
           }
           window.P2K_ANALYSIS_COORDINATOR?.complete?.("creation", {
             synchronized,
-            failedCount: currentRecords.failed,
+            failedCount: currentRecords.failed + forecastFailures.length,
             processedAt: Date.now()
           });
         } catch (error) {
