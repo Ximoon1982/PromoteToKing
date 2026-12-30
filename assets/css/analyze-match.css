@@ -1344,3 +1344,10 @@
 #p2kUpcomingAnalyzer .p2k-standalone-action{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;padding:10px 14px;border:1px solid rgba(174,224,243,.55);border-radius:7px;background:rgba(174,224,243,.08);color:#aee0f3;font-size:13px;font-weight:800;line-height:1.2;text-decoration:none;white-space:nowrap;transition:background .15s ease,border-color .15s ease}
 #p2kUpcomingAnalyzer .p2k-standalone-action:hover{background:rgba(174,224,243,.15);border-color:#aee0f3}
 @media (max-width:640px){#p2kUpcomingAnalyzer .p2k-standalone-action{width:100%}}
+
+/* Ongoing score: secured points and games still to complete. */
+.p2k-ongoing-score-bar {display:flex; width:100%; min-height:12px; overflow:hidden; border-radius:6px; background:#49443e; margin:12px 0 6px;}
+.p2k-ongoing-score-bar span:nth-child(1){background:#91e09a;}
+.p2k-ongoing-score-bar span:nth-child(2){background:#49443e;}
+.p2k-ongoing-score-bar span:nth-child(3){background:#ff8b79;}
+.p2k-ongoing-score-label {text-align:center; font-size:.9em;}

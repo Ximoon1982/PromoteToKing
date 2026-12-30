@@ -235,115 +235,6 @@
     );
   }
 
-  function boardNumberFromURL(value) {
-    const match = String(value || "").match(/\/(\d+)\/?(?:[?#].*)?$/);
-    return match ? Number(match[1]) : null;
-  }
-
-  function recognizedGamePoints(result) {
-    const code = String(result || "").toLowerCase();
-    if (code === "win") return 1;
-    if (["agreed", "repetition", "stalemate", "insufficient", "50move", "timevsinsufficient"].includes(code)) return .5;
-    if (["checkmated", "timeout", "resigned", "lose", "abandoned", "kingofthehill", "threecheck", "bughousepartnerlose"].includes(code)) return 0;
-    return null;
-  }
-
-  function matchPlayerStartRating(player) {
-    const candidates = [
-      player?.rating,
-      player?.start_rating,
-      player?.rating_at_start,
-      player?.initial_rating
-    ];
-    for (const candidate of candidates) {
-      const rating = Number(candidate);
-      if (Number.isFinite(rating)) return rating;
-    }
-    return null;
-  }
-
-  function playerResultIsFinished(player, colour) {
-    const result = colour === "white" ? player?.played_as_white : player?.played_as_black;
-    return recognizedGamePoints(result) !== null;
-  }
-
-  function playersByBoard(team) {
-    const map = new Map();
-    players(team).forEach((player, index) => {
-      const explicitBoard = boardNumberFromURL(player?.board);
-      const boardNumber = Number.isFinite(explicitBoard) ? explicitBoard : index + 1;
-      if (!map.has(boardNumber)) map.set(boardNumber, player);
-    });
-    return map;
-  }
-
-  function buildStartedMatchDataFromMatch(rawMatch) {
-    const enrichedMatch = JSON.parse(JSON.stringify(rawMatch));
-    const entries = teamEntries(enrichedMatch);
-
-    /* Normalize any start-rating field to `rating` so the existing detailed
-       lineup, table and graph calculations can reuse it without extra calls. */
-    entries.forEach(([, team]) => {
-      players(team).forEach(player => {
-        const rating = matchPlayerStartRating(player);
-        if (Number.isFinite(rating)) player.rating = rating;
-      });
-    });
-
-    const maps = new Map(entries.map(([key, team]) => [key, playersByBoard(team)]));
-    const explicitBoards = Number(enrichedMatch?.boards);
-    const highestBoard = Math.max(
-      0,
-      ...[...maps.values()].flatMap(map => [...map.keys()])
-    );
-    const boardCount = Number.isFinite(explicitBoards) && explicitBoards > 0
-      ? Math.floor(explicitBoards)
-      : highestBoard;
-    const boards = [];
-
-    for (let boardNumber = 1; boardNumber <= boardCount; boardNumber += 1) {
-      const participants = {};
-      entries.forEach(([key, team]) => {
-        const player = maps.get(key)?.get(boardNumber) || players(team)[boardNumber - 1] || null;
-        participants[key] = {
-          username: String(player?.username || "Unknown"),
-          rating: matchPlayerStartRating(player),
-          source: player
-        };
-      });
-
-      const firstEntry = entries[0];
-      const secondEntry = entries[1];
-      const firstPlayer = participants[firstEntry?.[0]]?.source || null;
-      const secondPlayer = participants[secondEntry?.[0]]?.source || null;
-      const ratingsByTeam = Object.fromEntries(entries.map(([key]) => [key, participants[key]?.rating]));
-
-      /* A team-match board contains two games. The first record below denotes
-         the first listed team's White game; the second denotes its Black game.
-         Either side's result field is enough to establish that the game ended. */
-      const games = [
-        {
-          finished: playerResultIsFinished(firstPlayer, "white") || playerResultIsFinished(secondPlayer, "black"),
-          ratingsByTeam
-        },
-        {
-          finished: playerResultIsFinished(firstPlayer, "black") || playerResultIsFinished(secondPlayer, "white"),
-          ratingsByTeam
-        }
-      ];
-
-      entries.forEach(([key]) => delete participants[key].source);
-      boards.push({ boardNumber, participants, games });
-    }
-
-    return {
-      boards,
-      failures: [],
-      requestedBoardCount: boardCount,
-      enrichedMatch
-    };
-  }
-
   function matchWebURL(match, matchId) {
     const direct = String(match?.url || "").trim();
     if (direct) return direct;
@@ -953,21 +844,21 @@
       : "";
 
     const legendItems = [
-      `<span><i class="p2k-chart-swatch" style="background:#91e09a"></i>${escapeHTML(p2kName)} eligible</span>`,
+      `<span><i class="p2k-chart-swatch" style="background:#91e09a"></i>${escapeHTML(p2kName)}${options.remaining?"":" eligible"}</span>`,
       hasTeam1NonEligible
         ? `<span><i class="p2k-chart-swatch" style="background:rgba(145,224,154,.34)"></i>${escapeHTML(p2kName)} non-eligible</span>`
         : "",
-      `<span><i class="p2k-chart-swatch" style="background:#ff8b79"></i>${escapeHTML(opponentName)} eligible</span>`,
+      `<span><i class="p2k-chart-swatch" style="background:#ff8b79"></i>${escapeHTML(opponentName)}${options.remaining?"":" eligible"}</span>`,
       hasTeam2NonEligible
         ? `<span><i class="p2k-chart-swatch" style="background:rgba(255,139,121,.34)"></i>${escapeHTML(opponentName)} non-eligible</span>`
         : ""
     ].filter(Boolean).join("");
 
     return `
-      ${large ? "" : `<div class="p2k-chart-heading"><div class="p2k-chart-title">Registered players by rating bracket (100 Elo)${infoMarkHTML("Bars show registered players in each 100-Elo bracket. Solid bars are rating-eligible; translucent bars are outside the match rating window. Hover or tap a bar for the exact count.", "Rating bracket chart information")}</div>${expandButton}</div>`}
+      ${large ? "" : `<div class="p2k-chart-heading"><div class="p2k-chart-title">${options.remaining?"Players with unfinished games by rating bracket (100 Elo)":"Registered players by rating bracket (100 Elo)"}${infoMarkHTML(options.remaining?"Counts of players with unfinished games and usable ratings.":"Bars show registered players in each 100-Elo bracket. Solid bars are rating-eligible; translucent bars are outside the match rating window. Hover or tap a bar for the exact count.", "Rating bracket chart information")}</div>${expandButton}</div>`}
       <div class="p2k-chart-wrap">
         <div class="p2k-chart-scroll">
-          <svg class="p2k-chart-svg" width="${chartWidth}" height="${chartBottom + bottomPadding}" viewBox="0 0 ${chartWidth} ${chartBottom + bottomPadding}" role="img" aria-label="Registered eligible and non-eligible players by rating bracket for ${escapeAttribute(p2kName)} and ${escapeAttribute(opponentName)}">
+          <svg class="p2k-chart-svg" width="${chartWidth}" height="${chartBottom + bottomPadding}" viewBox="0 0 ${chartWidth} ${chartBottom + bottomPadding}" role="img" aria-label="${options.remaining?"Players with unfinished games":"Registered eligible and non-eligible players"} by rating bracket for ${escapeAttribute(p2kName)} and ${escapeAttribute(opponentName)}">
             ${grid}
             <line x1="${leftPadding}" y1="${chartBottom}" x2="${chartWidth - rightPadding}" y2="${chartBottom}" stroke="rgba(255,255,255,.22)" stroke-width="1" />
             ${bars}
@@ -1048,10 +939,10 @@
       : "";
 
     return `
-      ${large ? "" : `<div class="p2k-chart-heading"><div class="p2k-chart-title">Cumulative registered players at or above rating (100 Elo steps)${infoMarkHTML("Each point is the number of registered players rated at or above that 100-Elo threshold. Hover or tap a point for the exact total.", "Cumulative chart information")}</div>${expandButton}</div>`}
+      ${large ? "" : `<div class="p2k-chart-heading"><div class="p2k-chart-title">${options.remaining?"Cumulative players with unfinished games at or above rating (100 Elo steps)":"Cumulative registered players at or above rating (100 Elo steps)"}${infoMarkHTML(options.remaining?"Each point counts players with unfinished games rated at or above the threshold.":"Each point is the number of registered players rated at or above that 100-Elo threshold. Hover or tap a point for the exact total.", "Cumulative chart information")}</div>${expandButton}</div>`}
       <div class="p2k-chart-wrap">
         <div class="p2k-chart-scroll">
-          <svg class="p2k-chart-svg" width="${chartWidth}" height="${chartBottom + bottomPadding}" viewBox="0 0 ${chartWidth} ${chartBottom + bottomPadding}" role="img" aria-label="Cumulative registered player counts at or above each rating threshold for ${escapeAttribute(p2kName)} and ${escapeAttribute(opponentName)}">
+          <svg class="p2k-chart-svg" width="${chartWidth}" height="${chartBottom + bottomPadding}" viewBox="0 0 ${chartWidth} ${chartBottom + bottomPadding}" role="img" aria-label="Cumulative ${options.remaining?"unfinished-game":"registered"} player counts at or above each rating threshold for ${escapeAttribute(p2kName)} and ${escapeAttribute(opponentName)}">
             ${grid}
             <line x1="${leftPadding}" y1="${chartBottom}" x2="${chartWidth - rightPadding}" y2="${chartBottom}" stroke="rgba(255,255,255,.22)" stroke-width="1" />
             <polyline points="${team1Points}" fill="none" stroke="#91e09a" stroke-width="${large ? 3 : 2}" stroke-linejoin="round" stroke-linecap="round" />
@@ -1234,148 +1125,6 @@
     return Number.isFinite(score) ? score : 0;
   }
 
-  function remainingGamesProjection(expectedScores, currentSelectedScore, currentOtherScore, totalPoints) {
-    const officialRemainingPoints = Math.max(0, totalPoints - currentSelectedScore - currentOtherScore);
-    const remainingGames = Math.max(0, Math.round(officialRemainingPoints));
-    const normalizedExpectedScores = expectedScores.slice(0, remainingGames);
-    let neutralFallbackCount = 0;
-    while (normalizedExpectedScores.length < remainingGames) {
-      normalizedExpectedScores.push(.5);
-      neutralFallbackCount += 1;
-    }
-
-    let distribution = [1];
-    normalizedExpectedScores.forEach(expectedScore => {
-      const probability = Math.max(0, Math.min(1, Number(expectedScore)));
-      for (let trial = 0; trial < 2; trial += 1) {
-        const next = new Array(distribution.length + 1).fill(0);
-        distribution.forEach((weight, units) => {
-          next[units] += weight * (1 - probability);
-          next[units + 1] += weight * probability;
-        });
-        distribution = next;
-      }
-    });
-
-    const currentUnits = Math.round(currentSelectedScore * 2);
-    const expectedAdditionalUnits = normalizedExpectedScores.reduce((sum, score) => sum + 2 * score, 0);
-    let selectedWinProbability = 0;
-    let drawProbability = 0;
-    let otherWinProbability = 0;
-    let mostLikelyAdditionalUnits = 0;
-    let mostLikelyProbability = -1;
-
-    distribution.forEach((probability, additionalUnits) => {
-      const selectedFinalUnits = currentUnits + additionalUnits;
-      const selectedFinalScore = selectedFinalUnits / 2;
-      const otherFinalScore = totalPoints - selectedFinalScore;
-      if (selectedFinalScore > otherFinalScore) selectedWinProbability += probability;
-      else if (selectedFinalScore < otherFinalScore) otherWinProbability += probability;
-      else drawProbability += probability;
-
-      const better = probability > mostLikelyProbability + Number.EPSILON;
-      const closer = Math.abs(probability - mostLikelyProbability) <= Number.EPSILON &&
-        Math.abs(additionalUnits - expectedAdditionalUnits) <
-          Math.abs(mostLikelyAdditionalUnits - expectedAdditionalUnits);
-      if (better || closer) {
-        mostLikelyProbability = probability;
-        mostLikelyAdditionalUnits = additionalUnits;
-      }
-    });
-
-    const projectedSelectedScore = (currentUnits + mostLikelyAdditionalUnits) / 2;
-    return {
-      currentSelectedScore,
-      currentOtherScore,
-      totalPoints,
-      remainingGames,
-      neutralFallbackCount,
-      projectedSelectedScore,
-      projectedOtherScore: totalPoints - projectedSelectedScore,
-      selectedWinProbability,
-      otherWinProbability,
-      drawProbability
-    };
-  }
-
-  function buildInProgressProjection(rawMatch, selectedTeamKey, otherTeamKey, startedData) {
-    if (!isMatchInProgress(rawMatch) || !startedData) return null;
-    const entries = teamEntries(rawMatch);
-    const selectedTeam = entries.find(([key]) => key === selectedTeamKey)?.[1];
-    const otherTeam = entries.find(([key]) => key === otherTeamKey)?.[1];
-    if (!selectedTeam || !otherTeam) return null;
-
-    const expectedScores = [];
-    const boardRows = [];
-    let observedFinishedGames = 0;
-
-    startedData.boards.forEach(board => {
-      const selectedParticipant = board.participants?.[selectedTeamKey] || {};
-      const otherParticipant = board.participants?.[otherTeamKey] || {};
-      const defaultSelectedRating = Number(selectedParticipant.rating);
-      const defaultOtherRating = Number(otherParticipant.rating);
-      let finishedOnBoard = 0;
-      let projectedRemainingPoints = 0;
-
-      board.games.forEach(game => {
-        if (game.finished) {
-          finishedOnBoard += 1;
-          observedFinishedGames += 1;
-          return;
-        }
-        const selectedRating = Number(game.ratingsByTeam?.[selectedTeamKey]);
-        const otherRating = Number(game.ratingsByTeam?.[otherTeamKey]);
-        const rating1 = Number.isFinite(selectedRating) ? selectedRating : defaultSelectedRating;
-        const rating2 = Number.isFinite(otherRating) ? otherRating : defaultOtherRating;
-        const expected = Number.isFinite(rating1) && Number.isFinite(rating2)
-          ? eloExpectedScore(rating1, rating2)
-          : .5;
-        expectedScores.push(expected);
-        projectedRemainingPoints += expected;
-      });
-
-      const missingGames = Math.max(0, 2 - board.games.length);
-      for (let missing = 0; missing < missingGames; missing += 1) {
-        const expected = Number.isFinite(defaultSelectedRating) && Number.isFinite(defaultOtherRating)
-          ? eloExpectedScore(defaultSelectedRating, defaultOtherRating)
-          : .5;
-        expectedScores.push(expected);
-        projectedRemainingPoints += expected;
-      }
-
-      boardRows.push({
-        boardNumber: board.boardNumber,
-        selectedUsername: selectedParticipant.username || "Unknown",
-        selectedRating: Number.isFinite(defaultSelectedRating) ? defaultSelectedRating : null,
-        otherUsername: otherParticipant.username || "Unknown",
-        otherRating: Number.isFinite(defaultOtherRating) ? defaultOtherRating : null,
-        finishedGames: finishedOnBoard,
-        projectedRemainingPoints,
-        loadedGames: board.games.length
-      });
-    });
-
-    const boardCount = Number(rawMatch?.boards) > 0
-      ? Math.floor(Number(rawMatch.boards))
-      : startedData.requestedBoardCount;
-    const totalPoints = Math.max(0, boardCount * 2);
-    const projection = remainingGamesProjection(
-      expectedScores,
-      currentTeamScore(selectedTeam),
-      currentTeamScore(otherTeam),
-      totalPoints
-    );
-
-    return {
-      ...projection,
-      boardCount,
-      observedFinishedGames,
-      loadedBoardCount: startedData.boards.length,
-      failedBoardCount: startedData.failures.length,
-      boardRows
-    };
-  }
-
   function finishedScorePanelHTML(analysis) {
     if (!isMatchFinished(analysis.raw)) return "";
     const selectedScore = currentTeamScore(analysis.selectedTeam);
@@ -1403,79 +1152,60 @@
   }
 
   function inProgressProjectionHTML(analysis) {
-    const projection = analysis.startedProjection;
-    if (!projection) return "";
-    const outcomeClass = projection.projectedSelectedScore > projection.projectedOtherScore
-      ? "p2k-prediction-positive"
-      : projection.projectedSelectedScore < projection.projectedOtherScore
-        ? "p2k-prediction-negative"
-        : "p2k-prediction-neutral";
-    const fallbackText = projection.neutralFallbackCount > 0
-      ? `${projection.neutralFallbackCount} remaining game${projection.neutralFallbackCount === 1 ? "" : "s"} lacked a usable start-time rating in the match response and were modelled at 50/50.`
-      : "All remaining games used the players’ start-time ratings contained in the match response.";
-    const failuresText = "";
-    const rows = projection.boardRows.map(row => `
-      <tr>
-        <td>${formatInteger(row.boardNumber)}</td>
-        <td class="p2k-team-column-selected"><span class="p2k-board-player-rating">${escapeHTML(row.selectedUsername)} (${row.selectedRating === null ? "?" : formatInteger(row.selectedRating)})</span></td>
-        <td class="p2k-team-column-other"><span class="p2k-board-player-rating">${escapeHTML(row.otherUsername)} (${row.otherRating === null ? "?" : formatInteger(row.otherRating)})</span></td>
-        <td>${formatInteger(row.finishedGames)}/2</td>
-        <td>${formatDecimal(row.projectedRemainingPoints, 2)}</td>
-      </tr>`).join("");
-
+    const p = analysis.startedProjection;
+    if (!p) return '<div class="p2k-detail-line">Ongoing match data unavailable.</div>';
+    const [a,b] = [analysis.selectedName,analysis.otherName];
+    const show = value => value == null ? "—" : formatDecimal(value,1);
+    const interval = value => value ? value.map(show).join("–") : "—";
+    const pct = value => value == null ? "—" : formatPercentage(Math.max(0,Math.min(1,value)));
+    const row = (label,x,y) => `<tr><td>${label}</td><td class="p2k-team-column-selected">${x}</td><td class="p2k-team-column-other">${y}</td></tr>`;
+    const outcome = p.guaranteed ? (p.guaranteed==="draw"?"The match is mathematically drawn.":(p.guaranteed==="win"?a:b)+" has mathematically secured the win.") : "";
+    const scoreBar = p.scores ? `<div class="p2k-ongoing-score-bar" role="img" aria-label="${escapeAttribute(a)}: ${show(p.scores[0])}; ${escapeAttribute(b)}: ${show(p.scores[1])}; ${p.remaining} games remaining"><span style="width:${100*p.scores[0]/p.total}%"></span><span style="width:${100*p.remaining/p.total}%"></span><span style="width:${100*p.scores[1]/p.total}%"></span></div><div class="p2k-ongoing-score-label">${p.total-p.remaining} / ${p.total} games completed · ${p.remaining} remaining</div>` : "";
+    const charts = analysis.startedCharts;
+    const sourceCounts = {};
+    p.ratingSources.forEach(r=>sourceCounts[r.source]=(sourceCounts[r.source]||0)+1);
+    const sourceText = Object.entries(sourceCounts).map(([source,n])=>n+" "+source).join(" · ") || "No usable ratings";
+    const rated = p.ratingSources.length - (sourceCounts["Match start"]||0);
+    const timestamps = p.ratingSources.map(r=>r.stamp).filter(Number.isFinite);
+    const oldest = timestamps.length?new Intl.DateTimeFormat("en-GB",{dateStyle:"medium",timeStyle:"short"}).format(new Date(Math.min(...timestamps))):"—";
+    const player = (label,r) => `${escapeHTML(label)}${r?` <span class="p2k-board-player-rating">(${formatInteger(r.rating)} · ${escapeHTML(r.source)})</span>`:""}`;
+    const rows = p.rows.map(r=>`<tr><td>${r.number}</td><td class="p2k-team-column-selected">${player(r.labels[0],r.ratings[0])}</td><td class="p2k-team-column-other">${player(r.labels[1],r.ratings[1])}</td><td>${r.score.map(show).join("–")}</td><td>${r.remaining}</td><td>${p.issues.length||!r.remaining?"—":formatDecimal(r.expected,2)}</td></tr>`).join("");
     return `
-      <div class="p2k-prediction-panel ${outcomeClass}">
-        <table class="p2k-detail-table" aria-label="In-progress match projection">
-          <thead>
-            <tr>
-              <th scope="col">In-progress projection${infoMarkHTML("The official current team scores are fixed. Each unfinished game is projected from the players’ start-time ratings contained in the match response. Completed results are read from played_as_white and played_as_black. The probability model preserves the Elo expected score while allowing wins, draws and losses in half-point increments.", "In-progress projection methodology")}</th>
-              <th scope="col" class="p2k-team-column-selected">${escapeHTML(analysis.selectedName)}</th>
-              <th scope="col" class="p2k-team-column-other">${escapeHTML(analysis.otherName)}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>Current score</td>
-              <td class="p2k-team-column-selected">${formatDecimal(projection.currentSelectedScore, 1)}</td>
-              <td class="p2k-team-column-other">${formatDecimal(projection.currentOtherScore, 1)}</td>
-            </tr>
-            <tr>
-              <td>Projected final score</td>
-              <td class="p2k-team-column-selected">${formatDecimal(projection.projectedSelectedScore, 1)}</td>
-              <td class="p2k-team-column-other">${formatDecimal(projection.projectedOtherScore, 1)}</td>
-            </tr>
-            <tr>
-              <td>Match win probability</td>
-              <td class="p2k-team-column-selected">${formatPercentage(projection.selectedWinProbability)}</td>
-              <td class="p2k-team-column-other">${formatPercentage(projection.otherWinProbability)}</td>
-            </tr>
-            <tr>
-              <td>Match draw probability</td>
-              <td colspan="2"><span class="p2k-neutral-value">${formatPercentage(projection.drawProbability)}</span></td>
-            </tr>
-            <tr>
-              <td>Games accounted for</td>
-              <td colspan="2">${formatInteger(projection.observedFinishedGames)} observed finished; ${formatInteger(projection.remainingGames)} remaining</td>
-            </tr>
-          </tbody>
-        </table>
-        <div class="p2k-live-projection-note ${projection.neutralFallbackCount || projection.failedBoardCount ? "p2k-projection-warning" : ""}">${escapeHTML(fallbackText + failuresText)}</div>
-      </div>
-      <details class="p2k-board-projection-details">
-        <summary>Board-by-board projection inputs (${formatInteger(projection.loadedBoardCount)} boards from the match response)</summary>
-        <div class="p2k-board-projection-scroll">
-          <table class="p2k-board-projection-table" aria-label="Board-by-board projection inputs">
-            <thead><tr>
-              <th>Board</th>
-              <th class="p2k-team-column-selected">${escapeHTML(analysis.selectedName)}</th>
-              <th class="p2k-team-column-other">${escapeHTML(analysis.otherName)}</th>
-              <th>Finished games</th>
-              <th>Expected remaining points for ${escapeHTML(analysis.selectedName)}</th>
-            </tr></thead>
-            <tbody>${rows || '<tr><td colspan="5">No board pairing data was available in the match response.</td></tr>'}</tbody>
-          </table>
+      <div class="p2k-expanded-details">
+        <div class="p2k-perspective-note">Green accents represent ${escapeHTML(a)}; red accents represent ${escapeHTML(b)}.</div>
+        <div class="p2k-prediction-panel ${p.guaranteed==="win"?"p2k-prediction-positive":p.guaranteed==="loss"?"p2k-prediction-negative":"p2k-prediction-neutral"}">
+          <table class="p2k-detail-table" aria-label="Ongoing match forecast"><thead><tr><th>Ongoing match forecast${infoMarkHTML("Completed points remain fixed. Current variant-specific player ratings estimate the remaining games using the same Elo half-point probability model as registration. No board position is evaluated. Intervals assume independent outcomes.", "Forecast methodology")}</th><th class="p2k-team-column-selected">${escapeHTML(a)}</th><th class="p2k-team-column-other">${escapeHTML(b)}</th></tr></thead><tbody>
+          ${row("Current score",show(p.scores?.[0]),show(p.scores?.[1]))}
+          ${row("Most likely final score",show(p.mode?.[0]),show(p.mode?.[1]))}
+          ${row("Expected final score",show(p.expected?.[0]),show(p.expected?.[1]))}
+          ${row("Central 80% interval",interval(p.interval?.[0]),interval(p.interval?.[1]))}
+          ${row("Possible final score range",p.scores?interval([p.scores[0],p.scores[0]+p.remaining]):"—",p.scores?interval([p.scores[1],p.scores[1]+p.remaining]):"—")}
+          ${row("Match win probability",pct(p.probabilities?.win),pct(p.probabilities?.loss))}
+          <tr><td>Match draw probability</td><td colspan="2">${pct(p.probabilities?.draw)}</td></tr></tbody></table>
+          ${scoreBar}
+          ${outcome?`<div class="p2k-live-projection-note">${escapeHTML(outcome)}</div>`:""}
+          ${p.issues.length?`<div class="p2k-live-projection-note p2k-projection-warning">Board results do not reconcile with the official score. A statistical forecast is unavailable.</div>`:p.neutral?`<div class="p2k-live-projection-note p2k-projection-warning">${p.neutral} unfinished games lack a usable paired rating and use a neutral 50% expected score.</div>`:""}
         </div>
-      </details>`;
+        ${charts?renderCumulativeRatingHTML(charts.cumulativeRatingData,a,b,{remaining:true,matchKey:analysis.cacheKey}):""}
+        ${charts?renderRatingHistogramHTML(charts.ratingBracketHistogram,{},a,b,{remaining:true,matchKey:analysis.cacheKey}):""}
+        <details class="p2k-board-projection-details"><summary>Board-by-board results and projection (${p.rows.length} boards)</summary>
+          <div class="p2k-board-projection-scroll"><table class="p2k-board-projection-table"><thead><tr><th>Board</th><th>${escapeHTML(a)}</th><th>${escapeHTML(b)}</th><th>Current score</th><th>Games left</th><th>Expected remaining points for ${escapeHTML(a)}</th></tr></thead><tbody>${rows}</tbody></table></div>
+        </details>
+        <details class="p2k-board-projection-details"><summary>Forecast data and diagnostics</summary>
+          <div class="p2k-detail-line">Current ratings: ${rated}/${p.needed} needed · ${escapeHTML(sourceText)}. Oldest current rating observation: ${escapeHTML(oldest)}. Current ratings are reused for at most one hour; match-start ratings are labelled separately. Graphs include only players with unfinished games and usable ratings, once per player. Ratings are not used to realign boards or remove unrated players.</div>
+          ${p.issues.length?`<ul>${[...new Set(p.issues)].map(issue=>`<li>${escapeHTML(issue)}</li>`).join("")}</ul>`:""}
+        </details>
+      </div>`;
+  }
+
+  async function fetchOngoingGreenRatings(names,variant) {
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
+    try {
+      const url="server/team-points/public/analyzer-green-ratings.php?names="+encodeURIComponent(names.join(","))+"&variant="+encodeURIComponent(variant);
+      const response=await fetch(url,{credentials:"same-origin",cache:"no-store",signal:controller.signal});
+      if(!response.ok)return {};
+      const body=await response.json();return body.ok?body.ratings:{};
+    } finally {clearTimeout(timer);}
   }
 
   function standardPredictionPanelHTML(analysis) {
@@ -1546,6 +1276,13 @@
     const lineupComparison = compareLineups(selectedLineup, otherLineup);
     const isLeagueMatch = matchingLeagueAcronyms(rawMatch?.name).length > 0;
 
+    const startedProjection = isMatchInProgress(rawMatch) && state.startedMatchData?.match === rawMatch
+      ? window.P2K_ONGOING_MATCH.project(state.startedMatchData,selectedEntry[0],eloExpectedScore) : null;
+    const startedRatings = [0,1].map(side=>[...new Map((startedProjection?.rows||[]).filter(r=>r.remaining&&r.ratings[side]).map(r=>[r.names[side],r.ratings[side].rating])).values()]);
+    const startedCharts = startedProjection ? {
+      cumulativeRatingData:buildCumulativeRatingData(...startedRatings),
+      ratingBracketHistogram:buildRatingBracketHistogram(...startedRatings,...startedRatings)
+    }:null;
     return {
       raw: rawMatch,
       selectedTeamKey: selectedEntry[0],
@@ -1564,12 +1301,7 @@
       details,
       lineupComparison,
       isLeagueMatch,
-      startedProjection: buildInProgressProjection(
-        rawMatch,
-        selectedEntry[0],
-        otherEntry[0],
-        state.startedMatchData
-      ),
+      startedProjection, startedCharts,
       recruitmentRecommendation: buildRecruitmentRecommendation(
         rawMatch,
         selectedTeam,
@@ -1622,6 +1354,8 @@
   }
 
   function detailedInfoHTML(analysis) {
+    if (isMatchInProgress(analysis.raw)) return inProgressProjectionHTML(analysis);
+    if (isMatchFinished(analysis.raw) && !analysis.details.boardCount) return finishedScorePanelHTML(analysis);
     const details = analysis.details;
     const selectedName = analysis.selectedName;
     const otherName = analysis.otherName;
@@ -1767,7 +1501,7 @@
     const matchName = String(raw?.name || `Match ${state.matchId}`);
     const matchURL = matchWebURL(raw, state.matchId);
     const lineup = analysis.lineupComparison;
-    const lineupText = lineup
+    const lineupText = isMatchInProgress(raw) ? `${raw.boards || "?"} actual boards · ${analysis.startedProjection?.remaining ?? "?"} unfinished games` : lineup
       ? `${analysis.selectedName} ${Math.round(lineup.p2kAverage)} vs ${analysis.otherName} ${Math.round(lineup.opponentAverage)} across ${lineup.boardCount} board${lineup.boardCount === 1 ? "" : "s"}`
       : "No eligible paired lineup is currently available.";
 
@@ -1783,7 +1517,7 @@
           <div class="p2k-summary-item"><strong>Time control:</strong> ${escapeHTML(formatTimeControl(raw))}</div>
           <div class="p2k-summary-item"><strong>Rating window:</strong> ${escapeHTML(boundsText)}</div>
           <div class="p2k-summary-item"><strong>Players per team:</strong> min ${analysis.minPlayers || 0}, max ${escapeHTML(formatMaximumPlayers(analysis.maxPlayers))}</div>
-          <div class="p2k-summary-item" style="grid-column:1/-1"><strong>${isMatchInProgress(raw) ? "Start-time board ratings" : "Projected lineup"}:</strong> ${escapeHTML(lineupText)}</div>
+          <div class="p2k-summary-item" style="grid-column:1/-1"><strong>${isMatchInProgress(raw) ? "Match progress" : "Projected lineup"}:</strong> ${escapeHTML(lineupText)}</div>
         </div>
       </section>
       ${detailedInfoHTML(analysis)}`;
@@ -1840,6 +1574,7 @@
     const analysis = state.analysis;
     if (!analysis?.details) return;
     state.lastChartTrigger = triggerButton;
+    if (!analysis.startedCharts) {
     if (chartType === "cumulative") {
       chartModalTitle.innerHTML = `${escapeHTML(state.rawMatch?.name || "Match")} — cumulative players at or above rating${infoMarkHTML("Each point is the number of registered players rated at or above that 100-Elo threshold. Hover or tap a point for the exact total.", "Cumulative chart information")}`;
       chartModalBody.innerHTML = renderCumulativeRatingHTML(
@@ -1857,6 +1592,17 @@
         analysis.otherName,
         { large: true }
       );
+    }
+    } else {
+    const remaining = Boolean(analysis.startedCharts), d = analysis.startedCharts || analysis.details;
+    const subject = remaining ? "players with unfinished games" : "registered players";
+    if(chartType==="cumulative"){
+      chartModalTitle.textContent=`${state.rawMatch?.name || "Match"} — cumulative ${subject} at or above rating`;
+      chartModalBody.innerHTML=renderCumulativeRatingHTML(d.cumulativeRatingData,analysis.selectedName,analysis.otherName,{large:true,remaining});
+    }else{
+      chartModalTitle.textContent=`${state.rawMatch?.name || "Match"} — ${subject} by rating bracket`;
+      chartModalBody.innerHTML=renderRatingHistogramHTML(d.ratingBracketHistogram,d.ratingStatistics||{},analysis.selectedName,analysis.otherName,{large:true,remaining});
+    }
     }
     chartModal.hidden = false;
     chartModal.setAttribute("aria-hidden", "false");
@@ -1908,12 +1654,6 @@
       const historyContext = window.P2K_MATCH_HISTORY_UI?.createContext?.(matchId, acquired) || null;
       let rawMatch = initialMatch;
 
-      if (isMatchInProgress(initialMatch)) {
-        setStatus(`Match ${matchId} is in progress. Building projection from start-time ratings…`, "working", 55);
-        state.startedMatchData = buildStartedMatchDataFromMatch(initialMatch);
-        rawMatch = state.startedMatchData.enrichedMatch;
-      }
-
       const entries = teamEntries(rawMatch);
       if (entries.length !== 2) throw new Error("The Chess.com API response does not contain two analyzable teams.");
       state.rawMatch = rawMatch;
@@ -1932,6 +1672,13 @@
           )?.[0] || null
         : teamKeyForClub(rawMatch, state.preferredClubSlug);
       if (TGP && !preferredKey) throw new Error("This analyzer only accepts matches involving The Golden Phoenix.");
+      if (isMatchInProgress(rawMatch)) {
+        const model=window.P2K_ONGOING_MATCH;
+        const data=model.build(rawMatch,matchId);
+        setStatus(`Match ${matchId} is in progress. Checking ${data.needed.size} player ratings…`,"working",50);
+        await model.hydrate(data,{api:window.P2K_API_CLIENT,fetchGreen:fetchOngoingGreenRatings,progress:(done,total)=>setStatus(`Match ${matchId}: player ratings ${done}/${total} checked…`,"working",50+45*(total?done/total:1))});
+        state.startedMatchData=data;
+      }
       state.selectedTeamKey = preferredKey || entries[0][0];
       state.preferredClubSlug = teamClubSlug(
         entries.find(([key]) => key === state.selectedTeamKey)?.[1]
@@ -1965,7 +1712,7 @@
         ? ` Showing previously cached match data because the live refresh failed (${reason}; ${acquired.attempts} attempt(s)). Last cached verification: ${verifiedLabel}.`
         : ` API ${check?.status===304?"revalidated unchanged":"response received"}: ${checkedLabel}${check ? ` (${check.route}, HTTP ${check.status}${age !== null ? `, upstream cache age ${age}s` : ""}${originLabel ? `, upstream Date ${originLabel}` : ""}${validators?`, ${validators}`:""})` : ""}.${qualityNote}`;
       const boardText = state.startedMatchData
-        ? ` ${state.startedMatchData.boards.length} boards projected from the match response; no board endpoints requested.`
+        ? ` ${state.startedMatchData.boards.length} paired boards from the match response; ${state.startedMatchData.needed.size} players with unfinished games.`
         : "";
       setStatus(`Match ${matchId} loaded.${boardText}${TGP ? " Analysis from The Golden Phoenix perspective." : missingClubText + " Select either team to change the analysis perspective."}${freshnessNote}`, cachedFallback || check?.freshness!=="recent" ? "working" : "success", 100);
       if (TGP) void window.P2K_TGP_TRACKING?.refresh?.(matchId, rawMatch);
