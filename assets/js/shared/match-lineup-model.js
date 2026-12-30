@@ -29,12 +29,19 @@
     return Array.isArray(team?.players) ? team.players : [];
   }
 
+  // An absent, zero or invalid rating is not an aligned player.
+  function ratingValue(player) {
+    const raw = player?.rating;
+    if (typeof raw !== "number" && (typeof raw !== "string" || !raw.trim())) return null;
+    const value = Number(raw);
+    return Number.isFinite(value) && value > 0 ? value : null;
+  }
+
   function ratedPlayers(team, bounds = null) {
     return players(team)
       .map(player => {
-        if (player?.rating === null || player?.rating === undefined || player?.rating === "") return null;
-        const rating = Number(player.rating);
-        if (!Number.isFinite(rating)) return null;
+        const rating = ratingValue(player);
+        if (rating === null) return null;
         if (bounds && (rating < bounds.minimum || rating > bounds.maximum)) return null;
         return {
           username: String(player?.username || ""),
@@ -122,5 +129,5 @@
     const probabilities = matchOutcomeProbabilities(own.map((rating,i)=>eloExpectedScore(rating,opponent[i])));
     return {ownEligible,opponentEligible,boardCount,own,opponent,probabilities};
   }
-  globalThis.P2K_MATCH_LINEUP_MODEL=Object.freeze({numericSetting,ratingBounds,minimumTeamPlayers,maximumTeamPlayers,players,ratedPlayers,selectedLineupRatings,eloExpectedScore,matchOutcomeProbabilities,pairedLineup});
+  globalThis.P2K_MATCH_LINEUP_MODEL=Object.freeze({numericSetting,ratingBounds,minimumTeamPlayers,maximumTeamPlayers,players,ratingValue,ratedPlayers,selectedLineupRatings,eloExpectedScore,matchOutcomeProbabilities,pairedLineup});
 })();

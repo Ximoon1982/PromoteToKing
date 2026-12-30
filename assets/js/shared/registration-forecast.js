@@ -3,7 +3,7 @@
   const model=globalThis.P2K_MATCH_LINEUP_MODEL;
   const DEFAULT_THRESHOLDS=Object.freeze({win:.8,loss:.8,draw:.8});
   const validRate=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=1;
-  const isRated=p=>p?.rating!==null&&p?.rating!==undefined&&p?.rating!==""&&Number.isFinite(Number(p.rating));
+  const isRated=p=>model.ratingValue(p)!==null;
   const unknownRatings=team=>Array.isArray(team?.players)?team.players.filter(p=>!isRated(p)).length:null;
   function forecast(boards,win,draw,loss,thresholds=DEFAULT_THRESHOLDS){
     if(!Number.isInteger(boards)||boards<0||![win,draw,loss].every(validRate)||Math.abs(win+draw+loss-1)>1e-6) return null;
@@ -22,23 +22,18 @@
     if(members===null||opponents===null)return {members,opponents,forecast:null,reason:"Incomplete roster data"};
     const paired=model.pairedLineup(ownTeam,opponentTeam,bounds,max);
     const b=paired.boardCount;
-    // Unrated registrations do not enter the modeled lineup if known eligible
-    // players already cover every potentially pairable board. Do not assume a
-    // rating, count an unrated player as eligible, or manufacture a result.
-    const potentiallyPaired=Math.min(max,members+ownUnknown,opponents+opponentUnknown);
+    // Missing individual ratings do not prevent analysis of a complete roster.
+    // They never count as aligned, including for the minimum-player requirement.
     const unknown=ownUnknown+opponentUnknown;
     const extra={ownUnknown,opponentUnknown,knownMembers:members,knownOpponents:opponents};
-    const counts={members:ownUnknown?null:members,opponents:opponentUnknown?null:opponents};
-    if(unknown&&(b<potentiallyPaired||(members<min&&members+ownUnknown>=min))){
-      return {...counts,...extra,forecast:null,reason:"Missing ratings needed for projected lineup or minimum registration"};
-    }
+    const counts={members,opponents};
     // The existing detailed analyzer applies a P2K minimum-player forfeit.
     const shortfall=min>0&&members<min;
     const p=paired.probabilities;
     const total=p.p2kWin+p.draw+p.opponentWin;
     const probability=v=>Math.min(1,Math.max(0,v/total));
     const f=shortfall?forecast(b,0,0,1,thresholds):b===0?forecast(0,0,0,1,thresholds):forecast(b,probability(p.p2kWin),probability(p.draw),probability(p.opponentWin),thresholds);
-    return {...counts,...extra,forecast:f,reason:shortfall?"Below P2K minimum registration requirement":b===0?"No pairable boards":unknown?"Current rated lineups; unmatched unrated registrations excluded":"Current rating-eligible lineups"};
+    return {...counts,...extra,forecast:f,reason:shortfall?"Below P2K minimum registration requirement":b===0?"No pairable boards":unknown?"Current rated lineups; unrated registrations excluded":"Current rating-eligible lineups"};
   }
   function quantile(distribution,q){
     let sum=0,last=0;

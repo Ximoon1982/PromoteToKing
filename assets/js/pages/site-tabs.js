@@ -28,7 +28,7 @@
     const logo = logoLink?.querySelector("img") || document.querySelector(".site-header > img");
     const navigation = document.querySelector(".site-tabs");
     const description = document.querySelector('meta[name="description"]');
-    const favicon = document.querySelector('link[rel~="icon"]');
+    const icons = document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"]');
 
     if (title) title.textContent = MAIN_TITLE;
     if (subtitle) subtitle.textContent = MAIN_SUBTITLE;
@@ -44,7 +44,14 @@
     }
     if (navigation) navigation.setAttribute("aria-label", `${MAIN_TITLE} tools`);
     if (description) description.setAttribute("content", MAIN_SUBTITLE);
-    if (favicon) favicon.setAttribute("href", MAIN_LOGO);
+    // Keep the dedicated, correctly sized P2K icons; preserve custom club branding.
+    if (!["assets/images/p2k-logo.jpg", "/assets/images/p2k-logo.jpg"].includes(MAIN_LOGO)) {
+      icons.forEach(icon => {
+        icon.setAttribute("href", MAIN_LOGO);
+        icon.removeAttribute("sizes");
+        icon.removeAttribute("type");
+      });
+    }
     document.title = MAIN_TITLE;
   }
 

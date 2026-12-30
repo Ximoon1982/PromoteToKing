@@ -49,7 +49,9 @@ $h = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBST
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
   <title><?= $h($title) ?> · Promote to King</title>
-  <link rel="icon" href="/assets/images/p2k-logo.jpg">
+  <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/favicon.ico?v=p2k-2170-h-1">
+<link rel="icon" type="image/png" sizes="32x32" href="/assets/images/p2k-favicon-32.png?v=p2k-2170-h-1">
+<link rel="apple-touch-icon" sizes="180x180" href="/assets/images/p2k-apple-touch-icon.png?v=p2k-2170-h-1">
   <link rel="stylesheet" href="/assets/css/guides.css?v=2.16.12-ms5">
 <script defer data-p2k-traffic-analytics="1" src="/assets/js/shared/traffic-analytics.js?v=p2k-2.17.0-g-1"></script>
 </head>

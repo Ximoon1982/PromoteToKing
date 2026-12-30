@@ -5,7 +5,7 @@ import sys
 ROOT=Path(__file__).resolve().parents[1]
 def render(source, stamp="p2k-2.17.0-e-route-1"):
     assert source.count('<html lang="en">')==1 and '<base ' not in source
-    anchor='<link href="assets/images/p2k-logo.jpg"'
+    anchor='<link rel="icon" type="image/x-icon"'
     assert source.count(anchor)==1
     main='<main class="finder" id="p2kMatchAssistant">'
     assert source.count(main)==1 and source.count('</main>')==1

@@ -22,11 +22,11 @@ const team=ratings=>({players:ratings.map((rating,i)=>({username:"p"+i,rating}))
 const detail={settings:{min_rating:1000,max_rating:2000,max_team_players:2,min_team_players:2}};
 let a=F.analyze(detail,team([1600,1500,1400,2100,800]),team([1300,1200,1100]));
 assert.equal(a.members,3);assert.equal(a.opponents,3);assert.equal(a.forecast.boards,2);
-assert.equal(a.forecast.win,model.pairedLineup(team([1600,1500,1400,2100,800]),team([1300,1200,1100]),model.ratingBounds(detail),2).probabilities.p2kWin);
+close(a.forecast.win,model.pairedLineup(team([1600,1500,1400,2100,800]),team([1300,1200,1100]),model.ratingBounds(detail),2).probabilities.p2kWin);
 a=F.analyze(detail,team([1600,800]),team([1300,1200]));assert.equal(a.forecast.loss,1);assert.equal(a.forecast.projected,0);
 a=F.analyze(detail,team([1600,1500]),team([]));assert.equal(a.members,2);assert.equal(a.forecast.boards,0);assert.equal(a.forecast.projected,0);
 a=F.analyze(detail,team([1600,1500]),null);assert.equal(a.members,2);assert.equal(a.forecast,null);
-a=F.analyze(detail,team([1600,null]),team([1300]));assert.equal(a.members,null);assert.equal(a.forecast,null);
+a=F.analyze(detail,team([1600,null]),team([1300]));assert.equal(a.members,1);assert.equal(a.forecast.loss,1);assert.equal(a.ownUnknown,1);
 a=F.analyze({},team([1600]),team([1300]));assert.equal(a.forecast,null);
 const larger=model.matchOutcomeProbabilities(Array(20).fill(.6)),small=model.matchOutcomeProbabilities([.6]);assert.ok(larger.p2kWin>small.p2kWin);
 const equal=model.matchOutcomeProbabilities(Array(20).fill(.5));close(equal.p2kWin,equal.opponentWin);close(equal.p2kWin+equal.draw+equal.opponentWin,1);

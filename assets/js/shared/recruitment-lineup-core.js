@@ -8,7 +8,7 @@
   const RECRUITMENT_FINALIST_LIMIT=32;
   const numericSetting=(value,fallback)=>value===undefined||value===null||value===""?fallback:(Number.isFinite(Number(value))?Number(value):fallback);
   const ratingBounds=match=>({minimum:Math.max(0,numericSetting(match?.settings?.min_rating,0)),maximum:(()=>{const n=numericSetting(match?.settings?.max_rating,Number.POSITIVE_INFINITY);return n>0?n:Number.POSITIVE_INFINITY;})()});
-  const teamRatings=(team,bounds)=>(Array.isArray(team?.players)?team.players:[]).map(player=>Number(player?.rating)).filter(r=>Number.isFinite(r)&&r>=bounds.minimum&&r<=bounds.maximum).sort((a,b)=>b-a);
+  const teamRatings=(team,bounds)=>(Array.isArray(team?.players)?team.players:[]).map(player=>{const r=player?.rating;return typeof r==="number"||(typeof r==="string"&&r.trim())?Number(r):NaN;}).filter(r=>Number.isFinite(r)&&r>0&&r>=bounds.minimum&&r<=bounds.maximum).sort((a,b)=>b-a);
   const minimumTeamPlayers=match=>{const n=Number(match?.settings?.min_team_players);return Number.isFinite(n)&&n>0?Math.floor(n):0;};
   const maximumTeamPlayers=match=>{const n=Number(match?.settings?.max_team_players);return Number.isFinite(n)&&n>0?Math.floor(n):Number.POSITIVE_INFINITY;};
   const eloExpectedScore=(a,b)=>1/(1+Math.pow(10,(b-a)/400));
