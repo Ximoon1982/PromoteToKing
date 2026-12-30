@@ -12,7 +12,7 @@ ROOT=Path(__file__).resolve().parents[1]
 def main():
     with tempfile.TemporaryDirectory(prefix='p2k-f217-') as tmp:
         tmp=Path(tmp);root=tmp/'public';root.mkdir();sessions=tmp/'sessions';sessions.mkdir()
-        result=subprocess.check_output(['php',str(ROOT/'tests/g217_prepare_fixture.php'),sys.argv[1],sys.argv[2],str(root)],text=True)
+        result=subprocess.check_output(['php',str(ROOT/'tests/i217_prepare_fixture.php'),sys.argv[1],sys.argv[2],str(root)],text=True)
         ids=json.loads(result.strip().splitlines()[-1]);old=ids['public_release'];new=ids['candidate_release']
         for token,name in (('x'*26,'ximoon'),('z'*26,'ordinary-user')):
             (sessions/('sess_'+token)).write_text(f'p2k_tp_admin_username|s:{len(name)}:"{name}";p2k_tp_expires|i:{int(time.time())+600};p2k_tp_csrf|s:4:"csrf";')
@@ -28,6 +28,7 @@ else require $root.'/PublicRouter.php';
         server=subprocess.Popen(['php','-d',f'session.save_path={sessions}','-S',f'127.0.0.1:{port}','-t',str(root),str(route)],env=dict(os.environ,P2K_RELEASE_CONTROL_ADMINS='ximoon'),stdout=log,stderr=log)
         def request(path,cookie='',data=None,binary=False):
             h={'Cookie':cookie} if cookie else {}
+            if 'analyzer-green-ratings.php' in path:h['Referer']=f'http://127.0.0.1:{port}/AnalyzeMatch.html'
             if data is not None:h['Content-Type']='application/x-www-form-urlencoded'
             c=http.client.HTTPConnection('127.0.0.1',port,timeout=15)
             try:
@@ -87,6 +88,8 @@ else require $root.'/PublicRouter.php';
             # this fixture; 503 is the intentional acquisition fallback.
             assert status in (401,403,503,200), (status,body)
             if not cookie:assert status in (401,403), (status,body)
+            else:assert status in (503,200), (status,body)
+            assert headers.get('X-P2K-Candidate-Preview' if preview else 'X-P2K-Public-Release')==release
         admin='P2KTPSESSID='+'x'*26;member='P2KTPSESSID='+'z'*26
         try:
             for _ in range(60):
