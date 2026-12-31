@@ -1170,7 +1170,7 @@
     const timestamps = p.ratingSources.map(r=>r.stamp).filter(Number.isFinite);
     const oldest = timestamps.length?new Intl.DateTimeFormat("en-GB",{dateStyle:"medium",timeStyle:"short"}).format(new Date(Math.min(...timestamps))):"—";
     const player = (label,r) => `${escapeHTML(label)}${r?` <span class="p2k-board-player-rating">(${formatInteger(r.rating)} · ${escapeHTML(r.source)})</span>`:""}`;
-    const rows = p.rows.map(r=>`<tr><td>${r.number}</td><td class="p2k-team-column-selected">${player(r.labels[0],r.ratings[0])}</td><td class="p2k-team-column-other">${player(r.labels[1],r.ratings[1])}</td><td>${r.score.map(show).join("–")}</td><td>${r.remaining}</td><td>${p.issues.length||!r.remaining?"—":formatDecimal(r.expected,2)}</td></tr>`).join("");
+    const rows = p.rows.map(r=>`<tr><td>${r.number}</td><td class="p2k-team-column-selected">${player(r.labels[0],r.ratings[0])}</td><td class="p2k-team-column-other">${player(r.labels[1],r.ratings[1])}</td><td>${r.score.map(show).join("–")}${r.rawScore?` <span class="p2k-board-player-rating" title="Recorded game score: ${r.rawScore.map(show).join("–")}">· Fair Play adjusted</span>`:""}</td><td>${r.remaining}</td><td>${p.issues.length||!r.remaining?"—":formatDecimal(r.expected,2)}</td></tr>`).join("");
     return `
       <div class="p2k-expanded-details">
         <div class="p2k-perspective-note">Green accents represent ${escapeHTML(a)}; red accents represent ${escapeHTML(b)}.</div>
@@ -1184,6 +1184,7 @@
           ${row("Match win probability",pct(p.probabilities?.win),pct(p.probabilities?.loss))}
           <tr><td>Match draw probability</td><td colspan="2">${pct(p.probabilities?.draw)}</td></tr></tbody></table>
           ${scoreBar}
+          ${p.fairPlay?.adjustedBoards?`<div class="p2k-live-projection-note">Official Fair Play adjustments included on ${p.fairPlay.adjustedBoards} board${p.fairPlay.adjustedBoards===1?"":"s"} (${escapeHTML(a)} ${p.fairPlay.delta[0]>0?"+":""}${show(p.fairPlay.delta[0])}; ${escapeHTML(b)} ${p.fairPlay.delta[1]>0?"+":""}${show(p.fairPlay.delta[1])} points).</div>`:""}
           ${outcome?`<div class="p2k-live-projection-note">${escapeHTML(outcome)}</div>`:""}
           ${p.issues.length?`<div class="p2k-live-projection-note p2k-projection-warning">Board results do not reconcile with the official score. A statistical forecast is unavailable.</div>`:p.neutral?`<div class="p2k-live-projection-note p2k-projection-warning">${p.neutral} unfinished games lack a usable paired rating and use a neutral 50% expected score.</div>`:""}
         </div>

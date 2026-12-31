@@ -16,6 +16,46 @@
     if(x===undefined || y===undefined || (x!==null && y!==null && x+y!==1)) return undefined;
     return x!==null?x:y!==null?1-y:null;
   }
+  // Only an explicit match-level removal establishes a score adjustment.
+  // Account status alone is not evidence that this match has been adjusted.
+  function reconcileFairPlay(match,keys,boards,official,counted,issues) {
+    const removed=keys.map((key,i)=>{
+      const team=match.teams[key],names=new Set();
+      if(!Object.hasOwn(team,"fair_play_removals"))return names;
+      const list=team.fair_play_removals;
+      if(!Array.isArray(list)){issues.push("Invalid Fair Play removal list");return names;}
+      for(const entry of list){
+        const name=typeof entry==="string"?entry.toLowerCase():"";
+        if(!validName(name)||names.has(name)||!boards.some(b=>b.names[i]===name)){
+          issues.push("Unmatched, invalid or duplicate Fair Play removal");continue;
+        }
+        names.add(name);
+      }
+      return names;
+    });
+    if(issues.length)return null;
+    const corrections=[];
+    for(const b of boards){
+      const sides=b.names.map((name,i)=>removed[i].has(name));
+      if(!sides.some(Boolean))continue;
+      // Do not guess double-removal scoring or award points for unfinished games.
+      if(sides.every(Boolean)||b.remaining){
+        issues.push("Board "+b.number+": Fair Play removal cannot be reconciled safely");continue;
+      }
+      const score=sides[0]?[0,2]:[2,0];
+      if(score.some((v,i)=>v!==b.score[i]))corrections.push({board:b,score});
+    }
+    if(issues.length)return null;
+    const delta=[0,0];
+    for(const {board,score} of corrections)score.forEach((v,i)=>delta[i]+=v-board.score[i]);
+    if(counted.some((v,i)=>v+delta[i]!==official[i]))return null;
+    // Atomic: keep raw board evidence unless every correction is validated.
+    for(const {board,score} of corrections){
+      board.rawScore=board.score;
+      board.score=score;
+    }
+    return {delta,adjustedBoards:corrections.length};
+  }
   function build(match, id) {
     const keys=Object.keys(match?.teams || {}), total=Number(match?.boards)*2;
     const scores=keys.map(k=>match.teams[k].score).map(s=>s===null||s===undefined||s===""?NaN:Number(s));
@@ -52,8 +92,11 @@
       });
     }
     const remaining=validScores?total-scores[0]-scores[1]:null;
-    if(!validScores || remaining!==total-finished || counted.some((x,i)=>x!==scores[i])) issues.push("Official score and individual game results do not reconcile");
-    return {match,keys,total,scores:validScores?scores:null,remaining,finished,boards,issues,needed,ratings,starts,variant:String(match?.settings?.rules||"chess").toLowerCase()==="chess960"?"chess960":"chess"};
+    // Pairing/termination integrity and completion counts must reconcile first.
+    const fairPlay=validScores&&remaining===total-finished&&!issues.length
+      ?reconcileFairPlay(match,keys,boards,scores,counted,issues):null;
+    if(!fairPlay) issues.push("Official score and individual game results do not reconcile");
+    return {match,keys,total,scores:validScores?scores:null,remaining,finished,boards,issues,needed,ratings,starts,fairPlay,variant:String(match?.settings?.rules||"chess").toLowerCase()==="chess960"?"chess960":"chess"};
   }
   const statURL = name => "https://api.chess.com/pub/player/"+encodeURIComponent(name)+"/stats";
   function statRating(payload,variant) {
@@ -101,10 +144,11 @@
     const rows=data.boards.map(b=>{
       const ratings=b.names.map(n=>b.remaining?data.ratings.get(n)||null:null);
       const e=ratings.every(Boolean)?elo(ratings[0].rating,ratings[1].rating):.5;
-      return {...b,names:orient(b.names),labels:orient(b.labels),score:orient(b.score),ratings:orient(ratings),expected:b.remaining*(reverse?1-e:e),canonicalExpected:e};
+      return {...b,names:orient(b.names),labels:orient(b.labels),score:orient(b.score),...(b.rawScore?{rawScore:orient(b.rawScore)}:{}),ratings:orient(ratings),expected:b.remaining*(reverse?1-e:e),canonicalExpected:e};
     });
     const guaranteed=!scores?null:scores[0]>total/2?"win":scores[1]>total/2?"loss":r===0?"draw":null;
-    const base={scores,total,remaining:r,rows,guaranteed,issues:data.issues,needed:data.needed.size,neutral:rows.reduce((s,b)=>s+(b.ratings.every(Boolean)?0:b.remaining),0),ratingSources:[...data.ratings.values()]};
+    const fairPlay=data.fairPlay?{...data.fairPlay,delta:orient(data.fairPlay.delta)}:null;
+    const base={scores,total,remaining:r,rows,guaranteed,fairPlay,issues:data.issues,needed:data.needed.size,neutral:rows.reduce((s,b)=>s+(b.ratings.every(Boolean)?0:b.remaining),0),ratingSources:[...data.ratings.values()]};
     if(!scores || data.issues.length) return {...base,probabilities:guaranteed?{win:+(guaranteed==="win"),loss:+(guaranteed==="loss"),draw:+(guaranteed==="draw")}:null};
     const d=new Float64Array(2*r+1); d[0]=1;
     let length=0,expected=0;
