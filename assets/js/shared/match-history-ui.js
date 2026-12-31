@@ -116,7 +116,7 @@
     let start = 0;
     const fingerprintAt = index => lineupFingerprint(points[index]?.teams);
     for (let index = 1; index <= points.length; index += 1) {
-      const sameRun = index < points.length && fingerprintAt(index) === fingerprintAt(start) && points[index]?.isLive !== true;
+      const sameRun = index < points.length && fingerprintAt(index) === fingerprintAt(start) && points[index]?.isLive !== true && points[index].p2kWinProbability === points[start].p2kWinProbability && points[index].minPlayers === points[start].minPlayers;
       if (sameRun) continue;
       kept.push(points[start]);
       const last = index - 1;
@@ -126,8 +126,14 @@
     return kept.filter((point, index, all) => index === 0 || point !== all[index - 1]);
   }
 
+  function archiveTimestamp(value) {
+    let raw = String(value || "").trim();
+    if (/^\d{4}-\d\d-\d\d[ T]\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/.test(raw)) raw = raw.replace(" ", "T") + "Z";
+    return Date.parse(raw);
+  }
+
   function pointTimestamp(point, fallback = 0) {
-    const value = Date.parse(String(point?.trackedAt || ""));
+    const value = archiveTimestamp(point?.trackedAt);
     return Number.isFinite(value) ? value : fallback;
   }
 
@@ -141,7 +147,12 @@
   }
 
   function linePath(rows, xFor, yFor, key) {
-    return rows.map((row, index) => `${index === 0 ? "M" : "L"}${xFor(row.point, index).toFixed(2)},${yFor(row.point[key]).toFixed(2)}`).join(" ");
+    let move = true;
+    return rows.map((row, index) => {
+      if (row.point[key] == null || !Number.isFinite(Number(row.point[key]))) { move = true; return ""; }
+      const command = move ? "M" : "L"; move = false;
+      return `${command}${xFor(row.point, index).toFixed(2)},${yFor(row.point[key]).toFixed(2)}`;
+    }).join(" ");
   }
 
   function chartHTML(allPoints, options = {}) {
@@ -149,10 +160,14 @@
     const large = options.large === true;
     const rangeStart = clamp(Number(options.start ?? 0), 0, allPoints.length - 1);
     const rangeEnd = clamp(Number(options.end ?? (allPoints.length - 1)), rangeStart, allPoints.length - 1);
-    const rows = allPoints.slice(rangeStart, rangeEnd + 1).map((point, offset) => ({ point, sourceIndex: rangeStart + offset }));
+    const fullHistory = options.fullHistory || allPoints;
+    const indexes = new Map(fullHistory.map((point,index)=>[point,index]));
+    const rows = allPoints.slice(rangeStart, rangeEnd + 1).map(point => ({ point, sourceIndex: indexes.get(point) }));
+    const matchStart = Number.isFinite(options.matchStart) ? options.matchStart : null;
     const points = rows.map(row => row.point);
     const homeName = String(allPoints.at(-1).teams[0]?.name || allPoints.at(-1).p2kName || HOME_NAME);
     const opponentName = String(allPoints.at(-1).teams[1]?.name || allPoints.at(-1).opponentName || "Opponent");
+    const probabilityName = homeName === HOME_NAME ? HOME_SHORT : homeName;
     const width = large ? 1120 : 760;
     const height = large ? 470 : 350;
     const left = large ? 64 : 52;
@@ -167,6 +182,7 @@
     const rawTimes = rows.map((row, index) => pointTimestamp(row.point, index));
     let timeMin = Math.min(...rawTimes), timeMax = Math.max(...rawTimes);
     if (!Number.isFinite(timeMin) || !Number.isFinite(timeMax)) { timeMin = 0; timeMax = Math.max(1, rows.length - 1); }
+    if (matchStart !== null && matchStart >= timeMax) timeMax = matchStart;
     if (timeMax <= timeMin) timeMax = timeMin + 1;
     const timeSpan = timeMax - timeMin;
     const xFor = (point, localIndex) => {
@@ -203,38 +219,41 @@
       ? `<line x1="${left}" y1="${yPlayers(minimumValues[0]).toFixed(2)}" x2="${width - right}" y2="${yPlayers(minimumValues[0]).toFixed(2)}" stroke="${MINIMUM_COLOR}" stroke-width="1.2" stroke-dasharray="7 5" />`
       : `<path d="${linePath(rows, xFor, yPlayers, "minPlayers")}" fill="none" stroke="${MINIMUM_COLOR}" stroke-width="1.2" stroke-dasharray="7 5" />`;
 
+    const startX = matchStart !== null && matchStart >= timeMin && matchStart <= timeMax ? left + (matchStart-timeMin)/timeSpan*plotWidth : null;
+    const startMarker = startX === null ? "" : `<g><line x1="${startX}" y1="${top}" x2="${startX}" y2="${top+plotHeight}" stroke="#ffd078" stroke-width="2" stroke-dasharray="3 4" data-p2k-history-match-start="1"/><text x="${Math.max(left+4,startX-5)}" y="${top+12}" fill="#ffd078" text-anchor="${startX-left<80?"start":"end"}" font-size="10">Match start</text><title>Reported start: ${escapeHTML(formatTimestamp(new Date(matchStart).toISOString()))}</title></g>`;
     const pointGroups = rows.map((row, localIndex) => {
       const point = row.point;
       const x = xFor(point, localIndex);
       const previousX = localIndex === 0 ? left : (xFor(rows[localIndex - 1].point, localIndex - 1) + x) / 2;
-      const nextX = localIndex === rows.length - 1 ? width - right : (x + xFor(rows[localIndex + 1].point, localIndex + 1)) / 2;
+      const nextX = localIndex === rows.length - 1 ? (startX !== null ? Math.min(width-right,x+Math.max(4,Math.min(25,(startX-x)/2))) : width - right) : (x + xFor(rows[localIndex + 1].point, localIndex + 1)) / 2;
       const tooltip = [
         point.isLive ? "Latest verified API lineup" : formatTimestamp(point.trackedAt),
         `${homeName}: ${point.p2kCount} registered`,
         `${opponentName}: ${point.opponentCount} registered`,
         `Minimum required: ${point.minPlayers || 0}`,
-        `${HOME_SHORT} win probability: ${(point.p2kWinProbability * 100).toFixed(1)}%`,
+        `${probabilityName} win probability: ${point.p2kWinProbability == null ? "Unavailable" : (point.p2kWinProbability * 100).toFixed(1)+"%"}`,
         "Click for lineup evolution"
       ].join(" | ");
       return `<g>
         <circle cx="${x.toFixed(2)}" cy="${yPlayers(point.p2kCount).toFixed(2)}" r="${point.isLive ? 4.6 : 3.5}" fill="${HOME_COLOR}" stroke="${point.isLive ? "#fff" : "#171513"}" stroke-width="1.2" />
         <circle cx="${x.toFixed(2)}" cy="${yPlayers(point.opponentCount).toFixed(2)}" r="${point.isLive ? 4.6 : 3.5}" fill="${OPPONENT_COLOR}" stroke="${point.isLive ? "#fff" : "#171513"}" stroke-width="1.2" />
-        <circle cx="${x.toFixed(2)}" cy="${yProbability(point.p2kWinProbability).toFixed(2)}" r="${point.isLive ? 4.2 : 3}" fill="${PROBABILITY_COLOR}" stroke="${point.isLive ? "#fff" : "#171513"}" stroke-width="1.2" />
+        ${point.p2kWinProbability == null ? "" : `<circle cx="${x.toFixed(2)}" cy="${yProbability(point.p2kWinProbability).toFixed(2)}" r="${point.isLive ? 4.2 : 3}" fill="${PROBABILITY_COLOR}" stroke="${point.isLive ? "#fff" : "#171513"}" stroke-width="1.2" />`}
         <rect class="p2k-history-hit" data-p2k-history-index="${row.sourceIndex}" x="${previousX.toFixed(2)}" y="${top}" width="${Math.max(1, nextX - previousX).toFixed(2)}" height="${plotHeight}" fill="transparent" tabindex="0" role="button" aria-label="${escapeAttribute(point.isLive ? "Latest verified API lineup" : formatTimestamp(point.trackedAt))}. Open lineup evolution."><title>${escapeAttribute(tooltip)}</title></rect>
       </g>`;
     }).join("");
 
-    const heading = large ? "" : `<div class="p2k-chart-heading"><div class="p2k-chart-title">Lineup evolution and win-probability history<button type="button" class="p2k-info-mark p2k-info-button" aria-expanded="false" aria-controls="p2kSharedInfoPopover" aria-label="Recruitment tracking graph information" data-p2k-info-message="Stored UTC snapshots are plotted on a real time axis and the final point is refreshed from the current live Chess.com match sheet. The green/red lines show registrations and the blue line shows modeled ${HOME_SHORT} win probability.">i</button></div><div class="p2k-history-chart-actions"><button class="p2k-chart-expand p2k-history-expand" type="button" data-p2k-history-expand>View larger</button></div></div>`;
+    const heading = large ? "" : `<div class="p2k-chart-heading"><div class="p2k-chart-title">Lineup evolution and win-probability history<button type="button" class="p2k-info-mark p2k-info-button" aria-expanded="false" aria-controls="p2kSharedInfoPopover" aria-label="Recruitment tracking graph information" data-p2k-info-message="Stored registration snapshots are plotted on a real time axis. Once a match starts, only pre-start registration data is shown. The blue line is the historical rating-based win probability.">i</button></div><div class="p2k-history-chart-actions"><button class="p2k-chart-expand p2k-history-expand" type="button" data-p2k-history-expand>View larger</button></div></div>`;
     return `${heading}
       <div class="p2k-chart-wrap p2k-history-chart-wrap">
         <div class="p2k-chart-scroll">
-          <svg class="p2k-chart-svg p2k-history-chart" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Registration history for ${escapeAttribute(homeName)} and ${escapeAttribute(opponentName)}, minimum required players, and ${HOME_SHORT} win probability">
+          <svg class="p2k-chart-svg p2k-history-chart" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Registration history for ${escapeAttribute(homeName)} and ${escapeAttribute(opponentName)}, minimum required players, and ${escapeAttribute(probabilityName)} win probability">
             ${grid}
             <line x1="${left}" y1="${top + plotHeight}" x2="${width - right}" y2="${top + plotHeight}" stroke="rgba(255,255,255,.22)" stroke-width="1" />
             ${minimumPath}
             <path d="${homePath}" fill="none" stroke="${HOME_COLOR}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" />
             <path d="${opponentPath}" fill="none" stroke="${OPPONENT_COLOR}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" />
             <path d="${probabilityPath}" fill="none" stroke="${PROBABILITY_COLOR}" stroke-width="2" stroke-dasharray="4 3" stroke-linejoin="round" stroke-linecap="round" />
+            ${startMarker}
             ${pointGroups}
           </svg>
         </div>
@@ -242,10 +261,10 @@
           <span><i class="p2k-chart-swatch" style="background:${HOME_COLOR}"></i>${escapeHTML(homeName)} registrations</span>
           <span><i class="p2k-chart-swatch" style="background:${OPPONENT_COLOR}"></i>${escapeHTML(opponentName)} registrations</span>
           <span><i class="p2k-chart-swatch p2k-history-minimum-swatch"></i>Minimum required</span>
-          <span><i class="p2k-chart-swatch p2k-history-probability-swatch"></i>${HOME_SHORT} win probability</span>
+          <span><i class="p2k-chart-swatch p2k-history-probability-swatch"></i>${escapeHTML(probabilityName)} win probability</span>
           ${points.some(point=>point.isLive)?'<span><i class="p2k-chart-swatch p2k-history-live-swatch"></i>Latest verified API lineup</span>':''}
         </div>
-        <div class="p2k-chart-note">Real UTC timescale · ${points.some(point=>point.isLive)?"final point is the latest verified API lineup":"archived observations only; no verified live point"} · hover for exact values · click a point for changes.</div>
+        <div class="p2k-chart-note">Real UTC timescale · ${matchStart !== null?"registration history ends at reported match start":points.some(point=>point.isLive)?"final point is the latest verified API lineup":"archived observations only; no verified live point"} · hover for exact values · click a point for changes. <button type="button" class="p2k-history-details-nav" data-p2k-history-browse>Browse all recordings (${fullHistory.filter(p=>!p.isLive).length})</button></div>
         <div class="p2k-history-details-slot" aria-live="polite"></div>
       </div>`;
   }
@@ -351,6 +370,44 @@
     ].join("\n").trim();
   }
 
+  function csvCell(value) {
+    let text = value == null ? "" : String(value);
+    // Spreadsheet formula protection for user-controlled text, even after leading whitespace.
+    if (typeof value !== "number" && /^[\s\uFEFF]*[=+@-]|^[\t\r\n]/.test(text)) text = "'" + text;
+    return '"' + text.replace(/"/g, '""') + '"';
+  }
+
+  function snapshotCSV(snapshot, id) {
+    const rows = [["match_id","recorded_at_utc","team","team_identity","username","rating","timeout_percent","rd","status"]];
+    const stamp = archiveTimestamp(snapshot.trackedAt);
+    const recorded = Number.isFinite(stamp) ? new Date(stamp).toISOString() : snapshot.trackedAt;
+    for (const team of normalizeTeams(snapshot.match)) {
+      for (const player of team.players) {
+        const numeric = (value, positive=false) => (typeof value === "number" || (typeof value === "string" && value.trim() !== "")) && Number.isFinite(Number(value)) && (positive ? Number(value)>0 : Number(value)>=0) ? Number(value) : "";
+        const rating = numeric(player?.rating ?? player?.elo, true);
+        let timeout = "";
+        for (const field of ["timeout_percent","timeout_percentage","timeout_rate","timeout"]) {
+          const value = numeric(player?.[field]);
+          if (value !== "") { timeout = value; break; }
+        }
+        rows.push([id,recorded,team.name,team.identity,player?.username ?? player?.name ?? player?.user ?? "",rating,timeout,numeric(player?.rd),player?.status ?? ""]);
+      }
+    }
+    return "\uFEFF" + rows.map(row=>row.map(csvCell).join(",")).join("\r\n") + "\r\n";
+  }
+
+  function downloadSnapshot(point, id, index, format) {
+    if (!point?.archive || point.isLive) return;
+    const stamp = archiveTimestamp(point.archive.trackedAt);
+    const time = Number.isFinite(stamp) ? new Date(stamp).toISOString().replace(/[:.]/g,"-") : "unknown-time";
+    const name = `P2K-match-${id || "archive"}-registration-${time}-${index+1}.${format}`;
+    const content = format === "json" ? JSON.stringify(point.archive, null, 2)+"\n" : snapshotCSV(point.archive,id);
+    const url = URL.createObjectURL(new Blob([content],{type:format==="json"?"application/json":"text/csv;charset=utf-8"}));
+    const link = document.createElement("a");
+    link.href=url; link.download=name; document.body.appendChild(link);
+    try { link.click(); } finally { link.remove(); window.setTimeout(()=>URL.revokeObjectURL(url),1000); }
+  }
+
   async function copyPlainText(text) {
     if (navigator.clipboard?.writeText && window.isSecureContext) {
       await navigator.clipboard.writeText(text);
@@ -392,6 +449,8 @@
           <button type="button" class="p2k-history-details-nav" data-p2k-history-previous title="Show the previous recording">Previous</button>
           <button type="button" class="p2k-history-details-nav" data-p2k-history-next title="Show the next recording">Next</button>
           <button type="button" class="p2k-history-details-copy" title="Copy the displayed changes as plain text">Copy text</button>
+          <button type="button" class="p2k-history-details-nav" data-p2k-history-download="json">Download JSON</button>
+          <button type="button" class="p2k-history-details-nav" data-p2k-history-download="csv">Download CSV</button>
           <button type="button" class="p2k-history-details-close">Close</button>
         </div>
       </div>
@@ -426,6 +485,10 @@
         button.classList.remove("p2k-history-copy-success", "p2k-history-copy-error");
       }, 1700);
     });
+    panel.querySelectorAll("[data-p2k-history-download]").forEach(button=>button.addEventListener("click",()=>{
+      const index=Number(panel.dataset.index || 0);
+      downloadSnapshot(panel._p2kPoints?.[index],panel._p2kMatchId,index,button.dataset.p2kHistoryDownload);
+    }));
     detailsPanels.set(host, panel);
     return panel;
   }
@@ -438,14 +501,19 @@
     if (openDetailsPanel && openDetailsPanel !== panel) closeDetails(openDetailsPanel);
     panel.querySelector(".p2k-history-details-title").textContent = "Lineup evolution";
     panel.querySelector(".p2k-history-details-subtitle").textContent = `${point.isLive ? "Latest verified API lineup" : formatTimestamp(point.trackedAt)} · Recording ${index + 1} of ${points.length}`;
-    const probability = 100 * Number(point.p2kWinProbability || 0);
-    const previousProbability = previous ? 100 * Number(previous.p2kWinProbability || 0) : null;
-    const delta = previousProbability === null ? null : probability - previousProbability;
-    const winRate = `<section class="p2k-history-winrate"><span>Modeled ${HOME_SHORT} win probability</span><strong>${probability.toFixed(1)}%</strong><small>${point.isLive ? "Latest verified API model" : "Archived model"}${delta === null ? " · baseline" : ` · ${delta >= 0 ? "+" : ""}${delta.toFixed(1)} percentage points vs previous timeslot`}</small></section>`;
+    const probability = point.p2kWinProbability == null ? null : 100 * point.p2kWinProbability;
+    const previousProbability = previous?.p2kWinProbability == null ? null : 100 * previous.p2kWinProbability;
+    const delta = probability === null || previousProbability === null ? null : probability - previousProbability;
+    const probabilityText = probability === null ? "Unavailable" : probability.toFixed(1)+"%";
+    const probabilityName = point.teams[0]?.name === HOME_NAME ? HOME_SHORT : point.teams[0]?.name || HOME_SHORT;
+    const winRate = `<section class="p2k-history-winrate"><span>Modeled ${escapeHTML(probabilityName)} win probability</span><strong>${probabilityText}</strong><small>${point.isLive ? "Latest verified API model" : "Archived model"}${delta === null ? " · baseline" : ` · ${delta >= 0 ? "+" : ""}${delta.toFixed(1)} percentage points vs previous timeslot`}</small></section>`;
     panel.querySelector(".p2k-history-details-columns").innerHTML = winRate + point.teams.slice(0, 2).map((team, teamIndex) => teamPanel(team, previous?.teams?.[teamIndex], index === 0)).join("");
-    panel.dataset.plainText = `${changesPlainText(point, previous, index, points.length)}\n\nModeled ${HOME_SHORT} win probability: ${probability.toFixed(1)}%${delta === null ? "" : ` (${delta >= 0 ? "+" : ""}${delta.toFixed(1)} pp vs previous)`}`;
+    panel.dataset.plainText = `${changesPlainText(point, previous, index, points.length)}\n\nModeled ${probabilityName} win probability: ${probabilityText}${delta === null ? "" : ` (${delta >= 0 ? "+" : ""}${delta.toFixed(1)} pp vs previous)`}`;
     panel.dataset.index = String(index);
     panel._p2kPoints = points;
+    panel._p2kMatchId = host._p2kMatchId || host.dataset.p2kMatchHistory || matchId(point.archive?.match?.["@id"] || point.archive?.match?.url);
+    panel.querySelectorAll("[data-p2k-history-download]").forEach(button=>{button.disabled = !point.archive || point.isLive;});
+    panel.querySelector(".p2k-history-details-note").textContent=point.isLive?"Latest verified API lineup (not an archived recording).":"Exports include both full archived team lineups; missing fields remain missing in JSON or empty in CSV.";
     panel.querySelector("[data-p2k-history-previous]").disabled = index <= 0;
     panel.querySelector("[data-p2k-history-next]").disabled = index >= points.length - 1;
     host.querySelectorAll("[data-p2k-history-index]").forEach(target => target.setAttribute("aria-expanded", "false"));
@@ -458,29 +526,32 @@
   }
 
 
-  function renderHistoryHost(host, points, { large = false } = {}) {
-    host.innerHTML = chartHTML(points, { large, start: 0, end: points.length - 1 });
-    bindPointActions(host, points, { large });
+  function renderHistoryHost(host, points, { large = false, matchStart = null, id = "" } = {}) {
+    const graphPoints = omitUnchangedLineups(points);
+    if(id)host._p2kMatchId=id;
+    host.innerHTML = chartHTML(graphPoints, { large, fullHistory:points, matchStart });
+    bindPointActions(host, points, { large, matchStart, id });
   }
 
-  function openLargerChart(host, points, trigger) {
+  function openLargerChart(host, points, trigger, options = {}) {
     const modal = window.P2K_UPCOMING_CHART_MODAL;
     if (!modal?.open || !Array.isArray(points) || !points.length) return;
     const homeName = String(points.at(-1)?.teams?.[0]?.name || points.at(-1)?.p2kName || HOME_NAME);
     const opponentName = String(points.at(-1)?.teams?.[1]?.name || points.at(-1)?.opponentName || "Opponent");
     modal.open({
-      titleHTML: `Lineup evolution — ${escapeHTML(homeName)} vs ${escapeHTML(opponentName)}<button type="button" class="p2k-info-mark p2k-info-button" aria-expanded="false" aria-controls="p2kSharedInfoPopover" aria-label="Recruitment tracking graph information" data-p2k-info-message="The enlarged graph uses a real UTC timescale and ends with the latest verified API lineup when available. Hover or tap for values and select a timeslot for player changes.">i</button>`,
+      titleHTML: `Lineup evolution — ${escapeHTML(homeName)} vs ${escapeHTML(opponentName)}<button type="button" class="p2k-info-mark p2k-info-button" aria-expanded="false" aria-controls="p2kSharedInfoPopover" aria-label="Recruitment tracking graph information" data-p2k-info-message="The enlarged graph uses a real UTC timescale. After match start it shows the registration archive only. Select a timeslot to see changes and download the complete archived recording.">i</button>`,
       bodyHTML: `<div class="p2k-match-history p2k-history-large-host"></div>`,
       trigger,
       afterRender: body => {
         const largeHost = body.querySelector(".p2k-history-large-host");
-        if (largeHost) renderHistoryHost(largeHost, points, { large: true });
+        if (largeHost) renderHistoryHost(largeHost, points, { ...options, large: true });
       }
     });
   }
 
-  function bindPointActions(host, points, { large = false } = {}) {
-    host.querySelector("[data-p2k-history-expand]")?.addEventListener("click", event => openLargerChart(host, points, event.currentTarget));
+  function bindPointActions(host, points, options = {}) {
+    host.querySelector("[data-p2k-history-expand]")?.addEventListener("click", event => openLargerChart(host, points, event.currentTarget, options));
+    host.querySelector("[data-p2k-history-browse]")?.addEventListener("click",event=>openChanges(host,points,Math.max(0,points.length-1-Number(Boolean(points.at(-1)?.isLive))),event.currentTarget));
     host.querySelectorAll("[data-p2k-history-index]").forEach(target => {
       target.setAttribute("aria-expanded", "false");
       const open = () => openChanges(host, points, Number(target.dataset.p2kHistoryIndex), target);
@@ -495,6 +566,7 @@
   function createContext(id, result) {
     return {
       id: matchId(id),
+      observedMatch: result?.data || null,
       liveMatch: ["MISS", "REFRESH"].includes(result?.cacheState) && (!result.sourceCheck || result.sourceCheck.freshness==="recent") ? result.data : null,
       observedAt: Number.isFinite(Number(result?.fetchedAt)) && Number(result.fetchedAt)>0 ? new Date(Number(result.fetchedAt)).toISOString() : "",
       archivePromise: null
@@ -516,6 +588,43 @@
       if (context?.archivePromise === promise) context.archivePromise = null;
       return [];
     }
+  }
+
+  function registrationSheet(match) {
+    const status = String(match?.status || "").toLowerCase().replace(/[-\s]+/g,"_");
+    if (["registration","registered","registering","open"].includes(status)) return true;
+    // Legacy sheets without status are accepted only if they contain two
+    // unstarted rosters (no actual board or game result fields).
+    return !status && normalizeTeams(match).length===2 && normalizeTeams(match).every(t=>t.players.every(p=>!p?.board && !p?.played_as_white && !p?.played_as_black));
+  }
+
+  function reportedMatchStart(match) {
+    const status = String(match?.status || "").toLowerCase().replace(/[-\s]+/g,"_");
+    const start = Number(match?.start_time);
+    return ["in_progress","inprogress","started","playing","finished","complete","completed"].includes(status) && Number.isFinite(start) && start>0 ? start*1000 : null;
+  }
+
+  function buildHistory(snapshots, observedMatch, liveMatch, observedAt, summarize) {
+    const matchStart = reportedMatchStart(observedMatch ?? liveMatch);
+    const records = snapshots.filter(s=>registrationSheet(s?.match) && Number.isFinite(archiveTimestamp(s.trackedAt)) && (matchStart===null || archiveTimestamp(s.trackedAt)<=matchStart))
+      .sort((a,b)=>archiveTimestamp(a.trackedAt)-archiveTimestamp(b.trackedAt));
+    if(!records.length)return {points:[],matchStart};
+    const definitions=buildTeamDefinitions(records);
+    const points=[];
+    const addPoint=(match,trackedAt,isLive=false,archive=null)=>{
+      const teams=resolveTeams(match,definitions);
+      let summary=null;
+      try {summary=summarize(match);}catch(_){}
+      const probability=summary?.p2kWinProbability;
+      points.push({trackedAt:String(trackedAt||""),isLive,archive,teams,
+        p2kName:teams[0]?.name || HOME_NAME,opponentName:teams[1]?.name || "Opponent",
+        p2kCount:teams[0]?.players?.length || 0,opponentCount:teams[1]?.players?.length || 0,
+        minPlayers:Math.max(0,Number(summary?.minPlayers ?? match?.settings?.min_team_players)||0),
+        p2kWinProbability:probability!=null && Number.isFinite(Number(probability)) ? clamp(Number(probability),0,1) : null});
+    };
+    records.forEach(record=>addPoint(record.match,record.trackedAt,false,record));
+    if(matchStart===null && (!observedMatch || registrationSheet(observedMatch)) && registrationSheet(liveMatch) && observedAt && archiveTimestamp(observedAt)>=pointTimestamp(points.at(-1)))addPoint(liveMatch,observedAt,true);
+    return {points,matchStart};
   }
 
   async function hydrateHost(host, context = null) {
@@ -545,36 +654,9 @@
         } catch (_) { /* Archived history remains usable. */ }
       }
       if (host.isConnected === false) return;
-      const definitionSource = snapshots;
-      const definitions = buildTeamDefinitions(definitionSource);
-      const points = [];
-      const addPoint = (match, trackedAt, isLive = false) => {
-        try {
-          const summary = summarize(match);
-          if (!summary || !Number.isFinite(Number(summary.p2kWinProbability))) return;
-          const teams = resolveTeams(match, definitions);
-          points.push({
-            trackedAt: String(trackedAt || ""), isLive,
-            teams,
-            p2kName: String(summary.p2kName || teams[0]?.name || HOME_NAME),
-            opponentName: String(summary.opponentName || teams[1]?.name || "Opponent"),
-            p2kCount: teams[0]?.players?.length ?? Math.max(0, Number(summary.p2kCount) || 0),
-            opponentCount: teams[1]?.players?.length ?? Math.max(0, Number(summary.opponentCount) || 0),
-            minPlayers: Math.max(0, Number(summary.minPlayers) || 0),
-            p2kWinProbability: clamp(Number(summary.p2kWinProbability), 0, 1)
-          });
-        } catch (_) { /* Ignore an individual incompatible sheet. */ }
-      };
-      snapshots.forEach(snapshot => addPoint(snapshot.match, snapshot.trackedAt, false));
-      const historicalPointCount = points.length;
-      if (!historicalPointCount) return;
-      // A newly stored archive may be later than our original match response.
-      // Never append the older response as the graph's "current" point.
-      if (liveMatch && observedAt && Date.parse(observedAt) >= points.reduce((latest, point) => Math.max(latest, pointTimestamp(point)), 0)) addPoint(liveMatch, observedAt, true);
-      points.sort((a, b) => pointTimestamp(a) - pointTimestamp(b) || Number(a.isLive) - Number(b.isLive));
-      const graphPoints = omitUnchangedLineups(points);
-      if (!graphPoints.length) return;
-      renderHistoryHost(host, graphPoints);
+      const {points,matchStart}=buildHistory(snapshots,matchingContext?.observedMatch || liveMatch,liveMatch,observedAt,summarize);
+      if(!points.length)return;
+      renderHistoryHost(host,points,{matchStart,id});
       host.hidden = false;
       host.dataset.p2kHistoryLoaded = "true";
     } catch (_) {

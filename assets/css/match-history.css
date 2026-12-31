@@ -218,3 +218,12 @@
 /* v2.8.5 lineup modal: probability is a full-width summary above the two side-by-side lineups. */
 .p2k-history-winrate{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;column-gap:10px;row-gap:4px;margin:0 0 6px;padding:9px 11px}
 .p2k-history-winrate>span{display:block}.p2k-history-winrate>strong{display:block;font-size:18px}.p2k-history-winrate>small{grid-column:1/-1;display:block;line-height:1.45}
+
+/* Additional registration archive export controls. */
+.p2k-history-details-actions { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; max-width: 70%; }
+.p2k-history-details-header > div:first-child { min-width: 0; }
+[data-p2k-history-browse] { margin-left: .4em; }
+@media(max-width:600px) {
+  .p2k-history-details-header { flex-direction: column; }
+  .p2k-history-details-actions { max-width: 100%; justify-content: flex-start; }
+}

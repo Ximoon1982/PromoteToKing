@@ -1152,8 +1152,9 @@
   }
 
   function inProgressProjectionHTML(analysis) {
+    const historyChart = window.P2K_MATCH_HISTORY_UI?.placeholderHTML?.(analysis.raw?.["@id"] || analysis.raw?.url || state.matchId) || "";
     const p = analysis.startedProjection;
-    if (!p) return '<div class="p2k-detail-line">Ongoing match data unavailable.</div>';
+    if (!p) return '<div class="p2k-detail-line">Ongoing match data unavailable.</div>'+historyChart;
     const [a,b] = [analysis.selectedName,analysis.otherName];
     const show = value => value == null ? "—" : formatDecimal(value,1);
     const interval = value => value ? value.map(show).join("–") : "—";
@@ -1188,6 +1189,7 @@
         </div>
         ${charts?renderCumulativeRatingHTML(charts.cumulativeRatingData,a,b,{remaining:true,matchKey:analysis.cacheKey}):""}
         ${charts?renderRatingHistogramHTML(charts.ratingBracketHistogram,{},a,b,{remaining:true,matchKey:analysis.cacheKey}):""}
+        ${historyChart}
         <details class="p2k-board-projection-details"><summary>Board-by-board results and projection (${p.rows.length} boards)</summary>
           <div class="p2k-board-projection-scroll"><table class="p2k-board-projection-table"><thead><tr><th>Board</th><th>${escapeHTML(a)}</th><th>${escapeHTML(b)}</th><th>Current score</th><th>Games left</th><th>Expected remaining points for ${escapeHTML(a)}</th></tr></thead><tbody>${rows}</tbody></table></div>
         </details>
@@ -1318,7 +1320,7 @@
   }
 
   window.P2K_MATCH_HISTORY_SUMMARIZER = rawMatch => {
-    const p2kKey = teamKeyForClub(rawMatch, TGP?.clubSlug || window.P2K_SITE_CONFIG?.clubSlug || "promote-to-king");
+    const p2kKey = teamKeyForClub(rawMatch, TGP?.clubSlug || window.P2K_SITE_CONFIG?.clubSlug || "promote-to-king") || teamEntries(rawMatch)[0]?.[0];
     if (!p2kKey) return null;
     const analysis = analyzePerspective(rawMatch, p2kKey);
     if (!analysis?.details) return null;
@@ -1355,7 +1357,7 @@
 
   function detailedInfoHTML(analysis) {
     if (isMatchInProgress(analysis.raw)) return inProgressProjectionHTML(analysis);
-    if (isMatchFinished(analysis.raw) && !analysis.details.boardCount) return finishedScorePanelHTML(analysis);
+    if (isMatchFinished(analysis.raw) && !analysis.details.boardCount) return finishedScorePanelHTML(analysis) + (window.P2K_MATCH_HISTORY_UI?.placeholderHTML?.(analysis.raw?.["@id"] || analysis.raw?.url || state.matchId) || "");
     const details = analysis.details;
     const selectedName = analysis.selectedName;
     const otherName = analysis.otherName;
