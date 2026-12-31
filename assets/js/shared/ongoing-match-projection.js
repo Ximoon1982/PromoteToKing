@@ -106,8 +106,9 @@
   // not-before time. Bound local waiting, never bypass the controller.
   const pause = ms => new Promise(resolve=>setTimeout(resolve,ms));
   function deferUntil(error,now) {
-    return Math.max(now+1,Number(error?.notBeforeMs)||0,now+Math.max(0,Number(error?.retryAfterMs)||0),
-      !error?.notBeforeMs&&!error?.retryAfterMs?now+1000:0);
+    const deadline=Number(error?.notBeforeMs);
+    if(Number.isFinite(deadline)&&deadline>0)return Math.max(now+1,deadline);
+    return now+Math.max(1000,Number(error?.retryAfterMs)||0);
   }
   async function retryDeferred(request,{clock=Date.now,sleep=pause,waitBudgetMs=20000,maxPasses=3,onWait=()=>{}}={}) {
     const end=clock()+waitBudgetMs;
@@ -163,12 +164,14 @@
     for(let pass=0;pass<maxPasses;pass++){
       let pending=names.filter(n=>states.get(n)?.state==="pending");
       if(!pending.length)break;
-      const next=Math.min(...pending.map(n=>states.get(n).until));
-      if(next>clock()){
-        if(next>end)break;
-        await sleep(Math.max(0,next-clock()));
-      }
-      pending=pending.filter(n=>states.get(n).until<=clock());
+      // Group eligible deferred entries at the latest deadline inside the
+      // local budget. Otherwise staggered deadlines exhaust passes on just
+      // one or two names, leaving the rest pending unnecessarily.
+      const eligible=pending.filter(n=>states.get(n).until<=Math.max(end,clock()));
+      if(!eligible.length)break;
+      const next=Math.max(...eligible.map(n=>states.get(n).until));
+      if(next>clock())await sleep(Math.max(0,next-clock()));
+      pending=eligible.filter(n=>states.get(n).until<=clock());
       if(!pending.length)break;
       try{
         const result=await api.processPriority(pending,async name=>{

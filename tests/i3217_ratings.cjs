@@ -29,10 +29,10 @@ const deferred=(t,delay)=>Object.assign(Error('controller deferred'),{deferred:t
 (async()=>{
  const d=make(),names=[...d.needed],two=new Set(names.filter(n=>n.startsWith('t2')).slice(0,2));
  assert.equal(names.length,94);
- let h=harness(d,(n,k,t)=>{if(!two.has(n)&&k===1)throw deferred(t,1000);return value(n,t);});
+ let h=harness(d,(n,k,t)=>{if(!two.has(n)&&k===1)throw deferred(t,1000+names.indexOf(n));return value(n,t);});
  await h.hydrate();
  assert.deepEqual(h.batches.map(x=>x.length),[94,92]);assert.equal(h.greenReads,94);
- assert.deepEqual(h.sleepCalls,[1000]);assert.equal(d.ratings.size,94);
+ assert.deepEqual(h.sleepCalls,[1000+Math.max(...names.filter(n=>!two.has(n)).map(n=>names.indexOf(n)))]);assert.equal(d.ratings.size,94);
  assert.deepEqual(M.project(d,'team1',elo).acquisition,{current:94,pending:0,failed:0,unavailable:0});
  assert.equal(M.project(d,'team1',elo).neutral,0);
  assert.equal(h.reads.get([...two][0]),1);
