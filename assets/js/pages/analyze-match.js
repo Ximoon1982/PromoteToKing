@@ -32,6 +32,7 @@
     preferredClubSlug: "",
     lockedClubScope: false,
     startedMatchData: null,
+    ratingResumeActive: false,
     analysis: null,
     clubProfiles: new Map(),
     clubProfileRequests: new Map(),
@@ -1163,6 +1164,16 @@
     const outcome = p.guaranteed ? (p.guaranteed==="draw"?"The match is mathematically drawn.":(p.guaranteed==="win"?a:b)+" has mathematically secured the win.") : "";
     const scoreBar = p.scores ? `<div class="p2k-ongoing-score-bar" role="img" aria-label="${escapeAttribute(a)}: ${show(p.scores[0])}; ${escapeAttribute(b)}: ${show(p.scores[1])}; ${p.remaining} games remaining"><span style="width:${100*p.scores[0]/p.total}%"></span><span style="width:${100*p.remaining/p.total}%"></span><span style="width:${100*p.scores[1]/p.total}%"></span></div><div class="p2k-ongoing-score-label">${p.total-p.remaining} / ${p.total} games completed · ${p.remaining} remaining</div>` : "";
     const charts = analysis.startedCharts;
+    const acquisition = p.acquisition;
+    const coverage = [0,1].map(side=>{
+      const players=new Map(p.rows.filter(r=>r.remaining).map(r=>[r.names[side],r.ratings[side]]));
+      return {total:players.size,rated:[...players.values()].filter(Boolean).length};
+    });
+    const coverageText = `${a}: ${coverage[0].rated}/${coverage[0].total} · ${b}: ${coverage[1].rated}/${coverage[1].total}`;
+    const showRatingCharts = charts && coverage.every(c=>c.rated>0);
+    const partialCoverage = coverage.some(c=>c.rated<c.total);
+    const resumable = !p.issues.length && (acquisition.pending||acquisition.failed);
+    const neutralOnly = !p.issues.length&&p.remaining>0&&p.neutral===p.remaining;
     const sourceCounts = {};
     p.ratingSources.forEach(r=>sourceCounts[r.source]=(sourceCounts[r.source]||0)+1);
     const sourceText = Object.entries(sourceCounts).map(([source,n])=>n+" "+source).join(" · ") || "No usable ratings";
@@ -1175,7 +1186,7 @@
       <div class="p2k-expanded-details">
         <div class="p2k-perspective-note">Green accents represent ${escapeHTML(a)}; red accents represent ${escapeHTML(b)}.</div>
         <div class="p2k-prediction-panel ${p.guaranteed==="win"?"p2k-prediction-positive":p.guaranteed==="loss"?"p2k-prediction-negative":"p2k-prediction-neutral"}">
-          <table class="p2k-detail-table" aria-label="Ongoing match forecast"><thead><tr><th>Ongoing match forecast${infoMarkHTML("Completed points remain fixed. Current variant-specific player ratings estimate the remaining games using the same Elo half-point probability model as registration. No board position is evaluated. Intervals assume independent outcomes.", "Forecast methodology")}</th><th class="p2k-team-column-selected">${escapeHTML(a)}</th><th class="p2k-team-column-other">${escapeHTML(b)}</th></tr></thead><tbody>
+          <table class="p2k-detail-table" aria-label="Ongoing match forecast"><thead><tr><th>Ongoing match forecast${neutralOnly?" — neutral-only estimate":""}${infoMarkHTML("Completed points remain fixed. Current variant-specific player ratings estimate the remaining games using the same Elo half-point probability model as registration. No board position is evaluated. Intervals assume independent outcomes.", "Forecast methodology")}</th><th class="p2k-team-column-selected">${escapeHTML(a)}</th><th class="p2k-team-column-other">${escapeHTML(b)}</th></tr></thead><tbody>
           ${row("Current score",show(p.scores?.[0]),show(p.scores?.[1]))}
           ${row("Most likely final score",show(p.mode?.[0]),show(p.mode?.[1]))}
           ${row("Expected final score",show(p.expected?.[0]),show(p.expected?.[1]))}
@@ -1188,8 +1199,11 @@
           ${outcome?`<div class="p2k-live-projection-note">${escapeHTML(outcome)}</div>`:""}
           ${p.issues.length?`<div class="p2k-live-projection-note p2k-projection-warning">Board results do not reconcile with the official score. A statistical forecast is unavailable.</div>`:p.neutral?`<div class="p2k-live-projection-note p2k-projection-warning">${p.neutral} unfinished games lack a usable paired rating and use a neutral 50% expected score.</div>`:""}
         </div>
-        ${charts?renderCumulativeRatingHTML(charts.cumulativeRatingData,a,b,{remaining:true,matchKey:analysis.cacheKey}):""}
-        ${charts?renderRatingHistogramHTML(charts.ratingBracketHistogram,{},a,b,{remaining:true,matchKey:analysis.cacheKey}):""}
+        ${!p.issues.length&&p.remaining? `<div class="p2k-detail-line"><strong>Rating coverage:</strong> ${escapeHTML(coverageText)}. ${partialCoverage?"Only players with usable ratings are represented; this is not the full remaining lineup.":""} ${!showRatingCharts?"Comparative rating plots are unavailable until both teams have usable ratings.":""}</div>
+        <div class="p2k-detail-line">Rating acquisition: ${acquisition.current} current · ${acquisition.pending} pending · ${acquisition.failed} failed · ${acquisition.unavailable} unavailable. ${p.remaining-p.neutral}/${p.remaining} unfinished games with paired ratings.
+        ${resumable?`<button type="button" class="p2k-chart-expand" data-rating-resume ${state.ratingResumeActive?"disabled":""}>${state.ratingResumeActive?"Resuming ratings…":"Resume rating acquisition"}</button>`:""}</div>`:""}
+        ${showRatingCharts?renderCumulativeRatingHTML(charts.cumulativeRatingData,a,b,{remaining:true,matchKey:analysis.cacheKey}):""}
+        ${showRatingCharts?renderRatingHistogramHTML(charts.ratingBracketHistogram,{},a,b,{remaining:true,matchKey:analysis.cacheKey}):""}
         ${historyChart}
         <details class="p2k-board-projection-details"><summary>Board-by-board results and projection (${p.rows.length} boards)</summary>
           <div class="p2k-board-projection-scroll"><table class="p2k-board-projection-table"><thead><tr><th>Board</th><th>${escapeHTML(a)}</th><th>${escapeHTML(b)}</th><th>Current score</th><th>Games left</th><th>Expected remaining points for ${escapeHTML(a)}</th></tr></thead><tbody>${rows}</tbody></table></div>
@@ -1606,6 +1620,14 @@
       chartModalTitle.textContent=`${state.rawMatch?.name || "Match"} — ${subject} by rating bracket`;
       chartModalBody.innerHTML=renderRatingHistogramHTML(d.ratingBracketHistogram,d.ratingStatistics||{},analysis.selectedName,analysis.otherName,{large:true,remaining});
     }
+    if(remaining){
+      const rows=analysis.startedProjection.rows;
+      const counts=[0,1].map(side=>{
+        const players=new Map(rows.filter(r=>r.remaining).map(r=>[r.names[side],r.ratings[side]]));
+        return `${[...players.values()].filter(Boolean).length}/${players.size}`;
+      });
+      chartModalBody.insertAdjacentHTML("afterbegin",`<div class="p2k-detail-line">Rating coverage: ${escapeHTML(analysis.selectedName)} ${counts[0]} · ${escapeHTML(analysis.otherName)} ${counts[1]}. Only usable ratings shown.</div>`);
+    }
     }
     chartModal.hidden = false;
     chartModal.setAttribute("aria-hidden", "false");
@@ -1622,6 +1644,7 @@
   }
 
   async function analyzeReference(reference, preferredClubReference = null) {
+    if(state.ratingResumeActive)return;
     let matchId;
     try {
       matchId = parseMatchReference(reference);
@@ -1652,7 +1675,10 @@
     setStatus(`Loading match ${matchId}…`, "working", 25);
 
     try {
-      const acquired = await window.P2K_API_CLIENT.jsonDetailed(matchApiUrl, { cacheMode: "network-only", freshMatch: true, attempts: REQUEST_ATTEMPTS });
+      const acquired = await window.P2K_ONGOING_MATCH.retryDeferred(
+        ()=>window.P2K_API_CLIENT.jsonDetailed(matchApiUrl, { cacheMode: "network-only", freshMatch: true, attempts: REQUEST_ATTEMPTS }),
+        {onWait:()=>setStatus(`Match ${matchId}: waiting for the shared API rate controller…`,"working",25)}
+      );
       const initialMatch = acquired.data;
       const historyContext = window.P2K_MATCH_HISTORY_UI?.createContext?.(matchId, acquired) || null;
       let rawMatch = initialMatch;
@@ -1679,7 +1705,7 @@
         const model=window.P2K_ONGOING_MATCH;
         const data=model.build(rawMatch,matchId);
         setStatus(`Match ${matchId} is in progress. Checking ${data.needed.size} player ratings…`,"working",50);
-        await model.hydrate(data,{api:window.P2K_API_CLIENT,fetchGreen:fetchOngoingGreenRatings,progress:(done,total)=>setStatus(`Match ${matchId}: player ratings ${done}/${total} checked…`,"working",50+45*(total?done/total:1))});
+        await model.hydrate(data,{api:window.P2K_API_CLIENT,fetchGreen:fetchOngoingGreenRatings,progress:(done,total,c)=>setStatus(`Match ${matchId}: ${c.current}/${total} current ratings; ${c.pending} pending, ${c.failed} failed, ${c.unavailable} unavailable…`,"working",50+45*(total?done/total:1))});
         state.startedMatchData=data;
       }
       state.selectedTeamKey = preferredKey || entries[0][0];
@@ -1757,7 +1783,26 @@
     if (input) selectPerspective(input.value);
   });
 
+  async function resumeOngoingRatings(){
+    const data=state.startedMatchData;
+    if(!data||state.ratingResumeActive||analyzeButton.disabled)return;
+    state.ratingResumeActive=true;
+    analyzeButton.disabled=true;matchInput.disabled=true;
+    const saved={text:statusText.textContent,type:statusBox.classList.contains("p2k-success")?"success":"working"};
+    renderAnalysis();
+    try{
+      await window.P2K_ONGOING_MATCH.hydrate(data,{api:window.P2K_API_CLIENT,fetchGreen:fetchOngoingGreenRatings,
+        progress:(done,total,c)=>setStatus(`Match ${state.matchId}: ${c.current}/${total} current ratings; ${c.pending} pending, ${c.failed} failed, ${c.unavailable} unavailable…`,"working",100*(total?done/total:1))});
+    }finally{
+      state.ratingResumeActive=false;
+      analyzeButton.disabled=false;matchInput.disabled=false;
+      state.analysis=analyzePerspective(state.rawMatch,state.selectedTeamKey);
+      renderAnalysis();
+      setStatus(saved.text,saved.type,100);
+    }
+  }
   resultsBox.addEventListener("click", event => {
+    if(event.target.closest("[data-rating-resume]")){void resumeOngoingRatings();return;}
     const button = event.target.closest(".p2k-chart-expand");
     if (button) openChartModal(button.dataset.chartType || "distribution", button);
   });

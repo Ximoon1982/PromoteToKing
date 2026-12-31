@@ -102,40 +102,114 @@
   function statRating(payload,variant) {
     return validRating(payload?.[variant==="chess960"?"chess960_daily":"chess_daily"]?.last?.rating);
   }
-  async function hydrate(data,{api,fetchGreen,progress=()=>{},now=Date.now()}){
+  // Deferred requests have not failed: the shared controller has reserved a
+  // not-before time. Bound local waiting, never bypass the controller.
+  const pause = ms => new Promise(resolve=>setTimeout(resolve,ms));
+  function deferUntil(error,now) {
+    return Math.max(now+1,Number(error?.notBeforeMs)||0,now+Math.max(0,Number(error?.retryAfterMs)||0),
+      !error?.notBeforeMs&&!error?.retryAfterMs?now+1000:0);
+  }
+  async function retryDeferred(request,{clock=Date.now,sleep=pause,waitBudgetMs=20000,maxPasses=3,onWait=()=>{}}={}) {
+    const end=clock()+waitBudgetMs;
+    for(let i=0;;i++) {
+      try { return await request(); }
+      catch(error) {
+        if(!error?.deferred||i+1>=maxPasses)throw error;
+        const until=deferUntil(error,clock());
+        if(until>end)throw error;
+        onWait(until);
+        await sleep(Math.max(0,until-clock()));
+      }
+    }
+  }
+  function acquisition(data) {
+    const counts={current:0,pending:0,failed:0,unavailable:0};
+    for(const n of data.needed)counts[data.ratingAcquisition?.get(n)?.state||"pending"]++;
+    return counts;
+  }
+  async function hydrate(data,{api,fetchGreen,progress=()=>{},now=Date.now(),clock=Date.now,sleep=pause,waitBudgetMs=20000,maxPasses=3}){
     if(data.issues.length || !data.remaining) return data;
-    const names=[...data.needed], fresh=stamp=>Number.isFinite(stamp)&&stamp>0&&stamp<=Math.max(now,Date.now())+120000&&stamp>=now-3600000;
-    // Green only for current members with verified recent stats; never starts new acquisition.
-    for(let i=0;i<names.length;i+=40){
+    const names=[...data.needed], states=data.ratingAcquisition??=new Map();
+    const fresh=stamp=>Number.isFinite(stamp)&&stamp>0&&stamp<=Math.max(now,clock())+120000&&stamp>=Math.max(now,clock())-3600000;
+    const report=()=>{const c=acquisition(data);progress(names.length-c.pending,names.length,c);};
+    const setState=(n,state,until=0)=>states.set(n,{state,until});
+    const newNames=[];
+    for(const name of names){
+      const old=data.ratings.get(name);
+      if(old?.source!=="Match start"&&fresh(old?.stamp)){setState(name,"current");continue;}
+      if(old?.source!=="Match start")data.ratings.delete(name);
+      const prev=states.get(name);
+      if(!prev||prev.state==="current"){setState(name,"pending");newNames.push(name);}
+      else if(prev.state==="failed")setState(name,"pending");
+    }
+    // Green only for new/stale current observations, not for successful or
+    // already deferred names. Never starts new acquisition.
+    for(let i=0;i<newNames.length;i+=40){
       try{
-        const rows=await fetchGreen(names.slice(i,i+40),data.variant);
-        for(const name of names.slice(i,i+40)){
+        const group=newNames.slice(i,i+40),rows=await fetchGreen(group,data.variant);
+        for(const name of group){
           const r=rows?.[name],stamp=Number(r?.rating_at)*1000,rating=validRating(r?.rating);
-          if(rating!==null&&fresh(stamp))data.ratings.set(name,{rating,stamp,source:"Green"});
+          if(rating!==null&&fresh(stamp)){data.ratings.set(name,{rating,stamp,source:"Green"});setState(name,"current");}
         }
       }catch(_){}
     }
-    const misses=names.filter(n=>!data.ratings.has(n));
-    progress(names.length-misses.length,names.length);
-    if(misses.length)try{
-      await api.processPriority(misses,async name=>{
-        let r;
-        try{
-          r=await api.jsonDetailed(statURL(name),{cacheMode:"cache-only",attempts:1});
-          if(!fresh(Number(r.fetchedAt)))r=null;
-        }catch(_){}
-        let source="Browser cache";
-        if(!r){
-          r=await api.jsonDetailed(statURL(name),{cacheMode:"network-only",attempts:1,trafficClass:"foreground",priority:50,deferMode:"return"});
-          source="API";
+    const end=clock()+waitBudgetMs;
+    const handleError=(name,error)=>{
+      if(error?.deferred)setState(name,"pending",deferUntil(error,clock()));
+      else setState(name,"failed");
+      report();
+    };
+    report();
+    for(let pass=0;pass<maxPasses;pass++){
+      let pending=names.filter(n=>states.get(n)?.state==="pending");
+      if(!pending.length)break;
+      const next=Math.min(...pending.map(n=>states.get(n).until));
+      if(next>clock()){
+        if(next>end)break;
+        await sleep(Math.max(0,next-clock()));
+      }
+      pending=pending.filter(n=>states.get(n).until<=clock());
+      if(!pending.length)break;
+      try{
+        const result=await api.processPriority(pending,async name=>{
+          try{
+            let r;
+            try{
+              r=await api.jsonDetailed(statURL(name),{cacheMode:"cache-only",attempts:1});
+              if(!fresh(Number(r.fetchedAt))||r.cacheState==="STALE_IF_ERROR")r=null;
+            }catch(_){}
+            let source="Browser cache";
+            if(!r){
+              r=await api.jsonDetailed(statURL(name),{cacheMode:"network-only",attempts:1,trafficClass:"foreground",priority:50,deferMode:"return"});
+              source="API";
+            }
+            const stamp=Number(r?.fetchedAt),rating=statRating(r?.data,data.variant);
+            if(rating!==null&&fresh(stamp)&&r?.cacheState!=="STALE_IF_ERROR"){
+              data.ratings.set(name,{rating,stamp,source});setState(name,"current");
+            }else setState(name,"unavailable");
+            report();
+            return rating;
+          }catch(error){handleError(name,error);throw error;}
+        },{getKey:statURL,getPriority:()=>50,onProgress:p=>{
+          if(p.item!=null&&p.state==="deferred")handleError(p.item,p.error);
+        }});
+        // Unstarted/cancelled batch entries stay pending; do not mark as checked.
+        for(const entry of result?.pending||[]){
+          if(states.get(entry.item)?.state==="pending"&&!states.get(entry.item).until)
+            setState(entry.item,"pending",clock()+1000);
         }
-        const stamp=Number(r?.fetchedAt),rating=statRating(r?.data,data.variant);
-        if(rating!==null&&fresh(stamp)&&r?.cacheState!=="STALE_IF_ERROR")data.ratings.set(name,{rating,stamp,source});
-        return rating;
-      },{getKey:statURL,getPriority:()=>50,onProgress:p=>progress(names.length-misses.length+p.settled,names.length)});
-    }catch(_){}
+        for(const entry of result?.failures||[]){
+          if(states.get(entry.item)?.state==="pending")handleError(entry.item,entry.error);
+        }
+        if(result?.cancelled)break;
+      }catch(error){
+        for(const name of pending)if(states.get(name)?.state==="pending")handleError(name,error);
+        break;
+      }
+      if(clock()>=end)break;
+    }
     for(const n of names)if(!data.ratings.has(n)&&data.starts.has(n))data.ratings.set(n,{rating:data.starts.get(n),stamp:null,source:"Match start"});
-    progress(names.length,names.length);
+    report();
     return data;
   }
   function project(data,key,elo) {
@@ -148,7 +222,7 @@
     });
     const guaranteed=!scores?null:scores[0]>total/2?"win":scores[1]>total/2?"loss":r===0?"draw":null;
     const fairPlay=data.fairPlay?{...data.fairPlay,delta:orient(data.fairPlay.delta)}:null;
-    const base={scores,total,remaining:r,rows,guaranteed,fairPlay,issues:data.issues,needed:data.needed.size,neutral:rows.reduce((s,b)=>s+(b.ratings.every(Boolean)?0:b.remaining),0),ratingSources:[...data.ratings.values()]};
+    const base={scores,total,remaining:r,rows,guaranteed,fairPlay,issues:data.issues,needed:data.needed.size,neutral:rows.reduce((s,b)=>s+(b.ratings.every(Boolean)?0:b.remaining),0),ratingSources:[...data.ratings.values()],acquisition:acquisition(data)};
     if(!scores || data.issues.length) return {...base,probabilities:guaranteed?{win:+(guaranteed==="win"),loss:+(guaranteed==="loss"),draw:+(guaranteed==="draw")}:null};
     const d=new Float64Array(2*r+1); d[0]=1;
     let length=0,expected=0;
@@ -166,6 +240,6 @@
     const pair=v=>orient([v,total-v]), low=lo??a,high=hi??a+r;
     return {...base,mode:pair(a+mode/2),expected:pair(a+expected),interval:orient([[low,high],[total-high,total-low]]),probabilities:guaranteed?{win:+(guaranteed==="win"),loss:+(guaranteed==="loss"),draw:+(guaranteed==="draw")}:{win:reverse?loss:win,draw,loss:reverse?win:loss}};
   }
-  const module={build,hydrate,project,statRating};
+  const module={build,hydrate,project,statRating,retryDeferred};
   root.P2K_ONGOING_MATCH=module;
 })(globalThis);
