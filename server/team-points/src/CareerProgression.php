@@ -67,6 +67,80 @@ final class CareerProgression
         return array_fill_keys($q->fetchAll(PDO::FETCH_COLUMN)?:[],true);
     }
 
+    /** Result families are separate from start-time participation. */
+    public static function resultThresholds():array
+    {
+        return [
+            'close_call_matches'=>[5=>'photo-finish-5',20=>'close-call-veteran-20',50=>'close-call-master-50',100=>'close-call-legend-100'],
+            'winning_side_matches'=>[10=>'winning-side-10',50=>'winning-side-50',100=>'winning-side-100',250=>'winning-side-250'],
+            'match_winner_count'=>[1=>'match-winner-1',5=>'match-winner-5',10=>'match-winner-10',15=>'match-winner-15',20=>'match-winner-20'],
+            'match_saver_count'=>[1=>'match-saver-1',5=>'match-saver-5',10=>'match-saver-10',15=>'match-saver-15',20=>'match-saver-20'],
+        ];
+    }
+
+    /** Null finish is valid ownership evidence, never an exact date. Invalid or
+     * future finish timestamps and unknown/unstarted results are not evidence. */
+    public static function resultMetrics(array $r,string $cutoff):?array
+    {
+        $start=$r['start_time']??null;$end=$r['end_time']??null;
+        $result=strtolower((string)($r['result']??''));
+        if(($r['status']??'')!=='finished'||!is_string($start)||$start===''||$start>$cutoff||
+            ($end!==null&&($end<$start||$end>$cutoff))||!in_array($result,['win','draw','loss'],true))return null;
+        $p2k=(float)$r['p2k_score'];$other=(float)$r['opponent_score'];
+        $own=(int)($r['player_points_x2']??0);$p2kx2=(int)round($p2k*2);$otherx2=(int)round($other*2);
+        return ['close_call_matches'=>abs($p2k-$other)<=1.000001,
+            'winning_side_matches'=>$result==='win',
+            'match_winner_count'=>$own>0&&$result==='win'&&$p2kx2-$own<=$otherx2,
+            'match_saver_count'=>$own>0&&$result==='draw'&&$p2kx2-$own<$otherx2];
+    }
+
+    /** Replay a single canonical player's match rows in true result order.
+     * An undated qualifying event prevents exact attribution of that family's
+     * first threshold, but does not erase ownership. Same-second loss/win
+     * does not prove a strictly prior loss. */
+    public static function matchResultAwards(array $rows,string $cutoff):array
+    {
+        $thresholds=self::resultThresholds();
+        $dated=[];$undated=[];$known=[];$unknownRival=[];$rivalResults=[];
+        foreach($rows as $r){
+            $metrics=self::resultMetrics($r,$cutoff);if($metrics===null)continue;
+            $opp=strtolower(trim((string)($r['opponent_slug']??'')));
+            if($opp!==''&&in_array($r['result'],['win','loss'],true)){
+                $rivalResults[$opp][$r['result']]=true;
+                if($r['end_time']===null)$unknownRival[$opp]=true;
+            }
+            foreach($metrics as $metric=>$qualifies)if($qualifies&&$r['end_time']===null)$undated[$metric]=($undated[$metric]??0)+1;
+            if($r['end_time']!==null)$dated[]=['row'=>$r,'metrics'=>$metrics,'opponent'=>$opp];
+        }
+        usort($dated,static fn($a,$b)=>strcmp($a['row']['end_time'],$b['row']['end_time'])?:((int)$a['row']['match_id']<=>(int)$b['row']['match_id']));
+        $awards=[];$losses=[];$rival=null;
+        $evidence=static fn(array $r):array=>['at'=>$r['end_time'],'precision'=>'match-result','source_type'=>'match','source_name'=>(string)($r['match_name']??''),'source_url'=>(string)($r['match_url']??'')];
+        $pending=['at'=>null,'precision'=>'threshold-reconciled','source_type'=>'derived','source_name'=>null,'source_url'=>null];
+        foreach($dated as $e){
+            $r=$e['row'];$opp=$e['opponent'];$at=$r['end_time'];
+            foreach($e['metrics'] as $metric=>$qualifies)if($qualifies){
+                $n=$known[$metric]=($known[$metric]??0)+1;
+                if(isset($thresholds[$metric][$n]))$awards[$thresholds[$metric][$n]]=empty($undated[$metric])?$evidence($r):$pending;
+            }
+            if($opp!==''&&$r['result']==='loss'&&!isset($losses[$opp]))$losses[$opp]=$at;
+            if($opp!==''&&$r['result']==='win'&&isset($losses[$opp])&&$losses[$opp]<$at&&$rival===null)$rival=$evidence($r);
+        }
+        foreach($thresholds as $metric=>$ladder)foreach($ladder as $n=>$key)
+            if(!isset($awards[$key])&&($known[$metric]??0)+($undated[$metric]??0)>=$n)$awards[$key]=$pending;
+        if($rival!==null){
+            foreach($unknownRival as $opp=>$_)if(isset($rivalResults[$opp]['win'],$rivalResults[$opp]['loss'])){$rival=$pending;break;}
+            $awards['rivalry-turnaround']=$rival;
+        }
+        return $awards;
+    }
+
+    public static function matchResultAchievementKeys():array
+    {
+        $keys=['rivalry-turnaround'];
+        foreach(self::resultThresholds() as $ladder)foreach($ladder as $key)$keys[]=$key;
+        return $keys;
+    }
+
     /** Current-stint evidence from the club roster, never the first local observation.
      * UTC calendar anniversaries clamp to the final day of a shorter month.
      * Missing, invalid and future join dates cannot support a seniority award.
