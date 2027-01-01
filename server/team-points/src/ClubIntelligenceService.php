@@ -549,6 +549,12 @@ final class ClubIntelligenceService
         $current=$this->optionalOne($this->core,"SELECT SUM(mm.status='registered') registered_matches,SUM(mm.status='in_progress') in_progress_matches FROM p2k_tp_boards b JOIN p2k_tp_members u ON u.member_id=b.member_id JOIN p2k_tp_match_metadata mm ON mm.club_slug=u.club_slug AND mm.match_id=b.match_id WHERE u.club_slug=? AND u.username_key=? AND mm.status IN ('registered','in_progress')",[$this->clubSlug,$key]);
         $row['current_matches']=['registered'=>(int)($current['registered_matches']??0),'in_progress'=>(int)($current['in_progress_matches']??0)];
         $total=$this->optionalOne($this->analytics,'SELECT club_points FROM p2k_tp_club_totals WHERE club_slug=?',[$this->clubSlug]);$club=max(1,(float)($total['club_points']??0));$row['club_point_share_percent']=round(100*(float)$row['points']/$club,2);
+        // A former member may retain a public profile and all stored unlocks,
+        // but must not receive new metric-derived awards, progress or challenges.
+        if(CareerProgression::currentAchievementUsers($this->core,$this->clubSlug,[$key])===[]){
+            $row['achievement_metrics']=[];$row['achievement_progress']=[];$row['challenges']=[];
+            return ['found'=>true,'member'=>$row];
+        }
         // Player-catalogue progress uses the same authoritative stored metrics as
         // achievement unlock generation. It remains an intelligence backend
         // concern even though Member Intelligence is no longer shown on the

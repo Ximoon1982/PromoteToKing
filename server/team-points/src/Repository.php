@@ -3770,12 +3770,17 @@ $a=$this->analytics();$page=max(1,$page);$pageSize=max(10,min(50,$pageSize));$de
         }
         // Only started participation can unlock an achievement, even while the
         // persisted ledger is still catching up. Keep dashboard totals unchanged.
-        $achievementProfile=$profile;
-        try {$achievementProfile=array_replace($profile,CareerProgression::dailyAchievementTotals($this->pdo,$clubSlug,$aliasKeys));}
-        catch (\Throwable $e) {$achievementProfile=array_replace($profile,['matches'=>0,'points'=>0.0,'games'=>0,'wins'=>0]);error_log('P2K achievement eligibility: '.$e->getMessage());}
-        $fallbackAchievements = AchievementCatalog::earned($achievementProfile);
+        $achievementRoster=null;$achievementCurrent=false;$fallbackAchievements=[];
         try {
-            $currentClubMembers=$this->currentMemberCountProjected($clubSlug);
+            $achievementRoster=CareerProgression::currentAchievementUsers($this->pdo,$clubSlug);
+            $achievementCurrent=in_array($usernameKey,$achievementRoster,true);
+            if($achievementCurrent){
+                $achievementProfile=array_replace($profile,CareerProgression::dailyAchievementTotals($this->pdo,$clubSlug,$aliasKeys));
+                $fallbackAchievements=AchievementCatalog::earned($achievementProfile);
+            }
+        } catch (\Throwable $e) {error_log('P2K achievement eligibility: '.$e->getMessage());}
+        try {
+            $currentClubMembers=count($achievementRoster??[]);
             $unlockQuery = $this->analytics()->prepare('SELECT achievement_key,earned_at,earned_at_precision,source_type,source_name,source_url,first_recorded_at FROM p2k_an_achievement_unlocks WHERE club_slug=? AND username_key=? ORDER BY COALESCE(earned_at,first_recorded_at),achievement_key');
             $unlockQuery->execute([$clubSlug,$usernameKey]);
             $unlockRows=$unlockQuery->fetchAll(PDO::FETCH_ASSOC)?:[];
@@ -3787,7 +3792,7 @@ $a=$this->analytics();$page=max(1,$page);$pageSize=max(10,min(50,$pageSize));$de
             // match/game/win/rank achievements that are still provably earned.
             $countKeys=array_map(static fn(array $r):string=>(string)$r['achievement_key'],$unlockRows);
             foreach($fallbackAchievements as $item)$countKeys[]=(string)($item['key']??'');
-            $catalogCounts = $this->achievementCountMap($clubSlug,array_values(array_unique(array_filter($countKeys))));
+            $catalogCounts = $this->achievementCountMap($clubSlug,array_values(array_unique(array_filter($countKeys))),$achievementRoster??[]);
             $earnedByKey=[];
             foreach($unlockRows as $row){$key=(string)$row['achievement_key'];if(!isset($catalogByKey[$key]))continue;$counts=$catalogCounts[$key]??['all'=>0,'current'=>0];$precision=(string)$row['earned_at_precision'];$earnedAt=$row['earned_at'];if($earnedAt===null&&!in_array($precision,['tournament-pending','threshold-reconciled','mca-undated'],true))$earnedAt=$row['first_recorded_at'];$earnedByKey[$key]=$catalogByKey[$key]+['level'=>'earned','earned_at'=>$earnedAt,'earned_at_precision'=>$precision,'source_type'=>$row['source_type']??null,'source_name'=>$row['source_name']??null,'source_url'=>\p2k_tp_chess_web_url(isset($row['source_url'])?(string)$row['source_url']:null,(string)($row['source_type']??'')),'earned_member_count'=>(int)$counts['all'],'earned_current_member_count'=>(int)$counts['current'],'club_current_member_count'=>$currentClubMembers];}
             foreach($fallbackAchievements as $item){$key=(string)($item['key']??'');if($key===''||isset($earnedByKey[$key]))continue;$counts=$catalogCounts[$key]??['all'=>0,'current'=>0];$item['earned_member_count']=(int)$counts['all'];$item['earned_current_member_count']=(int)$counts['current'];$item['club_current_member_count']=$currentClubMembers;$earnedByKey[$key]=$item;}
@@ -3814,7 +3819,7 @@ $a=$this->analytics();$page=max(1,$page);$pageSize=max(10,min(50,$pageSize));$de
                     $profile['live_career']['monthly']=CareerProgression::displayMonths($profile['live_career']['monthly']);
                     // A missing persisted rank date can be shown immediately from
                     // reconciled read-only evidence, without writing on a public read.
-                    if($profile['live_career']['reconciled']){
+                    if($achievementCurrent&&$profile['live_career']['reconciled']){
                         $byKey=array_column($profile['live_career']['milestones'],null,'key');
                         foreach($profile['achievements'] as &$item){
                             $m=$byKey[$item['key']??'']??null;
@@ -3830,7 +3835,7 @@ $a=$this->analytics();$page=max(1,$page);$pageSize=max(10,min(50,$pageSize));$de
         return $profile;
     }
 
-    private function achievementCountMap(string $clubSlug, ?array $keys = null): array
+    private function achievementCountMap(string $clubSlug, ?array $keys = null, ?array $roster = null): array
     {
         $where='u.club_slug=?';$params=[$clubSlug];
         if(is_array($keys)){
@@ -3839,13 +3844,13 @@ $a=$this->analytics();$page=max(1,$page);$pageSize=max(10,min(50,$pageSize));$de
             $where.=' AND u.achievement_key IN ('.implode(',',array_fill(0,count($keys),'?')).')';
             array_push($params,...$keys);
         }
+        $roster??=CareerProgression::currentAchievementUsers($this->pdo,$clubSlug);
+        $current=$roster===[]?'0':'COALESCE(SUM(u.username_key IN ('.implode(',',array_fill(0,count($roster),'?')).')),0)';
         $q=$this->analytics()->prepare(
-            "SELECT u.achievement_key,COUNT(*) all_count,COALESCE(SUM(COALESCE(p.current_member,0)=1),0) current_count
-             FROM p2k_an_achievement_unlocks u LEFT JOIN p2k_an_player_totals p
-               ON p.club_slug=u.club_slug AND p.username_key=u.username_key
-             WHERE {$where} GROUP BY u.achievement_key"
+            "SELECT u.achievement_key,COUNT(*) all_count,{$current} current_count
+             FROM p2k_an_achievement_unlocks u WHERE {$where} GROUP BY u.achievement_key"
         );
-        $q->execute($params);$map=[];
+        $q->execute(array_merge($roster,$params));$map=[];
         foreach($q->fetchAll(PDO::FETCH_ASSOC)?:[] as $r)$map[(string)$r['achievement_key']]=['all'=>(int)$r['all_count'],'current'=>(int)$r['current_count']];
         return $map;
     }
@@ -3853,8 +3858,8 @@ $a=$this->analytics();$page=max(1,$page);$pageSize=max(10,min(50,$pageSize));$de
     public function publicAchievementCatalog(string $clubSlug): array
     {
         $clubSlug=$this->resolveDataClubSlug($clubSlug);
-        $counts=[];try{$counts=$this->achievementCountMap($clubSlug);}catch(\Throwable){}
-        $currentClubMembers=0;try{$currentClubMembers=$this->currentMemberCountProjected($clubSlug);}catch(\Throwable){}
+        $counts=[];$currentClubMembers=0;
+        try{$roster=CareerProgression::currentAchievementUsers($this->pdo,$clubSlug);$currentClubMembers=count($roster);$counts=$this->achievementCountMap($clubSlug,null,$roster);}catch(\Throwable){}
         $catalog=[];
         foreach(AchievementCatalog::all() as $item){$key=(string)$item['key'];$c=$counts[$key]??['all'=>0,'current'=>0];$catalog[]=$item+['earned_member_count'=>(int)$c['all'],'earned_current_member_count'=>(int)$c['current'],'club_current_member_count'=>$currentClubMembers];}
         return $catalog;

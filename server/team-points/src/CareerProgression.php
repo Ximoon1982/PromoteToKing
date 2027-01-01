@@ -54,7 +54,7 @@ final class CareerProgression
         if($requalified)return true;
         $precision=(string)($r['earned_at_precision']??'');
         $recorded=(string)($r['first_recorded_at']??'');
-        if($recorded!==''&&$at>$recorded&&in_array($precision,['match-time','match-start-time','match-result','game-time','board-complete','stored-paired-rating','reconstructed-game-interval','achievement-threshold','achievement-count-threshold'],true))return false;
+        if($recorded!==''&&$at>$recorded&&in_array($precision,['match-time','match-start-time','match-result','game-time','board-complete','stored-paired-rating','reconstructed-game-interval','achievement-threshold','achievement-count-threshold','breadth-threshold-day','collector-threshold','collector-threshold-day'],true))return false;
         if(preg_match('~/(?:club/matches|pub/match)/(\d+)(?:[/?#]|$)~',(string)($r['source_url']??''),$m)&&isset($unstarted[$m[1]]))return false;
         return true;
     }
@@ -114,7 +114,7 @@ final class CareerProgression
         }
         usort($dated,static fn($a,$b)=>strcmp($a['row']['end_time'],$b['row']['end_time'])?:((int)$a['row']['match_id']<=>(int)$b['row']['match_id']));
         $awards=[];$losses=[];$rival=null;
-        $evidence=static fn(array $r):array=>['at'=>$r['end_time'],'precision'=>'match-result','source_type'=>'match','source_name'=>(string)($r['match_name']??''),'source_url'=>(string)($r['match_url']??'')];
+        $evidence=static fn(array $r):array=>['at'=>$r['end_time'],'precision'=>'match-result','source_type'=>'match','source_name'=>(string)($r['match_name']??''),'source_url'=>trim((string)($r['match_url']??''))!==''?(string)$r['match_url']:((int)($r['match_id']??0)>0?'https://www.chess.com/club/matches/'.(int)$r['match_id']:'')];
         $pending=['at'=>null,'precision'=>'threshold-reconciled','source_type'=>'derived','source_name'=>null,'source_url'=>null];
         foreach($dated as $e){
             $r=$e['row'];$opp=$e['opponent'];$at=$r['end_time'];
@@ -139,6 +139,101 @@ final class CareerProgression
         $keys=['rivalry-turnaround'];
         foreach(self::resultThresholds() as $ladder)foreach($ladder as $key)$keys[]=$key;
         return $keys;
+    }
+
+    /** Breadth and Collector use the persisted, eligible non-meta ledger.
+     * Date uncertainty is propagated as intervals, never silently replaced by
+     * first_recorded_at. Recompute breadth before Collector, so old breadth
+     * dates cannot contaminate the downstream threshold.
+     */
+    public static function metaAchievementKeys(): array
+    {
+        return ['groups-5','groups-10','groups-15','groups-all','breadth-groups-1','breadth-groups-5','breadth-groups-10','breadth-groups-15','breadth-groups-20','collector-25','collector-50','collector-75','collector-100','collector-125'];
+    }
+
+    private static function metaInterval(array $row,string $cutoff): array
+    {
+        $at=$row['earned_at']??null;$precision=(string)($row['earned_at_precision']??'');
+        if(is_string($at)&&$at!==''&&$at<=$cutoff){
+            if($precision==='mca-event-date')return [substr($at,0,10).' 00:00:00',min(substr($at,0,10).' 23:59:59',$cutoff)];
+            if(in_array($precision,['match-time','match-start-time','match-result','game-time','board-complete','stored-paired-rating','reconstructed-game-interval','membership-threshold','tournament-finish'],true))return [$at,$at];
+        }
+        // Ownership is known, but its crossing date is not. Use a deliberately
+        // broad interval rather than claiming the acquisition timestamp.
+        return ['0000-00-00 00:00:00',$cutoff];
+    }
+
+    private static function metaCrossing(array $intervals,int $target,string $precision,string $cutoff): ?array
+    {
+        if(count($intervals)<$target||$target<1)return null;
+        $low=array_column($intervals,0);sort($low,SORT_STRING);
+        $high=array_column($intervals,1);sort($high,SORT_STRING);
+        $lo=$low[$target-1];$hi=$high[$target-1];$at=null;
+        if($lo===$hi&&$lo!=='0000-00-00 00:00:00')$at=$lo;
+        elseif(substr($lo,0,10)===substr($hi,0,10)&&substr($lo,0,10)!=='0000-00-00'){
+            $day=substr($lo,0,10).' 12:00:00';
+            if($day<=$cutoff){$at=$day;$precision=$precision==='achievement-threshold'?'breadth-threshold-day':'collector-threshold-day';}
+        }
+        return ['at'=>$at,'precision'=>$at===null?'threshold-reconciled':$precision,'earliest'=>$lo==='0000-00-00 00:00:00'?null:$lo,'latest'=>$hi,'interval'=>[$lo,$hi]];
+    }
+
+    /** Input is one canonical player's ledger, with event_at used only to
+     * validate historical eligibility; requalified keys come from this run. */
+    public static function replayMetaAwards(array $rows,string $cutoff,array $unstarted=[],array $requalified=[]): array
+    {
+        $categories=array_column(AchievementCatalog::all(),'category','key');
+        $eligible=array_fill_keys(AchievementCatalog::eligibleBreadthCategories(),true);
+        $legacy=array_fill_keys(AchievementCatalog::legacyBreadthCategories(),true);
+        $metaKeys=array_fill_keys(self::metaAchievementKeys(),true);
+        $groups=[];$owned=[];$retainedBreadth=[];
+        foreach($rows as $r){
+            $key=(string)$r['achievement_key'];$cat=$categories[$key]??'';
+            if($cat===''||$cat==='achievement-collector')continue;
+            $r['event_at']=$r['earned_at']??$r['first_recorded_at']??null;
+            if(!self::metaEvidenceEligible($r,$cutoff,isset($requalified[$key]),$unstarted))continue;
+            if(isset($metaKeys[$key])){$retainedBreadth[$key]=true;continue;}
+            $interval=self::metaInterval($r,$cutoff);$owned[$key]=$interval;
+            if(isset($eligible[$cat])){
+                $old=$groups[$cat]??$interval;
+                $groups[$cat]=[min($old[0],$interval[0]),min($old[1],$interval[1])];
+            }
+        }
+        $out=[];
+        $ladders=[
+            [array_intersect_key($groups,$legacy),[5=>'groups-5',10=>'groups-10',15=>'groups-15',count($legacy)=>'groups-all']],
+            [$groups,[1=>'breadth-groups-1',5=>'breadth-groups-5',10=>'breadth-groups-10',15=>'breadth-groups-15',20=>'breadth-groups-20']],
+        ];
+        foreach($ladders as [$intervals,$ladder])foreach($ladder as $n=>$key){
+            $award=self::metaCrossing($intervals,$n,'achievement-threshold',$cutoff);
+            if($award!==null){$out[$key]=$award;$owned[$key]=$award['interval'];}
+        }
+        // Historical breadth ownership is durable even if its supporting
+        // ledger can no longer be reconstructed. Count it, but not its date.
+        foreach($retainedBreadth as $key=>$_)if(!isset($owned[$key]))$owned[$key]=['0000-00-00 00:00:00',$cutoff];
+        foreach([25,50,75,100,125] as $n){
+            $award=self::metaCrossing($owned,$n,'collector-threshold',$cutoff);
+            if($award!==null)$out['collector-'.$n]=$award;
+        }
+        foreach($out as &$award)unset($award['interval']);unset($award);
+        return $out;
+    }
+
+    /** Canonical current roster is the authority for achievement eligibility.
+     * A current alias may support the canonical identity; historical aliases
+     * remain usable evidence for an eligible identity, not separate members.
+     * Null means the whole roster, an empty explicit list means nobody.
+     */
+    public static function currentAchievementUsers(PDO $core,string $club,?array $users=null): array
+    {
+        if($users===[])return [];
+        $users=$users===null?null:array_values(array_unique(array_filter(array_map('strval',$users))));
+        if($users===[])return [];
+        $filter=$users===null?'':' AND COALESCE(im.canonical_username_key,u.username_key) IN ('.implode(',',array_fill(0,count($users),'?')).')';
+        $q=$core->prepare("SELECT DISTINCT COALESCE(im.canonical_username_key,u.username_key) username_key
+            FROM p2k_tp_members u LEFT JOIN p2k_miac_canonical_map im ON im.club_slug=u.club_slug AND im.username_key=u.username_key AND im.conflict=0
+            WHERE u.club_slug=? AND u.current_member=1{$filter} ORDER BY username_key");
+        $q->execute(array_merge([$club],$users??[]));
+        $keys=array_map('strval',$q->fetchAll(PDO::FETCH_COLUMN)?:[]);sort($keys,SORT_STRING);return $keys;
     }
 
     /** Current-stint evidence from the club roster, never the first local observation.

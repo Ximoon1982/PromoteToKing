@@ -69,6 +69,8 @@ final class AnalyticsBuilder
         $clubSlug = strtolower(trim($clubSlug));
         $parts = [
             'logic:achievement-v2108-canonical-counts',
+            'logic:ach-d-current-roster',
+            'current-roster:'.hash('sha256',implode("\n",CareerProgression::currentAchievementUsers($this->core,$clubSlug))),
             'logic:mca-event-date-v2-mad',
             'logic:tournament-achievement-date-v3',
             // Match/game/member content is relevant to achievements, while Green
@@ -167,37 +169,22 @@ final class AnalyticsBuilder
             $key=\p2k_tp_username_key((string)$value);
             if($key!=='')$users[$key]=true;
         };
-        if($since===null||$since===''){
-            $q=$this->core->prepare("SELECT DISTINCT COALESCE(im.canonical_username_key,u.username_key) username_key
-                FROM p2k_tp_members u
-                LEFT JOIN p2k_miac_canonical_map im ON im.club_slug=u.club_slug AND im.username_key=u.username_key AND im.conflict=0
-                WHERE u.club_slug=?");
-            $q->execute([$clubSlug]);
-            foreach($q->fetchAll(PDO::FETCH_COLUMN)?:[] as $u)$add($u);
-            $out=array_keys($users);sort($out,SORT_STRING);return $out;
-        }
+        if($since===null||$since==='')return CareerProgression::currentAchievementUsers($this->core,$clubSlug);
 
-        // Identity remaps can affect every historical achievement attribution.
+        // Identity remaps may change every historical attribution, but former
+        // identities never become maintenance targets.
         try{
             $q=$this->core->prepare("SELECT updated_at FROM p2k_miac_state WHERE club_slug=? LIMIT 1");
             $q->execute([$clubSlug]);
             $updated=(string)($q->fetchColumn()?:'');
-            if($updated!==''&&strcmp($updated,$since)>0){
-                $q=$this->core->prepare("SELECT DISTINCT COALESCE(im.canonical_username_key,u.username_key) username_key
-                    FROM p2k_tp_members u
-                    LEFT JOIN p2k_miac_canonical_map im ON im.club_slug=u.club_slug AND im.username_key=u.username_key AND im.conflict=0
-                    WHERE u.club_slug=?");
-                $q->execute([$clubSlug]);
-                foreach($q->fetchAll(PDO::FETCH_COLUMN)?:[] as $u)$add($u);
-                $out=array_keys($users);sort($out,SORT_STRING);return $out;
-            }
+            if($updated!==''&&strcmp($updated,$since)>0)return CareerProgression::currentAchievementUsers($this->core,$clubSlug);
         }catch(\Throwable){}
 
         $coreQueries=[
             "SELECT DISTINCT COALESCE(im.canonical_username_key,u.username_key) username_key
              FROM p2k_tp_members u
              LEFT JOIN p2k_miac_canonical_map im ON im.club_slug=u.club_slug AND im.username_key=u.username_key AND im.conflict=0
-             WHERE u.club_slug=? AND u.first_seen_at>?",
+             WHERE u.club_slug=? AND (u.first_seen_at>? OR u.joined_at>?)",
             "SELECT DISTINCT COALESCE(im.canonical_username_key,u.username_key) username_key
              FROM p2k_tp_match_metadata m
              JOIN p2k_tp_boards b ON b.match_id=m.match_id
@@ -226,7 +213,7 @@ final class AnalyticsBuilder
         foreach($coreQueries as $index=>$sql){
             try{
                 $q=$this->core->prepare($sql);
-                $args=$index===3?[$clubSlug,$since,$since,$since]:[$clubSlug,$since];
+                $args=$index===3?[$clubSlug,$since,$since,$since]:($index===0?[$clubSlug,$since,$since]:[$clubSlug,$since]);
                 $q->execute($args);
                 foreach($q->fetchAll(PDO::FETCH_COLUMN)?:[] as $u)$add($u);
             }catch(\Throwable){}
@@ -268,7 +255,7 @@ final class AnalyticsBuilder
             }
         }
 
-        $out=array_keys($users);sort($out,SORT_STRING);return $out;
+        $out=array_keys($users);return CareerProgression::currentAchievementUsers($this->core,$clubSlug,$out);
     }
 
     public function refreshAchievementsIfDue(string $clubSlug, int $minimumSeconds = 21600, ?float $deadlineAt = null): array
@@ -314,7 +301,13 @@ final class AnalyticsBuilder
             }
             if(!is_array($queue)){
                 $currentWatermark=$this->achievementSourceWatermark($clubSlug);
+                $roster=CareerProgression::currentAchievementUsers($this->core,$clubSlug);
+                $previousRoster=$repairState['achievement_current_members']??null;
                 $targets=$this->achievementUsersForSweep($clubSlug,$storedRefreshedAt);
+                // Membership changes are independent of game evidence. A rejoin
+                // catches up even when its historical join timestamp is unchanged.
+                if(is_array($previousRoster))$targets=array_merge($targets,array_diff($roster,$previousRoster));
+                elseif($storedWatermark!==$currentWatermark)$targets=$roster;
                 // A missing due seniority award needs no new game, rating or roster event.
                 // Merge into the existing 20-user queue so dependent meta-achievements
                 // converge normally, and avoid rebuilding unaffected inactive members.
@@ -333,7 +326,9 @@ final class AnalyticsBuilder
                     // never to one unbounded historical rebuild.
                     $targets=$this->achievementUsersForSweep($clubSlug,null);
                 }
+                $targets=array_values(array_intersect($targets,$roster));
                 $queue=[
+                    'current_members'=>$roster,
                     'watermark'=>$currentWatermark,
                     'source_since'=>$storedRefreshedAt,
                     'targets'=>$targets,
@@ -348,6 +343,14 @@ final class AnalyticsBuilder
 
             $targets=array_values(array_filter(array_map('strval',$queue['targets']??[])));
             $cursor=max(0,(int)($queue['cursor']??0));
+            // An already persisted queue may predate this policy or contain
+            // members who left after it was created. Compact only its pending
+            // tail; preserve the cursor and completed work.
+            if($cursor<count($targets)){
+                $pending=CareerProgression::currentAchievementUsers($this->core,$clubSlug,array_slice($targets,$cursor));
+                $targets=array_merge(array_slice($targets,0,$cursor),$pending);
+                $queue['targets']=$targets;
+            }
             $total=count($targets);
             if($cursor<$total){
                 $batch=array_slice($targets,$cursor,20);
@@ -375,7 +378,7 @@ final class AnalyticsBuilder
             $q->execute([$clubSlug,$watermark,$rowCount]);
             @unlink($queuePath);
             $result=['refreshed'=>true,'watermark'=>$watermark,'achievement_rows'=>$rowCount,'processed'=>$total,'total'=>$total,'incremental'=>true,'mca_repair_revision'=>($queue['mca_repair_revision']??0)===1||!$madRepair?1:0,'seniority_repair_revision'=>($queue['seniority_repair_revision']??0)===1||!$seniorityRepair?1:0,'seniority_due_users'=>(int)($queue['seniority_due_users']??0)];
-            @file_put_contents($marker,json_encode(['completed_epoch'=>time(),'result'=>$result],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE),LOCK_EX);
+            @file_put_contents($marker,json_encode(['completed_epoch'=>time(),'result'=>$result,'achievement_current_members'=>$queue['current_members']??null],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE),LOCK_EX);
             return ['ran'=>true]+$result;
         }catch(\Throwable $exception){
             try{
@@ -647,7 +650,11 @@ final class AnalyticsBuilder
             $targetKeys = array_keys($targetKeys);
             sort($targetKeys, SORT_STRING);
         }
-        $targetSet = $targetKeys === [] ? null : array_fill_keys($targetKeys, true);
+        // Revalidate at execution, including resumed queues and direct refreshes.
+        // Never interpret an empty eligible target list as an unbounded rebuild.
+        $targetKeys=CareerProgression::currentAchievementUsers($this->core,$clubSlug,$targetUsers===null?null:$targetKeys);
+        if($targetKeys===[])return 0;
+        $targetSet = array_fill_keys($targetKeys, true);
         $targetMarks = $targetKeys === [] ? '' : implode(',', array_fill(0, count($targetKeys), '?'));
         $coreTargetClause = $targetKeys === [] ? '' : " AND COALESCE(im.canonical_username_key,u.username_key) IN ($targetMarks)";
         $analyticsTargetClause = $targetKeys === [] ? '' : " AND username_key IN ($targetMarks)";
@@ -726,7 +733,7 @@ final class AnalyticsBuilder
         );
         $canonical=[];try{$cq=$this->core->prepare('SELECT username_key,canonical_username_key FROM p2k_miac_canonical_map WHERE club_slug=? AND conflict=0');$cq->execute([$clubSlug]);foreach($cq->fetchAll(PDO::FETCH_ASSOC)?:[] as $cr)$canonical[(string)$cr['username_key']]=(string)$cr['canonical_username_key'];}catch(\Throwable){}
         $fillResultDate=$this->analytics->prepare("UPDATE p2k_an_achievement_unlocks SET earned_at=?,earned_at_precision=?,source_type=?,source_name=?,source_url=?,last_verified_at=UTC_TIMESTAMP() WHERE club_slug=? AND username_key=? AND achievement_key=? AND earned_at IS NULL");
-        $resultKeys=array_fill_keys(CareerProgression::matchResultAchievementKeys(),true);
+        $resultKeys=array_fill_keys(array_merge(CareerProgression::matchResultAchievementKeys(),CareerProgression::metaAchievementKeys()),true);
         $seen = [];
         $record = static function(string $user,string $key,?string $when,string $precision='derived',?string $sourceType=null,?string $sourceName=null,?string $sourceUrl=null) use ($unlock,$clubSlug,$catalog,&$seen,$canonical,&$existingUnlocks,$targetSet,$cutoff,$fillResultDate,$resultKeys): void {
             if(!CareerProgression::awardTimeEligible($when,(string)$sourceType,$cutoff))return;
@@ -739,7 +746,7 @@ final class AnalyticsBuilder
             if(is_array($before)){
                 if(isset($resultKeys[$key])){
                     if($before['earned_at']!==null){$seen[$id]=true;return;}
-                    if($precision==='match-result'&&$when!==null){
+                    if(in_array($precision,['match-result','achievement-threshold','collector-threshold','breadth-threshold-day','collector-threshold-day'],true)&&$when!==null){
                         $fillResultDate->execute([$when,$precision,$sourceType,$sourceName,$sourceUrl,$clubSlug,$user,$key]);
                         $seen[$id]=true;return;
                     }
@@ -1027,42 +1034,20 @@ final class AnalyticsBuilder
             }
         } catch(\Throwable) {}
 
-        $unstarted=CareerProgression::unstartedMatchIds($this->core,$clubSlug);
-        $metaEligible=static function(array $r) use (&$seen,$cutoff,$unstarted):bool {
-            return CareerProgression::metaEvidenceEligible($r,$cutoff,isset($seen[(string)$r['username_key']."\0".(string)$r['achievement_key']]),$unstarted);
-        };
-
-        // Breadth achievements are meta-achievements and never count toward their own
-        // breadth. Preserve the complete v2.9.0 legacy ladder (5/10/15/all) and add
-        // the later 1/5/10/15/20 distinct-group ladder under separate keys. This is
-        // intentionally additive: an old unlock is never renamed into a new one.
+        // Reconstruct both breadth ladders before Collector. Historical dated
+        // awards remain untouched; new dates require sufficient chronology.
         try {
-            $byKey=[];foreach(AchievementCatalog::all() as $item)$byKey[(string)$item['key']]=(string)$item['category'];
-            $eligible=AchievementCatalog::eligibleBreadthCategories();$eligibleSet=array_fill_keys($eligible,true);
-            $legacyEligible=AchievementCatalog::legacyBreadthCategories();$legacySet=array_fill_keys($legacyEligible,true);$legacyAllTarget=count($legacyEligible);
-            $q=$this->analytics->prepare("SELECT username_key,achievement_key,earned_at_precision,first_recorded_at,source_url,COALESCE(earned_at,first_recorded_at) event_at FROM p2k_an_achievement_unlocks WHERE club_slug=?{$analyticsTargetClause} ORDER BY username_key,event_at,achievement_key");
-            $q->execute($analyticsArgs);$cats=[];$legacyCats=[];
-            foreach($q->fetchAll(PDO::FETCH_ASSOC)?:[] as $r){if(!$metaEligible($r))continue;$category=$byKey[(string)$r['achievement_key']]??'';if($category==='')continue;$u=(string)$r['username_key'];$at=(string)$r['event_at'];if(isset($eligibleSet[$category])&&(!isset($cats[$u][$category])||strcmp($at,(string)$cats[$u][$category])<0))$cats[$u][$category]=$at;if(isset($legacySet[$category])&&(!isset($legacyCats[$u][$category])||strcmp($at,(string)$legacyCats[$u][$category])<0))$legacyCats[$u][$category]=$at;}
-            foreach(array_unique(array_merge(array_keys($cats),array_keys($legacyCats))) as $u){
-                $legacyDates=array_values($legacyCats[$u]??[]);sort($legacyDates,SORT_STRING);$legacyCount=count($legacyDates);
-                // Historical v2.9.0 identities are evaluated only against their frozen
-                // original 21-category universe.
-                foreach([[5,'groups-5'],[10,'groups-10'],[15,'groups-15']] as $m)if($legacyCount>=$m[0])$record((string)$u,$m[1],$legacyDates[$m[0]-1]??end($legacyDates),'achievement-threshold');
-                if($legacyAllTarget>0&&$legacyCount>=$legacyAllTarget)$record((string)$u,'groups-all',$legacyDates[$legacyAllTarget-1]??end($legacyDates),'achievement-threshold');
-                $dates=array_values($cats[$u]??[]);sort($dates,SORT_STRING);$count=count($dates);
-                // New additive ladder can recognize newly introduced behavioral groups.
-                foreach([[1,'breadth-groups-1'],[5,'breadth-groups-5'],[10,'breadth-groups-10'],[15,'breadth-groups-15'],[20,'breadth-groups-20']] as $m)if($count>=$m[0])$record((string)$u,$m[1],$dates[$m[0]-1]??end($dates),'achievement-threshold');
+            $unstarted=CareerProgression::unstartedMatchIds($this->core,$clubSlug);
+            $q=$this->analytics->prepare("SELECT username_key,achievement_key,earned_at,earned_at_precision,source_url,first_recorded_at FROM p2k_an_achievement_unlocks WHERE club_slug=?{$analyticsTargetClause} ORDER BY username_key,achievement_key");
+            $q->execute($analyticsArgs);$ledger=[];
+            while($r=$q->fetch(PDO::FETCH_ASSOC))$ledger[$r['username_key']][]=$r;
+            foreach($ledger as $u=>$rows){
+                $requalified=[];
+                foreach($rows as $r)if(isset($seen[$u."\0".$r['achievement_key']]))$requalified[$r['achievement_key']]=true;
+                foreach(CareerProgression::replayMetaAwards($rows,$cutoff,$unstarted,$requalified) as $key=>$award)
+                    $record((string)$u,$key,$award['at'],$award['precision']);
             }
         } catch(\Throwable) {}
-
-        // Collector milestones measure catalogue depth, not category breadth. Collector
-        // achievements themselves are excluded so an unlock can never advance its own ladder.
-        try{
-            $byKey=[];foreach(AchievementCatalog::all() as $item)$byKey[(string)$item['key']]=(string)$item['category'];
-            $q=$this->analytics->prepare("SELECT username_key,achievement_key,earned_at_precision,first_recorded_at,source_url,COALESCE(earned_at,first_recorded_at) event_at FROM p2k_an_achievement_unlocks WHERE club_slug=?{$analyticsTargetClause} ORDER BY username_key,event_at,achievement_key");
-            $q->execute($analyticsArgs);$counts=[];$owned=[];
-            foreach($q->fetchAll(PDO::FETCH_ASSOC)?:[] as $r){if(!$metaEligible($r))continue;$key=(string)$r['achievement_key'];if(!isset($byKey[$key])||$byKey[$key]==='achievement-collector')continue;$u=(string)$r['username_key'];if(isset($owned[$u][$key]))continue;$owned[$u][$key]=true;$counts[$u]=($counts[$u]??0)+1;$n=$counts[$u];foreach([[25,'collector-25'],[50,'collector-50'],[75,'collector-75'],[100,'collector-100'],[125,'collector-125']] as $m)if($n===$m[0])$record($u,$m[1],(string)$r['event_at'],'achievement-count-threshold');}
-        }catch(\Throwable){}
         return count($seen);
     }
 
@@ -1122,6 +1107,41 @@ final class AnalyticsBuilder
             }
         }
         return ['read_only'=>true,'cutoff_utc'=>$cutoff,'players'=>$users,'counts'=>$counts,'differences'=>$details];
+    }
+
+    /** Read-only meta chronology comparison for canonical current members only. */
+    public function previewMetaAchievementDates(string $clubSlug,array $usernames): array
+    {
+        $requested=array_values(array_unique(array_filter(array_map('p2k_tp_username_key',$usernames))));
+        if(!$requested||count($requested)>20)throw new \InvalidArgumentException('Supply 1–20 canonical usernames.');
+        $users=CareerProgression::currentAchievementUsers($this->core,$clubSlug,$requested);
+        $cutoff=gmdate('Y-m-d H:i:s');$counts=[];$details=[];
+        if($users){
+            $marks=implode(',',array_fill(0,count($users),'?'));
+            $q=$this->analytics->prepare("SELECT username_key,achievement_key,earned_at,earned_at_precision,source_type,source_name,source_url,first_recorded_at FROM p2k_an_achievement_unlocks WHERE club_slug=? AND username_key IN ($marks)");
+            $q->execute(array_merge([$clubSlug],$users));$ledger=[];
+            while($r=$q->fetch(PDO::FETCH_ASSOC))$ledger[$r['username_key']][$r['achievement_key']]=$r;
+            $unstarted=CareerProgression::unstartedMatchIds($this->core,$clubSlug);
+            foreach($users as $user){
+                $stored=$ledger[$user]??[];$replayed=CareerProgression::replayMetaAwards($stored,$cutoff,$unstarted);
+                foreach(CareerProgression::metaAchievementKeys() as $key){
+                    $old=$stored[$key]??null;$new=$replayed[$key]??null;
+                    if($old===null&&$new===null)continue;
+                    $status=match(true){
+                        $new===null=>'not_reconstructed',
+                        $new['at']===null=>'date_uncertain',
+                        $old===null=>'missing_award',
+                        $old['earned_at']===null=>'missing_date',
+                        $old['earned_at']!==$new['at']=>'date_differs',
+                        $old['earned_at_precision']!==$new['precision']=>'precision_differs',
+                        default=>'unchanged',
+                    };
+                    $counts[$status]=($counts[$status]??0)+1;
+                    if($status!=='unchanged')$details[]=['username_key'=>$user,'achievement_key'=>$key,'status'=>$status,'stored'=>$old,'replayed'=>$new];
+                }
+            }
+        }
+        return ['read_only'=>true,'cutoff_utc'=>$cutoff,'players'=>$users,'excluded_noncurrent'=>array_values(array_diff($requested,$users)),'counts'=>$counts,'differences'=>$details];
     }
 
 }
