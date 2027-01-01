@@ -1,0 +1,59 @@
+name: P2K ACH-C historical result remediation qualification
+on:
+  push:
+    branches: ['release/v2.17.0']
+    paths:
+      - '.github/workflows/p2k-v2170-ach-c.yml'
+      - 'tools/achievement-match-result-remediation.php'
+      - 'tests/ach_c217_remediation_db.php'
+      - 'docs/v2170-ach-c.md'
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: fixture-only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+    env:
+      MAD_DB_PASSWORD: fixture-only
+      MAD_DB_PORT: '3306'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: zip,pdo_sqlite,pdo_mysql,sodium,curl
+          coverage: none
+      - name: ACH-C actual MariaDB qualification and unchanged ACH-B and ACH-A regressions
+        run: |
+          php -l tools/achievement-match-result-remediation.php
+          php -l tests/ach_c217_remediation_db.php
+          php tests/ach_c217_remediation_db.php
+          php tests/ach_b217_result_dates.php
+          php tests/ach_b217_result_dates_db.php
+          php tests/ach_a217_eligibility.php
+          php tests/ach_a217_eligibility_db.php
+          php tests/j217_seniority.php
+          php tests/j217_seniority_db.php
+          php tests/mad_mpg_v2167.php
+      - name: Sealed standalone CLI
+        run: |
+          mkdir -p dist
+          cp tools/achievement-match-result-remediation.php dist/
+          (cd dist && sha256sum achievement-match-result-remediation.php > P2K_2170_ACH_C_SHA256SUMS.txt)
+          cat dist/P2K_2170_ACH_C_SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-ACH-C-remediation
+          path: |
+            dist/achievement-match-result-remediation.php
+            dist/P2K_2170_ACH_C_SHA256SUMS.txt
