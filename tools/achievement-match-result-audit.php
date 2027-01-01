@@ -23,10 +23,10 @@ try{
     $hasMore=false;$next=null;
     if(!$users){
         $n=$limit+1;
-        $q=$core->prepare("SELECT DISTINCT COALESCE(im.canonical_username_key,u.username_key) username_key FROM p2k_tp_members u LEFT JOIN p2k_miac_canonical_map im ON im.club_slug=u.club_slug AND im.username_key=u.username_key AND im.conflict=0 WHERE u.club_slug=? AND COALESCE(im.canonical_username_key,u.username_key)>? ORDER BY username_key LIMIT $n");
+        $q=$core->prepare("SELECT DISTINCT BINARY COALESCE(im.canonical_username_key,u.username_key) username_key FROM p2k_tp_members u LEFT JOIN p2k_miac_canonical_map im ON im.club_slug=u.club_slug AND im.username_key=u.username_key AND im.conflict=0 WHERE u.club_slug=? AND BINARY COALESCE(im.canonical_username_key,u.username_key)>BINARY ? ORDER BY username_key LIMIT $n");
         $q->execute([$club,$after]);$users=$q->fetchAll(PDO::FETCH_COLUMN);
         // Include former and ledger-only players, so missing replay evidence is visible.
-        $q=$analytics->prepare("SELECT DISTINCT username_key FROM p2k_an_achievement_unlocks WHERE club_slug=? AND username_key>? ORDER BY username_key LIMIT $n");
+        $q=$analytics->prepare("SELECT DISTINCT BINARY username_key username_key FROM p2k_an_achievement_unlocks WHERE club_slug=? AND BINARY username_key>BINARY ? ORDER BY username_key LIMIT $n");
         $q->execute([$club,$after]);$users=array_values(array_unique(array_merge($users,$q->fetchAll(PDO::FETCH_COLUMN))));
         sort($users,SORT_STRING);$hasMore=count($users)>$limit;$users=array_slice($users,0,$limit);if($hasMore)$next=end($users);
     }
