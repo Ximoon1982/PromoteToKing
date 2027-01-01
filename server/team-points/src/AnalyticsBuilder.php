@@ -934,11 +934,14 @@ final class AnalyticsBuilder
 
         // Seniority is for the current continuous membership stint, not local
         // discovery time. Reuse the identical UTC threshold calculation as progress.
-        // The ordinary durable unlock merge preserves existing earned dates.
+        // Dated historical awards are durable; do not even refresh their metadata.
         $now=time();
-        foreach(CareerProgression::seniorityMembers($this->core,$clubSlug,$targetKeys) as $r){
+        foreach(CareerProgression::seniorityMembers($this->core,$clubSlug,$targetKeys) as $canonicalKey=>$r){
             foreach(CareerProgression::seniorityProgress($r,$now) as $key=>$progress){
-                if($progress['earned_at']!==null)$record((string)$r['username_key'],$key,$progress['earned_at'],'membership-threshold');
+                if($progress['earned_at']===null)continue;
+                $id=$canonicalKey."\0".$key;
+                if(($existingUnlocks[$id]['earned_at']??null)!==null){$seen[$id]=true;continue;}
+                $record((string)$r['username_key'],$key,$progress['earned_at'],'membership-threshold');
             }
         }
 

@@ -7,6 +7,9 @@ on:
       - 'tests/j217_seniority*'
       - 'tools/build-p2k-v2170-j.py'
       - 'docs/v2170-j.md'
+      - 'server/team-points/src/AnalyticsBuilder.php'
+      - 'server/team-points/src/CareerProgression.php'
+      - 'server/team-points/src/ClubIntelligenceService.php'
 permissions:
   contents: read
   actions: read
