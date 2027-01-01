@@ -3768,7 +3768,12 @@ $a=$this->analytics();$page=max(1,$page);$pageSize=max(10,min(50,$pageSize));$de
         } else {
             $profile['live'] = null;
         }
-        $fallbackAchievements = AchievementCatalog::earned($profile);
+        // Only started participation can unlock an achievement, even while the
+        // persisted ledger is still catching up. Keep dashboard totals unchanged.
+        $achievementProfile=$profile;
+        try {$achievementProfile=array_replace($profile,CareerProgression::dailyAchievementTotals($this->pdo,$clubSlug,$aliasKeys));}
+        catch (\Throwable $e) {$achievementProfile=array_replace($profile,['matches'=>0,'points'=>0.0,'games'=>0,'wins'=>0]);error_log('P2K achievement eligibility: '.$e->getMessage());}
+        $fallbackAchievements = AchievementCatalog::earned($achievementProfile);
         try {
             $currentClubMembers=$this->currentMemberCountProjected($clubSlug);
             $unlockQuery = $this->analytics()->prepare('SELECT achievement_key,earned_at,earned_at_precision,source_type,source_name,source_url,first_recorded_at FROM p2k_an_achievement_unlocks WHERE club_slug=? AND username_key=? ORDER BY COALESCE(earned_at,first_recorded_at),achievement_key');

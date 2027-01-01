@@ -10,6 +10,63 @@ use DateTimeZone;
  * projection: one canonical attribution per source row and one event per file. */
 final class CareerProgression
 {
+    /** Eligibility for achievements, not the general registration/participation totals. */
+    public static function startedMatchPredicate(string $m='m'): string
+    {
+        return "$m.status IN ('in_progress','finished') AND $m.start_time IS NOT NULL AND $m.start_time<=UTC_TIMESTAMP()";
+    }
+
+    public static function completedGamePredicate(string $m='m',string $g='g'): string
+    {
+        return "$g.game_end_utc>=$m.start_time AND $g.game_end_utc<=UTC_TIMESTAMP() AND $g.points_x2 IN (0,1,2)";
+    }
+
+    /** Source totals for achievement fallback/progress only; do not alter public stats. */
+    public static function dailyAchievementTotals(PDO $core,string $club,array $aliases): array
+    {
+        $zero=['matches'=>0,'points'=>0.0,'games'=>0,'wins'=>0];
+        if(!$aliases)return $zero;
+        $marks=implode(',',array_fill(0,count($aliases),'?'));
+        $started=self::startedMatchPredicate();$completed=self::completedGamePredicate();
+        $q=$core->prepare("SELECT COUNT(DISTINCT b.match_id) matches,COALESCE(SUM(g.points_x2),0)/2.0 points,
+            COUNT(g.game_row_id) games,COALESCE(SUM(g.points_x2=2),0) wins
+            FROM p2k_tp_boards b JOIN p2k_tp_members u ON u.member_id=b.member_id
+            JOIN p2k_tp_match_metadata m ON m.club_slug=u.club_slug AND m.match_id=b.match_id
+            LEFT JOIN p2k_tp_games g ON g.board_id=b.board_id AND $completed
+            WHERE u.club_slug=? AND u.username_key IN ($marks) AND m.is_void=0 AND $started");
+        $q->execute(array_merge([$club],$aliases));
+        return $q->fetch(PDO::FETCH_ASSOC)?:$zero;
+    }
+
+    /** MCA timestamps are day-level (12:00 UTC is a display placeholder). */
+    public static function awardTimeEligible(?string $at,string $source,string $cutoff): bool
+    {
+        return $at===null||($source==='mca'?substr($at,0,10)<=substr($cutoff,0,10):$at<=$cutoff);
+    }
+
+    /** Do not use still-prospective legacy awards as evidence for another award.
+     * Retain their actual ledger entries; a current replay may establish eligibility.
+     */
+    public static function metaEvidenceEligible(array $r,string $cutoff,bool $requalified,array $unstarted=[]): bool
+    {
+        $at=(string)($r['event_at']??'');
+        if($at===''||$at>$cutoff)return false;
+        if($requalified)return true;
+        $precision=(string)($r['earned_at_precision']??'');
+        $recorded=(string)($r['first_recorded_at']??'');
+        if($recorded!==''&&$at>$recorded&&in_array($precision,['match-time','match-start-time','match-result','game-time','board-complete','stored-paired-rating','reconstructed-game-interval','achievement-threshold','achievement-count-threshold'],true))return false;
+        if(preg_match('~/(?:club/matches|pub/match)/(\d+)(?:[/?#]|$)~',(string)($r['source_url']??''),$m)&&isset($unstarted[$m[1]]))return false;
+        return true;
+    }
+
+    public static function unstartedMatchIds(PDO $core,string $club): array
+    {
+        $started=self::startedMatchPredicate();
+        $q=$core->prepare("SELECT m.match_id FROM p2k_tp_match_metadata m WHERE m.club_slug=? AND (m.is_void<>0 OR m.status NOT IN ('in_progress','finished') OR m.start_time IS NULL OR m.start_time>UTC_TIMESTAMP())");
+        $q->execute([$club]);
+        return array_fill_keys($q->fetchAll(PDO::FETCH_COLUMN)?:[],true);
+    }
+
     /** Current-stint evidence from the club roster, never the first local observation.
      * UTC calendar anniversaries clamp to the final day of a shorter month.
      * Missing, invalid and future join dates cannot support a seniority award.

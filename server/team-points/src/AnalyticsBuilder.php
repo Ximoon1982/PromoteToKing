@@ -249,6 +249,15 @@ final class AnalyticsBuilder
             foreach($q->fetchAll(PDO::FETCH_COLUMN)?:[] as $u)$add($u);
         }catch(\Throwable){}
 
+        // Date-only MCA awards can be recorded before their noon placeholder.
+        // Revisit them after noon so retained evidence can contribute to meta thresholds.
+        try{
+            $q=$this->analytics->prepare("SELECT DISTINCT username_key FROM p2k_an_achievement_unlocks
+                WHERE club_slug=? AND source_type='mca' AND earned_at>? AND earned_at<=UTC_TIMESTAMP() AND first_recorded_at<earned_at");
+            $q->execute([$clubSlug,$since]);
+            foreach($q->fetchAll(PDO::FETCH_COLUMN)?:[] as $u)$add($u);
+        }catch(\Throwable){}
+
         $tournamentArchive=dirname(__DIR__,3).'/data/tournaments/archive.json';
         $sinceEpoch=strtotime($since.' UTC')?:0;
         if(is_file($tournamentArchive)&&@filemtime($tournamentArchive)>$sinceEpoch){
@@ -626,6 +635,9 @@ final class AnalyticsBuilder
 
     private function rebuildAchievements(string $clubSlug, ?array $targetUsers = null): int
     {
+        $cutoff=gmdate('Y-m-d H:i:s');
+        $started=CareerProgression::startedMatchPredicate();
+        $completed=CareerProgression::completedGamePredicate();
         $targetKeys = [];
         if (is_array($targetUsers)) {
             foreach ($targetUsers as $targetUser) {
@@ -714,7 +726,8 @@ final class AnalyticsBuilder
         );
         $canonical=[];try{$cq=$this->core->prepare('SELECT username_key,canonical_username_key FROM p2k_miac_canonical_map WHERE club_slug=? AND conflict=0');$cq->execute([$clubSlug]);foreach($cq->fetchAll(PDO::FETCH_ASSOC)?:[] as $cr)$canonical[(string)$cr['username_key']]=(string)$cr['canonical_username_key'];}catch(\Throwable){}
         $seen = [];
-        $record = static function(string $user,string $key,?string $when,string $precision='derived',?string $sourceType=null,?string $sourceName=null,?string $sourceUrl=null) use ($unlock,$clubSlug,$catalog,&$seen,$canonical,&$existingUnlocks,$targetSet): void {
+        $record = static function(string $user,string $key,?string $when,string $precision='derived',?string $sourceType=null,?string $sourceName=null,?string $sourceUrl=null) use ($unlock,$clubSlug,$catalog,&$seen,$canonical,&$existingUnlocks,$targetSet,$cutoff): void {
+            if(!CareerProgression::awardTimeEligible($when,(string)$sourceType,$cutoff))return;
             $user=$sourceType==='mca'?$user:($canonical[$user]??$user);if ($targetSet!==null&&!isset($targetSet[$user])) return;if (!isset($catalog[$key])) return;
             $sourceUrl=\p2k_tp_chess_web_url($sourceUrl,(string)($sourceType??''));
             $id = $user . "\0" . $key;
@@ -778,10 +791,10 @@ final class AnalyticsBuilder
              FROM p2k_tp_boards b JOIN p2k_tp_members u ON u.member_id=b.member_id
              LEFT JOIN p2k_miac_canonical_map im ON im.club_slug=u.club_slug AND im.username_key=u.username_key AND im.conflict=0
              JOIN p2k_tp_match_metadata m ON m.club_slug=u.club_slug AND m.match_id=b.match_id
-             LEFT JOIN p2k_tp_games g ON g.board_id=b.board_id
+             LEFT JOIN p2k_tp_games g ON g.board_id=b.board_id AND $completed
              LEFT JOIN p2k_tp_opponent_aliases oa ON oa.club_slug=m.club_slug AND oa.alias_slug=m.opponent_slug
              LEFT JOIN p2k_tp_opponents o ON o.club_slug=m.club_slug AND o.opponent_slug=COALESCE(oa.canonical_slug,m.opponent_slug)
-             WHERE u.club_slug=? AND m.is_void=0{$coreTargetClause} GROUP BY COALESCE(im.canonical_username_key,u.username_key),m.match_id,m.match_name,m.match_url,m.is_league,m.start_time,m.end_time,m.status,m.rules,m.board_count,COALESCE(oa.canonical_slug,m.opponent_slug),m.result,m.p2k_score,m.opponent_score,o.country_code,event_at
+             WHERE u.club_slug=? AND m.is_void=0{$coreTargetClause} AND $started GROUP BY COALESCE(im.canonical_username_key,u.username_key),m.match_id,m.match_name,m.match_url,m.is_league,m.start_time,m.end_time,m.status,m.rules,m.board_count,COALESCE(oa.canonical_slug,m.opponent_slug),m.result,m.p2k_score,m.opponent_score,o.country_code,event_at
              ORDER BY username_key,event_at,m.match_id"
         );
         $q->execute($coreArgs);
@@ -804,11 +817,11 @@ final class AnalyticsBuilder
                 else{$st['opponents'][$opponentSlug]=true;$opponentCount=count($st['opponents']);foreach([[25,'opponent-variety-25'],[50,'opponent-variety-50'],[100,'opponent-variety-100']] as $m)if($opponentCount===$m[0])$record($u,$m[1],$at,'match-time','match',(string)$r['match_name'],(string)$r['match_url']);}
                 $st['rivalry'][$opponentSlug]=($st['rivalry'][$opponentSlug]??0)+1;$rivalryCount=$st['rivalry'][$opponentSlug];
                 foreach([[5,'rivalry-5'],[10,'rivalry-10'],[25,'rivalry-25'],[50,'rivalry-50']] as $m)if($rivalryCount===$m[0])$record($u,$m[1],$at,'match-time','match',(string)$r['match_name'],(string)$r['match_url']);
-                $result=(string)($r['result']??'unknown');
+                $result=($r['end_time']!==null&&(string)$r['end_time']>$cutoff)?'unknown':(string)($r['result']??'unknown');
                 if($result==='win'&&!empty($st['lost_to'][$opponentSlug]))$record($u,'rivalry-turnaround',$at,'match-time','match',(string)$r['match_name'],(string)$r['match_url']);
                 if($result==='loss')$st['lost_to'][$opponentSlug]=true;
             }
-            if(strtolower((string)($r['status']??''))==='finished'){
+            if(strtolower((string)($r['status']??''))==='finished'&&($r['end_time']===null||(string)$r['end_time']<=$cutoff)){
                 $result=strtolower((string)($r['result']??''));$p2kScore=(float)($r['p2k_score']??0);$oppScore=(float)($r['opponent_score']??0);$resultAt=$r['end_time']!==null?(string)$r['end_time']:$at;
                 if(abs($p2kScore-$oppScore)<=1.000001){$st['close_calls']++;foreach([[5,'photo-finish-5'],[20,'close-call-veteran-20'],[50,'close-call-master-50'],[100,'close-call-legend-100']] as $m)if($st['close_calls']===$m[0])$record($u,$m[1],$resultAt,'match-result','match',(string)$r['match_name'],(string)$r['match_url']);}
                 if($result==='win'){$st['winning_side']++;foreach([[10,'winning-side-10'],[50,'winning-side-50'],[100,'winning-side-100'],[250,'winning-side-250']] as $m)if($st['winning_side']===$m[0])$record($u,$m[1],$resultAt,'match-result','match',(string)$r['match_name'],(string)$r['match_url']);}
@@ -873,9 +886,8 @@ final class AnalyticsBuilder
                  FROM p2k_tp_boards b JOIN p2k_tp_members u ON u.member_id=b.member_id
                  LEFT JOIN p2k_miac_canonical_map im ON im.club_slug=u.club_slug AND im.username_key=u.username_key AND im.conflict=0
                  JOIN p2k_tp_match_metadata m ON m.club_slug=u.club_slug AND m.match_id=b.match_id
-                 LEFT JOIN p2k_tp_games g ON g.board_id=b.board_id
-                 WHERE u.club_slug=? AND m.is_void=0{$coreTargetClause} AND m.start_time IS NOT NULL AND m.start_time<=UTC_TIMESTAMP()
-                   AND m.status IN ('in_progress','finished')
+                 LEFT JOIN p2k_tp_games g ON g.board_id=b.board_id AND $completed
+                 WHERE u.club_slug=? AND m.is_void=0{$coreTargetClause} AND $started
                  GROUP BY b.board_id,COALESCE(im.canonical_username_key,u.username_key),m.match_id,m.match_name,m.match_url,m.status,m.start_time,b.finished_game_count
                  ORDER BY username_key,m.start_time,m.match_id"
             );
@@ -900,7 +912,7 @@ final class AnalyticsBuilder
              FROM p2k_tp_games g JOIN p2k_tp_boards b ON b.board_id=g.board_id JOIN p2k_tp_members u ON u.member_id=b.member_id
              LEFT JOIN p2k_miac_canonical_map im ON im.club_slug=u.club_slug AND im.username_key=u.username_key AND im.conflict=0
              JOIN p2k_tp_match_metadata m ON m.club_slug=u.club_slug AND m.match_id=b.match_id
-             WHERE u.club_slug=? AND m.is_void=0{$coreTargetClause} ORDER BY username_key,g.game_end_utc,g.game_row_id"
+             WHERE u.club_slug=? AND m.is_void=0{$coreTargetClause} AND $started AND $completed ORDER BY username_key,g.game_end_utc,g.game_row_id"
         );
         $q->execute($coreArgs); $state=[];
         $pointThresholds=['daily-pawn'=>20,'daily-knight'=>40,'daily-bishop'=>100,'daily-rook'=>200,'daily-queen'=>300,'daily-king'=>500,'daily-bronze-king'=>1000,'daily-silver-king'=>2000,'daily-gold-king'=>3000,'daily-platinum-king'=>4000,'daily-amethyst-king'=>6000,'daily-topaz-king'=>8000,'daily-emerald-king'=>11000,'daily-sapphire-king'=>14000,'daily-ruby-king'=>17000,'daily-diamond-king'=>20000];
@@ -928,7 +940,7 @@ final class AnalyticsBuilder
 
         // Single-match two-game performance uses only boards with both finished games stored.
         try{
-            $q=$this->core->prepare("SELECT COALESCE(im.canonical_username_key,u.username_key) username_key,m.match_name,m.match_url,MAX(g.game_end_utc) event_at,COUNT(g.game_row_id) stored_games,SUM(g.points_x2) points_x2,SUM(CASE WHEN g.points_x2=1 THEN 1 ELSE 0 END) draws FROM p2k_tp_boards b JOIN p2k_tp_members u ON u.member_id=b.member_id LEFT JOIN p2k_miac_canonical_map im ON im.club_slug=u.club_slug AND im.username_key=u.username_key AND im.conflict=0 JOIN p2k_tp_match_metadata m ON m.club_slug=u.club_slug AND m.match_id=b.match_id JOIN p2k_tp_games g ON g.board_id=b.board_id WHERE u.club_slug=? AND m.is_void=0{$coreTargetClause} GROUP BY b.board_id,COALESCE(im.canonical_username_key,u.username_key),m.match_name,m.match_url HAVING stored_games>=2 ORDER BY username_key,event_at,b.board_id");
+            $q=$this->core->prepare("SELECT COALESCE(im.canonical_username_key,u.username_key) username_key,m.match_name,m.match_url,MAX(g.game_end_utc) event_at,COUNT(g.game_row_id) stored_games,SUM(g.points_x2) points_x2,SUM(CASE WHEN g.points_x2=1 THEN 1 ELSE 0 END) draws FROM p2k_tp_boards b JOIN p2k_tp_members u ON u.member_id=b.member_id LEFT JOIN p2k_miac_canonical_map im ON im.club_slug=u.club_slug AND im.username_key=u.username_key AND im.conflict=0 JOIN p2k_tp_match_metadata m ON m.club_slug=u.club_slug AND m.match_id=b.match_id JOIN p2k_tp_games g ON g.board_id=b.board_id WHERE u.club_slug=? AND m.is_void=0{$coreTargetClause} AND $started AND $completed GROUP BY b.board_id,COALESCE(im.canonical_username_key,u.username_key),m.match_name,m.match_url HAVING stored_games>=2 ORDER BY username_key,event_at,b.board_id");
             $q->execute($coreArgs);foreach($q->fetchAll(PDO::FETCH_ASSOC)?:[] as $r){$u=(string)$r['username_key'];$at=(string)$r['event_at'];$points=(int)$r['points_x2'];$draws=(int)$r['draws'];if($points>=3)$record($u,'match-score-15',$at,'board-complete','match',(string)$r['match_name'],(string)$r['match_url']);if($points>=4)$record($u,'match-score-20',$at,'board-complete','match',(string)$r['match_name'],(string)$r['match_url']);if($draws>=2)$record($u,'match-two-draws',$at,'board-complete','match',(string)$r['match_name'],(string)$r['match_url']);}
         }catch(\Throwable){}
 
@@ -954,10 +966,11 @@ final class AnalyticsBuilder
             $players=CareerProgression::mcaPlayers($this->analytics,$clubSlug,$targetKeys);
             CareerProgression::validateMca($events,$players);
             $mcaKeys=[];foreach(AchievementCatalog::all() as $item){$cat=(string)($item['category']??'');if($cat==='live-ranks'||str_starts_with($cat,'mca-'))$mcaKeys[]=(string)$item['key'];}
-            $mcaState=[];$undatedUsers=[];
+            $mcaState=[];$undatedUsers=[];$futureMcaUsers=[];
             foreach($events as $e)if($e['at']===null&&(float)$e['score']!=0.0)$undatedUsers[$e['username_key']]=true;
             foreach($events as $r){
                 $u=(string)$r['username_key'];if($u==='')continue;
+                if(!CareerProgression::awardTimeEligible($r['at'],'mca',$cutoff)){$futureMcaUsers[$u]=true;continue;}
                 if(!isset($mcaState[$u]))$mcaState[$u]=['points'=>0.0,'arenas'=>0,'top10'=>0,'top3'=>0,'firsts'=>0,'best_streak'=>0,'max_wins'=>0,'uncertain'=>isset($undatedUsers[$u])];
                 $st=&$mcaState[$u];$st['points']=round($st['points']+(float)$r['score'],2);$st['arenas']++;
                 $rank=$r['rank_value']!==null?(int)$r['rank_value']:0;if($rank===1)$st['firsts']++;if($rank>0&&$rank<=3)$st['top3']++;if($rank>0&&$rank<=10)$st['top10']++;
@@ -980,6 +993,7 @@ final class AnalyticsBuilder
             $prune=$this->analytics->prepare("DELETE FROM p2k_an_achievement_unlocks WHERE club_slug=? AND username_key=? AND achievement_key=?");
             foreach($players as $p){
                 $u=(string)$p['username_key'];
+                if(isset($futureMcaUsers[$u]))continue; // do not prune retained awards on eligibility exclusions
                 foreach($mcaKeys as $key){$id=$u."\0".$key;if(isset($existingUnlocks[$id])&&!isset($seen[$id]))$prune->execute([$clubSlug,$u,$key]);}
             }
             $this->analytics->commit();
@@ -998,6 +1012,7 @@ final class AnalyticsBuilder
                 $period=(string)($t['periodSort']??'');
                 $finishRaw=(string)($t['finishAt']??'');
                 $finishTs=$finishRaw!==''?strtotime($finishRaw):false;
+                if($finishTs!==false&&gmdate('Y-m-d H:i:s',$finishTs)>$cutoff)continue;
                 // A tournament period is only an ordering hint. Never convert it into a fake award date.
                 $at=$finishTs!==false?gmdate('Y-m-d H:i:s',$finishTs):null;
                 $precision=$finishTs!==false?'tournament-finish':'tournament-pending';
@@ -1018,6 +1033,11 @@ final class AnalyticsBuilder
             }
         } catch(\Throwable) {}
 
+        $unstarted=CareerProgression::unstartedMatchIds($this->core,$clubSlug);
+        $metaEligible=static function(array $r) use (&$seen,$cutoff,$unstarted):bool {
+            return CareerProgression::metaEvidenceEligible($r,$cutoff,isset($seen[(string)$r['username_key']."\0".(string)$r['achievement_key']]),$unstarted);
+        };
+
         // Breadth achievements are meta-achievements and never count toward their own
         // breadth. Preserve the complete v2.9.0 legacy ladder (5/10/15/all) and add
         // the later 1/5/10/15/20 distinct-group ladder under separate keys. This is
@@ -1026,9 +1046,9 @@ final class AnalyticsBuilder
             $byKey=[];foreach(AchievementCatalog::all() as $item)$byKey[(string)$item['key']]=(string)$item['category'];
             $eligible=AchievementCatalog::eligibleBreadthCategories();$eligibleSet=array_fill_keys($eligible,true);
             $legacyEligible=AchievementCatalog::legacyBreadthCategories();$legacySet=array_fill_keys($legacyEligible,true);$legacyAllTarget=count($legacyEligible);
-            $q=$this->analytics->prepare("SELECT username_key,achievement_key,COALESCE(earned_at,first_recorded_at) event_at FROM p2k_an_achievement_unlocks WHERE club_slug=?{$analyticsTargetClause} ORDER BY username_key,event_at,achievement_key");
+            $q=$this->analytics->prepare("SELECT username_key,achievement_key,earned_at_precision,first_recorded_at,source_url,COALESCE(earned_at,first_recorded_at) event_at FROM p2k_an_achievement_unlocks WHERE club_slug=?{$analyticsTargetClause} ORDER BY username_key,event_at,achievement_key");
             $q->execute($analyticsArgs);$cats=[];$legacyCats=[];
-            foreach($q->fetchAll(PDO::FETCH_ASSOC)?:[] as $r){$category=$byKey[(string)$r['achievement_key']]??'';if($category==='')continue;$u=(string)$r['username_key'];$at=(string)$r['event_at'];if(isset($eligibleSet[$category])&&(!isset($cats[$u][$category])||strcmp($at,(string)$cats[$u][$category])<0))$cats[$u][$category]=$at;if(isset($legacySet[$category])&&(!isset($legacyCats[$u][$category])||strcmp($at,(string)$legacyCats[$u][$category])<0))$legacyCats[$u][$category]=$at;}
+            foreach($q->fetchAll(PDO::FETCH_ASSOC)?:[] as $r){if(!$metaEligible($r))continue;$category=$byKey[(string)$r['achievement_key']]??'';if($category==='')continue;$u=(string)$r['username_key'];$at=(string)$r['event_at'];if(isset($eligibleSet[$category])&&(!isset($cats[$u][$category])||strcmp($at,(string)$cats[$u][$category])<0))$cats[$u][$category]=$at;if(isset($legacySet[$category])&&(!isset($legacyCats[$u][$category])||strcmp($at,(string)$legacyCats[$u][$category])<0))$legacyCats[$u][$category]=$at;}
             foreach(array_unique(array_merge(array_keys($cats),array_keys($legacyCats))) as $u){
                 $legacyDates=array_values($legacyCats[$u]??[]);sort($legacyDates,SORT_STRING);$legacyCount=count($legacyDates);
                 // Historical v2.9.0 identities are evaluated only against their frozen
@@ -1045,9 +1065,9 @@ final class AnalyticsBuilder
         // achievements themselves are excluded so an unlock can never advance its own ladder.
         try{
             $byKey=[];foreach(AchievementCatalog::all() as $item)$byKey[(string)$item['key']]=(string)$item['category'];
-            $q=$this->analytics->prepare("SELECT username_key,achievement_key,COALESCE(earned_at,first_recorded_at) event_at FROM p2k_an_achievement_unlocks WHERE club_slug=?{$analyticsTargetClause} ORDER BY username_key,event_at,achievement_key");
+            $q=$this->analytics->prepare("SELECT username_key,achievement_key,earned_at_precision,first_recorded_at,source_url,COALESCE(earned_at,first_recorded_at) event_at FROM p2k_an_achievement_unlocks WHERE club_slug=?{$analyticsTargetClause} ORDER BY username_key,event_at,achievement_key");
             $q->execute($analyticsArgs);$counts=[];$owned=[];
-            foreach($q->fetchAll(PDO::FETCH_ASSOC)?:[] as $r){$key=(string)$r['achievement_key'];if(($byKey[$key]??'')==='achievement-collector')continue;$u=(string)$r['username_key'];if(isset($owned[$u][$key]))continue;$owned[$u][$key]=true;$counts[$u]=($counts[$u]??0)+1;$n=$counts[$u];foreach([[25,'collector-25'],[50,'collector-50'],[75,'collector-75'],[100,'collector-100'],[125,'collector-125']] as $m)if($n===$m[0])$record($u,$m[1],(string)$r['event_at'],'achievement-count-threshold');}
+            foreach($q->fetchAll(PDO::FETCH_ASSOC)?:[] as $r){if(!$metaEligible($r))continue;$key=(string)$r['achievement_key'];if(!isset($byKey[$key])||$byKey[$key]==='achievement-collector')continue;$u=(string)$r['username_key'];if(isset($owned[$u][$key]))continue;$owned[$u][$key]=true;$counts[$u]=($counts[$u]??0)+1;$n=$counts[$u];foreach([[25,'collector-25'],[50,'collector-50'],[75,'collector-75'],[100,'collector-100'],[125,'collector-125']] as $m)if($n===$m[0])$record($u,$m[1],(string)$r['event_at'],'achievement-count-threshold');}
         }catch(\Throwable){}
         return count($seen);
     }
