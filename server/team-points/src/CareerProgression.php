@@ -10,6 +10,81 @@ use DateTimeZone;
  * projection: one canonical attribution per source row and one event per file. */
 final class CareerProgression
 {
+    /** Current-stint evidence from the club roster, never the first local observation.
+     * UTC calendar anniversaries clamp to the final day of a shorter month.
+     * Missing, invalid and future join dates cannot support a seniority award.
+     * @return array<string,array{current:int,target:int,earned_at:?string}>
+     */
+    public static function seniorityProgress(array $member, ?int $now=null): array
+    {
+        $now ??= time();
+        if ((int)($member['current_member']??0)!==1) return [];
+        $joined=$member['joined_at']??null;
+        if (!is_string($joined)||!preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$/D',$joined)) return [];
+        $base=DateTimeImmutable::createFromFormat('!Y-m-d H:i:s',$joined,new DateTimeZone('UTC'));
+        if (!$base||$base->format('Y-m-d H:i:s')!==$joined||$base->getTimestamp()<=0||$base->getTimestamp()>$now) return [];
+        $elapsed=intdiv($now-$base->getTimestamp(),86400);
+        $day=(int)$base->format('j');
+        $out=[];
+        foreach (['1m'=>1,'3m'=>3,'6m'=>6,'1y'=>12,'2y'=>24,'3y'=>36,'5y'=>60] as $key=>$months) {
+            $month=$base->modify('first day of this month')->modify('+'.$months.' months');
+            $anniversary=$month->setDate((int)$month->format('Y'),(int)$month->format('n'),min($day,(int)$month->format('t')));
+            $epoch=$anniversary->getTimestamp();
+            $out['seniority-'.$key]=[
+                'current'=>$elapsed,
+                'target'=>intdiv($epoch-$base->getTimestamp(),86400),
+                'earned_at'=>$epoch<=$now?$anniversary->format('Y-m-d H:i:s'):null,
+            ];
+        }
+        return $out;
+    }
+
+    /** Select current roster rows by canonical identity, preferring the current
+     * canonical username, then the most recent known stint for an alias.
+     * Historical/non-current aliases must not supply a membership start.
+     */
+    public static function seniorityMembers(PDO $core,string $club,array $users=[]): array
+    {
+        $filter=$users===[]?'':' AND COALESCE(im.canonical_username_key,u.username_key) IN ('.implode(',',array_fill(0,count($users),'?')).')';
+        $q=$core->prepare("SELECT u.username_key,COALESCE(im.canonical_username_key,u.username_key) canonical_key,u.current_member,u.joined_at
+            FROM p2k_tp_members u LEFT JOIN p2k_miac_canonical_map im ON im.club_slug=u.club_slug AND im.username_key=u.username_key AND im.conflict=0
+            WHERE u.club_slug=? AND u.current_member=1{$filter}
+            ORDER BY (u.username_key=COALESCE(im.canonical_username_key,u.username_key)) DESC,u.joined_at DESC,u.username_key");
+        $q->execute(array_merge([$club],$users));
+        $members=[];
+        while ($row=$q->fetch(PDO::FETCH_ASSOC)) {
+            $key=(string)$row['canonical_key'];
+            if ($key!==''&&!isset($members[$key])) $members[$key]=$row;
+        }
+        return $members;
+    }
+
+    /** Due missing milestones are not source events: the passage of time alone
+     * can make them eligible. Scan only roster + seven seniority identities.
+     * Existing dated awards are durable (including those from a previous stint).
+     * @return string[]
+     */
+    public static function seniorityDueUsers(PDO $core,PDO $analytics,string $club,?int $now=null): array
+    {
+        $now ??= time();
+        $q=$analytics->prepare("SELECT username_key,achievement_key FROM p2k_an_achievement_unlocks
+            WHERE club_slug=? AND achievement_key LIKE 'seniority-%' AND earned_at IS NOT NULL");
+        $q->execute([$club]);
+        $earned=[];
+        while ($row=$q->fetch(PDO::FETCH_ASSOC)) $earned[(string)$row['username_key']][(string)$row['achievement_key']]=true;
+        $due=[];
+        foreach (self::seniorityMembers($core,$club) as $key=>$member) {
+            foreach (self::seniorityProgress($member,$now) as $achievement=>$progress) {
+                if ($progress['earned_at']!==null&&!isset($earned[$key][$achievement])) {
+                    $due[]=$key;
+                    break;
+                }
+            }
+        }
+        sort($due,SORT_STRING);
+        return $due;
+    }
+
     public static function mcaEvents(PDO $db,string $club,array $users=[]):array
     {
         $filter=$users===[]?'':' AND a.canonical_username_key IN ('.implode(',',array_fill(0,count($users),'?')).')';

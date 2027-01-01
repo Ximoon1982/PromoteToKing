@@ -101,7 +101,7 @@ final class ClubIntelligenceService
 
     private function memberRow(string $usernameKey): ?array
     {
-        $m=$this->one($this->core,"SELECT member_id,username_key,username,current_member,daily_rating,chess960_rating,rating_updated_at,last_seen_at,first_seen_at FROM p2k_tp_members WHERE club_slug=? AND current_member=1 AND username_key=? LIMIT 1",[$this->clubSlug,$usernameKey]);
+        $m=$this->one($this->core,"SELECT member_id,username_key,username,current_member,daily_rating,chess960_rating,rating_updated_at,last_seen_at,first_seen_at,joined_at FROM p2k_tp_members WHERE club_slug=? AND current_member=1 AND username_key=? LIMIT 1",[$this->clubSlug,$usernameKey]);
         if(!$m)return null;
         $load=$this->optionalOne($this->core,"SELECT SUM(mm.status='registered') registered_boards,SUM(mm.status='in_progress') in_progress_boards FROM p2k_tp_boards b JOIN p2k_tp_match_metadata mm ON mm.club_slug=? AND mm.match_id=b.match_id WHERE b.member_id=? AND mm.status IN ('registered','in_progress')",[$this->clubSlug,(int)$m['member_id']]);
         $total=$this->optionalOne($this->analytics,"SELECT username_key,points,matches,games,wins,draws,losses,last_game_at,last_standard_game_at,last_chess960_game_at FROM p2k_an_player_totals WHERE club_slug=? AND username_key=? LIMIT 1",[$this->clubSlug,$usernameKey]);
@@ -115,7 +115,7 @@ final class ClubIntelligenceService
         $limit = max(1, min(10000, $limit));
         if($limit>=5000 && $this->memberRowsCache!==null)return $this->memberRowsCache;
         $members = $this->all($this->core,
-            "SELECT member_id,username_key,username,current_member,daily_rating,chess960_rating,rating_updated_at,last_seen_at
+            "SELECT member_id,username_key,username,current_member,daily_rating,chess960_rating,rating_updated_at,last_seen_at,joined_at
              FROM p2k_tp_members WHERE club_slug=? AND current_member=1 ORDER BY member_id LIMIT {$limit}", [$this->clubSlug]);
         $loads = $this->all($this->core,
             "SELECT b.member_id,SUM(mm.status='registered') registered_boards,SUM(mm.status='in_progress') in_progress_boards
@@ -603,7 +603,7 @@ final class ClubIntelligenceService
         $earned=$this->optionalAll($this->analytics,'SELECT achievement_key FROM p2k_an_achievement_unlocks WHERE club_slug=? AND username_key=?',[$this->clubSlug,(string)$m['username_key']]);
         $set=array_fill_keys(array_map(static fn($r)=>(string)$r['achievement_key'],$earned),true);$out=[];
         $leagueMap=is_array($league['leagues']??null)?$league['leagues']:[];$leagueMatches=(int)($league['matches']??0);$leagueKinds=count(array_filter($leagueMap,static fn($x)=>(int)($x['matches']??0)>0));
-        $seniorityBase=null;if(!empty($m['first_seen_at'])){$ts=strtotime((string)$m['first_seen_at'].' UTC');if($ts)$seniorityBase=$ts;}
+        $seniority=CareerProgression::seniorityProgress($m);
         foreach(AchievementCatalog::all() as $item){$key=(string)$item['key'];if(isset($set[$key]))continue;$cur=$target=null;$metric='';
             if($key==='first-match'){$cur=(float)$m['matches'];$target=1;$metric='Team matches';}
             elseif($key==='first-point'){$cur=(float)$m['points'];$target=1;$metric='Team Points';}
@@ -622,7 +622,7 @@ final class ClubIntelligenceService
             elseif($key==='all-league'){$cur=$leagueKinds;$target=5;$metric='Leagues represented';}
             elseif(preg_match('/^(1wl|pcl|tcmac|tmcl|kotml)-(competitor|veteran|legend)$/',$key,$x)){$cur=(float)($leagueMap[$x[1]]['matches']??0);$target=$x[2]==='competitor'?1:($x[2]==='veteran'?10:20);$metric=strtoupper($x[1]).' matches';}
             elseif(preg_match('/^(1wl|pcl|tcmac|tmcl|kotml)-(first-point|scorer|specialist|master)$/',$key,$x)){$cur=(float)($leagueMap[$x[1]]['points']??0);$target=['first-point'=>1,'scorer'=>5,'specialist'=>10,'master'=>20][$x[2]];$metric=strtoupper($x[1]).' points';}
-            elseif(preg_match('/^seniority-(1m|3m|6m|1y|2y|3y|5y)$/',$key,$x)&&$seniorityBase!==null){$offset=['1m'=>'+1 month','3m'=>'+3 months','6m'=>'+6 months','1y'=>'+1 year','2y'=>'+2 years','3y'=>'+3 years','5y'=>'+5 years'][$x[1]];$threshold=strtotime($offset,$seniorityBase);if($threshold!==false){$target=max(1,(float)(int)ceil(($threshold-$seniorityBase)/86400));$cur=max(0,(float)(int)floor((time()-$seniorityBase)/86400));$metric='Membership days';}}
+            elseif(isset($seniority[$key])){$cur=$seniority[$key]['current'];$target=$seniority[$key]['target'];$metric='Membership days';}
             elseif(preg_match('/^mca-(?:debut|(\d+))$/',$key,$x)){$cur=(float)($m['live']['arenas']??0);$target=$key==='mca-debut'?1.0:(float)$x[1];$metric='MCA arenas';}
             elseif($key==='mca-top10'){$cur=(float)($m['live']['top10']??0);$target=1;$metric='MCA top-ten finishes';}
             elseif($key==='mca-top10-10'){$cur=(float)($m['live']['top10']??0);$target=10;$metric='MCA top-ten finishes';}

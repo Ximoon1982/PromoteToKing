@@ -1,0 +1,77 @@
+name: P2K 2.17.0 J seniority integrity qualification
+on:
+  push:
+    branches: ['release/v2.17.0']
+    paths:
+      - '.github/workflows/p2k-v2170-j.yml'
+      - 'tests/j217_seniority*'
+      - 'tools/build-p2k-v2170-j.py'
+      - 'docs/v2170-j.md'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: fixture-only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+    env:
+      MAD_DB_PASSWORD: fixture-only
+      MAD_DB_PORT: '3306'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip,pdo_sqlite,pdo_mysql,sodium,curl
+          coverage: none
+      - name: Seniority regression and unchanged canonical achievement tests
+        run: |
+          php -l server/team-points/src/AnalyticsBuilder.php
+          php -l server/team-points/src/CareerProgression.php
+          php -l server/team-points/src/ClubIntelligenceService.php
+          php tests/j217_seniority.php
+          php tests/j217_seniority_db.php
+          php tests/mad_mpg_v2167.php
+          python3 -m pip install pytest
+          python3 -m pytest -q tests/test_v2151_achievement_target_scope.py tests/test_v2151_analytics_achievement_convergence.py tests/test_v2151_incremental_achievement_maintenance.py
+      - name: Ongoing analyzer and registration regression
+        run: |
+          node tests/registration_forecast_v2165.cjs
+          node tests/h217_registration.cjs
+          node tests/h1217_creation.cjs
+          node tests/i217_ongoing.cjs
+          node tests/i1217_history.cjs
+          node tests/i2217_fairplay.cjs
+          node tests/i3217_ratings.cjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.17.0-I3-installer
+          run-id: 53050793282
+          github-token: ${{ github.token }}
+          path: i3base
+      - name: Cumulative installer and signed release preview
+        run: |
+          (cd i3base && sha256sum -c P2K_2170_I3_SHA256SUMS.txt)
+          python3 tools/build-p2k-v2170-j.py i3base/P2K_2.17.0_I3_RC_477aef975b8c.zip
+          php tests/rcp1_release_zip.php dist/P2K_2.17.0_J_RC_*.zip
+          python3 tests/i217_preview_http.py i3base/P2K_2.17.0_I3_RC_477aef975b8c.zip dist/P2K_2.17.0_J_RC_*.zip
+          (cd dist && sha256sum -c P2K_2170_J_SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.17.0-J-installer
+          path: |
+            dist/P2K_2.17.0_J_RC_*.zip
+            dist/P2K_2170_J_SHA256SUMS.txt
+          if-no-files-found: error

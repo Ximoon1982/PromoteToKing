@@ -279,11 +279,14 @@ final class AnalyticsBuilder
 
         $repairState=is_file($marker)?json_decode((string)@file_get_contents($marker),true):null;
         $madRepair=($repairState['result']['mca_repair_revision']??0)!==1;
+        // Force one repair after promotion, then evaluate anniversaries on each normal sweep.
+        // Do not discard an existing bounded queue; an old queue cannot mark this repair done.
+        $seniorityRepair=($repairState['result']['seniority_repair_revision']??0)!==1;
         $queued=is_file($queuePath);
-        if(!$madRepair&&!$queued&&$storedWatermark===$currentWatermark&&$last>0&&time()-$last<$minimumSeconds){
+        if(!$madRepair&&!$seniorityRepair&&!$queued&&$storedWatermark===$currentWatermark&&$last>0&&time()-$last<$minimumSeconds){
             return ['ran'=>false,'last_epoch'=>$last,'watermark'=>$currentWatermark];
         }
-        if(!$madRepair&&!$queued&&$storedWatermark!==''&&$storedWatermark!==$currentWatermark&&$last>0&&time()-$last<$minimumSeconds){
+        if(!$madRepair&&!$seniorityRepair&&!$queued&&$storedWatermark!==''&&$storedWatermark!==$currentWatermark&&$last>0&&time()-$last<$minimumSeconds){
             return ['ran'=>false,'last_epoch'=>$last,'refresh_deferred'=>true,'reason'=>'source_coalescing','coalesce_seconds'=>$minimumSeconds];
         }
 
@@ -303,6 +306,12 @@ final class AnalyticsBuilder
             if(!is_array($queue)){
                 $currentWatermark=$this->achievementSourceWatermark($clubSlug);
                 $targets=$this->achievementUsersForSweep($clubSlug,$storedRefreshedAt);
+                // A missing due seniority award needs no new game, rating or roster event.
+                // Merge into the existing 20-user queue so dependent meta-achievements
+                // converge normally, and avoid rebuilding unaffected inactive members.
+                $seniorityUsers=CareerProgression::seniorityDueUsers($this->core,$this->analytics,$clubSlug);
+                $targets=array_values(array_unique(array_merge($targets,$seniorityUsers)));
+                sort($targets,SORT_STRING);
                 // One bounded repair pass over every published MCA player, even if
                 // the source watermark was already advanced by the defective worker.
                 if($madRepair){
@@ -322,6 +331,8 @@ final class AnalyticsBuilder
                     'cursor'=>0,
                     'created_at'=>gmdate(DATE_ATOM),
                     'mca_repair_revision'=>$madRepair?1:0,
+                    'seniority_repair_revision'=>1,
+                    'seniority_due_users'=>count($seniorityUsers),
                 ];
                 @file_put_contents($queuePath,json_encode($queue,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE),LOCK_EX);
             }
@@ -354,7 +365,7 @@ final class AnalyticsBuilder
             );
             $q->execute([$clubSlug,$watermark,$rowCount]);
             @unlink($queuePath);
-            $result=['refreshed'=>true,'watermark'=>$watermark,'achievement_rows'=>$rowCount,'processed'=>$total,'total'=>$total,'incremental'=>true,'mca_repair_revision'=>($queue['mca_repair_revision']??0)===1||!$madRepair?1:0];
+            $result=['refreshed'=>true,'watermark'=>$watermark,'achievement_rows'=>$rowCount,'processed'=>$total,'total'=>$total,'incremental'=>true,'mca_repair_revision'=>($queue['mca_repair_revision']??0)===1||!$madRepair?1:0,'seniority_repair_revision'=>($queue['seniority_repair_revision']??0)===1||!$seniorityRepair?1:0,'seniority_due_users'=>(int)($queue['seniority_due_users']??0)];
             @file_put_contents($marker,json_encode(['completed_epoch'=>time(),'result'=>$result],JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE),LOCK_EX);
             return ['ran'=>true]+$result;
         }catch(\Throwable $exception){
@@ -921,12 +932,14 @@ final class AnalyticsBuilder
             $q->execute($coreArgs);foreach($q->fetchAll(PDO::FETCH_ASSOC)?:[] as $r){$u=(string)$r['username_key'];$at=(string)$r['event_at'];$points=(int)$r['points_x2'];$draws=(int)$r['draws'];if($points>=3)$record($u,'match-score-15',$at,'board-complete','match',(string)$r['match_name'],(string)$r['match_url']);if($points>=4)$record($u,'match-score-20',$at,'board-complete','match',(string)$r['match_name'],(string)$r['match_url']);if($draws>=2)$record($u,'match-two-draws',$at,'board-complete','match',(string)$r['match_name'],(string)$r['match_url']);}
         }catch(\Throwable){}
 
-        // Membership seniority has an exact threshold date when first_seen is known.
-        $q=$this->core->prepare("SELECT username_key,current_member,first_seen_at FROM p2k_tp_members WHERE club_slug=? AND current_member=1 AND first_seen_at IS NOT NULL");
-        $q->execute([$clubSlug]);
-        foreach($q->fetchAll(PDO::FETCH_ASSOC)?:[] as $r){
-            $base=strtotime((string)$r['first_seen_at'].' UTC'); if(!$base)continue; $now=time();
-            foreach([['+1 month','seniority-1m'],['+3 months','seniority-3m'],['+6 months','seniority-6m'],['+1 year','seniority-1y'],['+2 years','seniority-2y'],['+3 years','seniority-3y'],['+5 years','seniority-5y']] as $m){$t=strtotime($m[0],$base);if($t!==false&&$t<=$now)$record((string)$r['username_key'],$m[1],gmdate('Y-m-d H:i:s',$t),'membership-threshold');}
+        // Seniority is for the current continuous membership stint, not local
+        // discovery time. Reuse the identical UTC threshold calculation as progress.
+        // The ordinary durable unlock merge preserves existing earned dates.
+        $now=time();
+        foreach(CareerProgression::seniorityMembers($this->core,$clubSlug,$targetKeys) as $r){
+            foreach(CareerProgression::seniorityProgress($r,$now) as $key=>$progress){
+                if($progress['earned_at']!==null)$record((string)$r['username_key'],$key,$progress['earned_at'],'membership-threshold');
+            }
         }
 
         // Reconstruct from a single qualified MCA generation. Never delete
