@@ -13,6 +13,7 @@ $admin->exec('CREATE DATABASE ach_a_core CHARACTER SET utf8mb4 COLLATE utf8mb4_u
 $admin->exec('CREATE DATABASE ach_a_analytics CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
 $core=db('ach_a_core');$an=db('ach_a_analytics');$root=dirname(__DIR__);
 schema($core,$root.'/server/team-points/sql/core-schema.sql');
+schema($core,$root.'/server/team-points-green/sql/core-schema.sql');
 schema($an,$root.'/server/team-points/sql/analytics-schema.sql');
 $club='ach-a-fixture';$runtime=sys_get_temp_dir().'/p2k-ach-a-'.bin2hex(random_bytes(6));mkdir($runtime,0700);
 $config=$runtime.'/config.php';file_put_contents($config,'<?php return '.var_export(['storage'=>['runtime_dir'=>$runtime],'app'=>['club_slug'=>$club]],true).';');putenv('P2K_TP_CONFIG='.$config);
