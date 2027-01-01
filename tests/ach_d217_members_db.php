@@ -15,7 +15,7 @@ $core=db('ach_d_core');$an=db('ach_d_analytics');$root=dirname(__DIR__);
 schema($core,$root.'/server/team-points/sql/core-schema.sql');
 schema($core,$root.'/server/team-points-green/sql/core-schema.sql');
 schema($an,$root.'/server/team-points/sql/analytics-schema.sql');
-$club='ach-d-fixture';$runtime=sys_get_temp_dir().'/p2k-ach-d-'.bin2hex(random_bytes(6));mkdir($runtime,0700);
+$club='promote-to-king';$runtime=sys_get_temp_dir().'/p2k-ach-d-'.bin2hex(random_bytes(6));mkdir($runtime,0700);
 $config=$runtime.'/config.php';file_put_contents($config,'<?php return '.var_export(['storage'=>['runtime_dir'=>$runtime],'app'=>['club_slug'=>$club]],true).';');putenv('P2K_TP_CONFIG='.$config);
 function member(PDO $core,string $club,string $u):int{sql($core,"INSERT INTO p2k_tp_members(club_slug,username_key,username,current_member,joined_at,first_seen_at,last_seen_at) VALUES(?,?,?,1,NULL,UTC_TIMESTAMP(),UTC_TIMESTAMP())",[$club,$u,$u]);return(int)$core->lastInsertId();}
 function matchBoard(PDO $core,string $club,int $id,int $u,string $status,?string $start,int $void=0):int{
