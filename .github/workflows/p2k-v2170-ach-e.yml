@@ -1,0 +1,62 @@
+name: P2K ACH-E historical meta-date remediation qualification
+on:
+  push:
+    branches: ['release/v2.17.0']
+    paths:
+      - '.github/workflows/p2k-v2170-ach-e.yml'
+      - 'tools/achievement-meta-date-remediation.php'
+      - 'tests/ach_e217_remediation_db.php'
+      - 'docs/v2170-ach-e.md'
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: fixture-only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+    env:
+      MAD_DB_PASSWORD: fixture-only
+      MAD_DB_PORT: '3306'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: zip,pdo_sqlite,pdo_mysql,sodium,curl
+          coverage: none
+      - name: ACH-E actual MariaDB qualification and unchanged ACH-D, ACH-C, ACH-B and ACH-A regressions
+        run: |
+          php -l tools/achievement-meta-date-remediation.php
+          php -l tests/ach_e217_remediation_db.php
+          php tests/ach_e217_remediation_db.php
+          php tests/ach_d217_meta.php
+          php tests/ach_d217_members_db.php
+          php tests/ach_c217_remediation_db.php
+          php tests/ach_b217_result_dates.php
+          php tests/ach_b217_result_dates_db.php
+          php tests/ach_a217_eligibility.php
+          php tests/ach_a217_eligibility_db.php
+          php tests/j217_seniority.php
+          php tests/j217_seniority_db.php
+          php tests/mad_mpg_v2167.php
+      - name: Sealed standalone CLI
+        run: |
+          mkdir -p dist
+          cp tools/achievement-meta-date-remediation.php dist/
+          (cd dist && sha256sum achievement-meta-date-remediation.php > P2K_2170_ACH_E_SHA256SUMS.txt)
+          cat dist/P2K_2170_ACH_E_SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-ACH-E-remediation
+          path: |
+            dist/achievement-meta-date-remediation.php
+            dist/P2K_2170_ACH_E_SHA256SUMS.txt
