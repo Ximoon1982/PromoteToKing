@@ -44,6 +44,13 @@ final class CareerProgression
         return $at===null||($source==='mca'?substr($at,0,10)<=substr($cutoff,0,10):$at<=$cutoff);
     }
 
+    public const CONCURRENT_PRECISION='concurrent-interval';
+    public const LEGACY_CONCURRENT_PRECISIONS=['reconstructed-game-interval','reconstructed-game-inter'];
+    public static function concurrentAchievementKeys(): array
+    {
+        return ['concurrent-games-5','concurrent-games-10','concurrent-games-25','concurrent-games-50','concurrent-games-100'];
+    }
+
     /** Do not use still-prospective legacy awards as evidence for another award.
      * Retain their actual ledger entries; a current replay may establish eligibility.
      */
@@ -51,10 +58,13 @@ final class CareerProgression
     {
         $at=(string)($r['event_at']??'');
         if($at===''||$at>$cutoff)return false;
-        if($requalified)return true;
+        // A replay of current ownership is not a requalification of an old
+        // concurrent timestamp. Only a separately verified repair can change it.
+        $concurrent=in_array((string)($r['achievement_key']??''),self::concurrentAchievementKeys(),true);
+        if($requalified&&!$concurrent)return true;
         $precision=(string)($r['earned_at_precision']??'');
         $recorded=(string)($r['first_recorded_at']??'');
-        if($recorded!==''&&$at>$recorded&&in_array($precision,['match-time','match-start-time','match-result','game-time','board-complete','stored-paired-rating','reconstructed-game-interval','achievement-threshold','achievement-count-threshold','breadth-threshold-day','collector-threshold','collector-threshold-day'],true))return false;
+        if($recorded!==''&&$at>$recorded&&in_array($precision,['match-time','match-start-time','match-result','game-time','board-complete','stored-paired-rating','reconstructed-game-interval','reconstructed-game-inter',self::CONCURRENT_PRECISION,'achievement-threshold','achievement-count-threshold','breadth-threshold-day','collector-threshold','collector-threshold-day'],true))return false;
         if(preg_match('~/(?:club/matches|pub/match)/(\d+)(?:[/?#]|$)~',(string)($r['source_url']??''),$m)&&isset($unstarted[$m[1]]))return false;
         return true;
     }
@@ -141,6 +151,110 @@ final class CareerProgression
         return $keys;
     }
 
+
+    /** One board per physical source record, including invalid/seed rows for
+     * evidence accounting. Empty targets must NEVER become an all-player scan.
+     * UTC cutoff is fixed by the caller, including game end filtering. */
+    public static function concurrentGameRows(PDO $core,string $club,array $users,string $cutoff): \PDOStatement
+    {
+        if(!$users)throw new \InvalidArgumentException('Concurrent replay requires explicit current canonical targets.');
+        $marks=implode(',',array_fill(0,count($users),'?'));
+        $q=$core->prepare("SELECT COALESCE(im.canonical_username_key,u.username_key) username_key,b.board_id,m.match_id,m.match_name,m.status,m.start_time,m.end_time,b.finished_game_count,
+                COUNT(g.game_row_id) raw_games,
+                SUM(CASE WHEN g.game_row_id IS NOT NULL AND g.is_seed=1 THEN 1 ELSE 0 END) seed_games,
+                GROUP_CONCAT(CASE WHEN g.is_seed=0 AND g.points_x2 IN (0,1,2) AND g.game_end_utc>=m.start_time AND g.game_end_utc<=? THEN DATE_FORMAT(g.game_end_utc,'%Y-%m-%d %H:%i:%s') END ORDER BY g.game_end_utc,g.sequence_no SEPARATOR '|') game_ends
+            FROM p2k_tp_boards b JOIN p2k_tp_members u ON u.member_id=b.member_id
+            LEFT JOIN p2k_miac_canonical_map im ON im.club_slug=u.club_slug AND im.username_key=u.username_key AND im.conflict=0
+            JOIN p2k_tp_match_metadata m ON m.club_slug=u.club_slug AND m.match_id=b.match_id
+            LEFT JOIN p2k_tp_games g ON g.board_id=b.board_id
+            WHERE u.club_slug=? AND COALESCE(im.canonical_username_key,u.username_key) IN ($marks)
+            AND m.is_void=0 AND m.status IN ('in_progress','finished') AND m.start_time IS NOT NULL AND m.start_time<=?
+            GROUP BY COALESCE(im.canonical_username_key,u.username_key),b.board_id,m.match_id,m.match_name,m.status,m.start_time,m.end_time,b.finished_game_count
+            ORDER BY username_key,m.start_time,m.match_id,b.board_id");
+        $q->execute(array_merge([$cutoff,$club],$users,[$cutoff]));
+        return $q;
+    }
+
+    /** Bounds over the first crossing, not the timestamp of an arbitrary later
+     * simultaneous-game peak. Positive known durations contribute to both
+     * timelines; missing or unverified completions contribute only to the upper
+     * timeline. A match finish bounds the latest possible end when consistent.
+     * A checked/discovered board is not proof every unrecorded game is live
+     * (archive-derived board status can also set last_checked_at).
+     * At a shared second, remove ends and add starts as ONE net change.
+     * Source tie-breaking is deterministic (smallest canonical match ID).
+     * Evidence is conditional on retained, confirmed board history.
+     */
+    public static function concurrentGameReplay(array $rows,string $cutoff): array
+    {
+        $targets=[5,10,25,50,100];$low=[];$high=[];$matches=[];$counts=['boards'=>0,'complete_boards'=>0,'incomplete_finished_boards'=>0,'incomplete_in_progress_boards'=>0,'seed_game_rows'=>0,'invalid_game_rows'=>0,'duplicate_canonical_boards'=>0,'conflicting_finish_boards'=>0,'board_count_disagreements'=>0,'uncertain_game_intervals'=>0];
+        $date=static function(mixed $v):bool{
+            if(!is_string($v)||!preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D',$v))return false;
+            $d=DateTimeImmutable::createFromFormat('!Y-m-d H:i:s',$v,new DateTimeZone('UTC'));
+            return $d!==false&&$d->format('Y-m-d H:i:s')===$v&&$v>'1970-01-01 00:00:00';
+        };
+        foreach($rows as $r)if((int)($r['match_id']??0)>0&&$date($r['start_time']??null)&&$r['start_time']<=$cutoff&&in_array($r['status']??'',['in_progress','finished'],true))$matches[(string)$r['match_id']]=($matches[(string)$r['match_id']]??0)+1;
+        $add=static function(array &$timeline,string $start,?string $end,array $r):void{
+            if($end!==null&&$end<=$start)return; // zero duration, no transient peak
+            $timeline[$start]??=['delta'=>0,'source'=>null];$timeline[$start]['delta']++;
+            $source=['match_id'=>(int)$r['match_id'],'source_name'=>(string)($r['match_name']??'')];
+            if($timeline[$start]['source']===null||$source['match_id']<$timeline[$start]['source']['match_id'])$timeline[$start]['source']=$source;
+            if($end!==null){$timeline[$end]??=['delta'=>0,'source'=>null];$timeline[$end]['delta']--;}
+        };
+        foreach($rows as $r){
+            $id=(int)($r['match_id']??0);$start=$r['start_time']??null;$status=$r['status']??'';
+            if($id<=0||!$date($start)||$start>$cutoff||!in_array($status,['in_progress','finished'],true))continue;
+            $counts['boards']++;$raw=(int)($r['raw_games']??0);$seed=(int)($r['seed_games']??0);$counts['seed_game_rows']+=$seed;
+            $ends=[];foreach(explode('|',(string)($r['game_ends']??'')) as $end)if($date($end)&&$end>=$start&&$end<=$cutoff)$ends[]=$end;
+            $counts['invalid_game_rows']+=max(0,$raw-$seed-count($ends));
+            $countMismatch=(int)($r['finished_game_count']??0)!==$raw;
+            if($countMismatch)$counts['board_count_disagreements']++;
+            $duplicate=$matches[(string)$id]>1;if($duplicate)$counts['duplicate_canonical_boards']++;
+            // More than two game rows or a duplicate canonical board are ambiguous.
+            // Retain a conservative upper envelope, without certifying a lower one.
+            if($raw>2||count($ends)>2||$duplicate)$ends=[];
+            $finish=$status==='finished'&&$date($r['end_time']??null)&&$r['end_time']>=$start&&$r['end_time']<=$cutoff?$r['end_time']:null;
+            if($finish!==null&&$ends&&max($ends)>$finish){
+                // Contradictory finish metadata: do not claim a precise duration.
+                $counts['conflicting_finish_boards']++;$finish=null;$ends=[];
+            }
+            if(count($ends)===2)$counts['complete_boards']++;
+            else $counts[$status==='finished'?'incomplete_finished_boards':'incomplete_in_progress_boards']++;
+            foreach($ends as $end){$add($low,$start,$end,$r);$add($high,$start,$end,$r);}
+            for($i=count($ends);$i<2;$i++){
+                $counts['uncertain_game_intervals']++;
+                // Null end remains possibly active at the fixed cutoff, not known.
+                $add($high,$start,$finish,$r);
+            }
+        }
+        $sweep=static function(array $timeline)use($targets,$cutoff):array{
+            ksort($timeline,SORT_STRING);$active=0;$peak=0;$cross=[];
+            foreach($timeline as $at=>$event){
+                if($at>$cutoff)break;
+                $active+=(int)$event['delta'];if($active<0)throw new \LogicException('Negative concurrency envelope');
+                $peak=max($peak,$active);
+                foreach($targets as $n)if($active>=$n&&!isset($cross[$n])){
+                    if($event['source']===null)throw new \LogicException('Missing threshold start source');
+                    $cross[$n]=['at'=>$at]+$event['source'];
+                }
+            }
+            return ['peak'=>$peak,'cross'=>$cross];
+        };
+        $lower=$sweep($low);$upper=$sweep($high);$thresholds=[];$awards=[];
+        foreach($targets as $n){
+            $key='concurrent-games-'.$n;$lo=$upper['cross'][$n]['at']??null;$hi=$lower['cross'][$n]['at']??null;
+            if($hi!==null&&($lo===null||$lo>$hi))throw new \LogicException('Inconsistent concurrency bounds');
+            $state=$lo===null?'not_reconstructed':($hi===null?'possible_only':($lo===$hi?'exact':'bounded'));
+            $thresholds[$key]=['state'=>$state,'earliest'=>$lo,'latest'=>$hi];
+            if($state==='exact'){
+                $source=$lower['cross'][$n];$awards[$key]=['at'=>$hi,'precision'=>self::CONCURRENT_PRECISION,'source_type'=>'match','source_name'=>$source['source_name'],'source_url'=>'https://www.chess.com/club/matches/'.$source['match_id']];
+            }elseif($state==='bounded'){
+                $awards[$key]=['at'=>null,'precision'=>'threshold-reconciled','source_type'=>'derived','source_name'=>null,'source_url'=>null];
+            }
+        }
+        return ['thresholds'=>$thresholds,'awards'=>$awards,'lower_peak'=>$lower['peak'],'upper_peak'=>$upper['peak'],'evidence_counts'=>$counts];
+    }
+
     /** Breadth and Collector use the persisted, eligible non-meta ledger.
      * Date uncertainty is propagated as intervals, never silently replaced by
      * first_recorded_at. Recompute breadth before Collector, so old breadth
@@ -155,8 +269,14 @@ final class CareerProgression
     {
         $at=$row['earned_at']??null;$precision=(string)($row['earned_at_precision']??'');
         if(is_string($at)&&$at!==''&&$at<=$cutoff){
-            if($precision==='mca-event-date')return [substr($at,0,10).' 00:00:00',min(substr($at,0,10).' 23:59:59',$cutoff)];
-            if(in_array($precision,['match-time','match-start-time','match-result','game-time','board-complete','stored-paired-rating','reconstructed-game-interval','membership-threshold','tournament-finish'],true))return [$at,$at];
+            if($precision==='mca-event-date'&&!in_array((string)($row['achievement_key']??''),self::concurrentAchievementKeys(),true))return [substr($at,0,10).' 00:00:00',min(substr($at,0,10).' 23:59:59',$cutoff)];
+            if(in_array((string)($row['achievement_key']??''),self::concurrentAchievementKeys(),true)){
+                // Legacy truncation is recognized as legacy, not normalized into
+                // proof. New precision is reserved for an independently replayed
+                // exact crossing with a canonical source match.
+                if($precision===self::CONCURRENT_PRECISION&&($row['source_type']??null)==='match'&&
+                    preg_match('~^https://www\.chess\.com/club/matches/[1-9]\d*$~D',(string)($row['source_url']??'')))return [$at,$at];
+            }elseif(in_array($precision,['match-time','match-start-time','match-result','game-time','board-complete','stored-paired-rating','membership-threshold','tournament-finish'],true))return [$at,$at];
         }
         // Ownership is known, but its crossing date is not. Use a deliberately
         // broad interval rather than claiming the acquisition timestamp.

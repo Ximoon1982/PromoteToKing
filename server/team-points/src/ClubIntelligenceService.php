@@ -564,10 +564,10 @@ final class ClubIntelligenceService
         $league=['matches'=>0,'leagues'=>[]];
         foreach($leagueRows as $lr){$name=strtoupper((string)($lr['match_name']??''));$league['matches']+=(int)($lr['matches']??0);foreach(['1WL','PCL','TCMAC','TMCL','KOTML'] as $code){if(preg_match('/(^|[^A-Z0-9])'.preg_quote($code,'/').'([^A-Z0-9]|$)/',$name)){if(!isset($league['leagues'][strtolower($code)]))$league['leagues'][strtolower($code)]=['matches'=>0,'points'=>0.0];$league['leagues'][strtolower($code)]['matches']+=(int)($lr['matches']??0);$league['leagues'][strtolower($code)]['points']+=(float)($lr['points']??0);break;}}}
         // v2.9.0 achievement-family progress metrics. These are reconstructed only
-        // from authoritative stored participation/match/game intervals; incomplete
-        // finished boards are excluded from concurrency rather than guessed.
+        // from authoritative stored participation/match/game intervals.
+        // Concurrent progress uses the same proven lower peak as the award writer.
         $sameDay=$this->optionalOne($this->core,"SELECT MAX(day_matches) peak FROM (SELECT DATE(mm.start_time) d,COUNT(DISTINCT mm.match_id) day_matches FROM p2k_tp_boards b JOIN p2k_tp_match_metadata mm ON mm.club_slug=? AND mm.match_id=b.match_id WHERE b.member_id IN ($memberScope) AND mm.is_void=0 AND $started GROUP BY DATE(mm.start_time)) x",[$this->clubSlug]);
-        $concurrentPeak=0;try{$concurrentPeak=$this->concurrentGamesPeak($memberIds);}catch(\Throwable $e){error_log('P2K member intelligence concurrency metric: '.$e->getMessage());}
+        $concurrentPeak=0;try{$concurrentPeak=$this->concurrentGamesPeak($key);}catch(\Throwable $e){error_log('P2K member intelligence concurrency metric: '.$e->getMessage());}
         $evidence=$this->optionalAll($this->analytics,'SELECT achievement_key,earned_at_precision,source_url,first_recorded_at,COALESCE(earned_at,first_recorded_at) event_at FROM p2k_an_achievement_unlocks WHERE club_slug=? AND username_key=?',[$this->clubSlug,$key]);
         $unstarted=CareerProgression::unstartedMatchIds($this->core,$this->clubSlug);$cutoff=gmdate('Y-m-d H:i:s');
         $earnedKeys=array_map(static fn($r)=>(string)$r['achievement_key'],array_filter($evidence,static fn($r)=>CareerProgression::metaEvidenceEligible($r,$cutoff,false,$unstarted)));
@@ -599,14 +599,11 @@ final class ClubIntelligenceService
         $row['challenges']=array_slice($pending,0,5);return ['found'=>true,'member'=>$row];
     }
 
-    private function concurrentGamesPeak(array $memberIds): int
+    private function concurrentGamesPeak(string $key): int
     {
-        $memberScope=self::memberScopeSql($memberIds);if($memberScope==='0')return 0;
-        $started=CareerProgression::startedMatchPredicate('mm');$completed=CareerProgression::completedGamePredicate('mm');
-        $rows=$this->all($this->core,"SELECT b.board_id,mm.status,mm.start_time,g.game_end_utc FROM p2k_tp_boards b JOIN p2k_tp_match_metadata mm ON mm.club_slug=? AND mm.match_id=b.match_id LEFT JOIN p2k_tp_games g ON g.board_id=b.board_id AND $completed WHERE b.member_id IN ($memberScope) AND mm.is_void=0 AND $started ORDER BY b.board_id,g.game_end_utc",[$this->clubSlug]);
-        $boards=[];foreach($rows as $r){$id=(int)$r['board_id'];if(!isset($boards[$id]))$boards[$id]=['status'=>(string)$r['status'],'start'=>(string)$r['start_time'],'ends'=>[]];if(!empty($r['game_end_utc']))$boards[$id]['ends'][]=(string)$r['game_end_utc'];}
-        $events=[];foreach($boards as $b){if($b['status']==='finished'&&count($b['ends'])<2)continue;$start=strtotime($b['start'].' UTC');if(!$start)continue;$events[]=[$start,2];foreach($b['ends'] as $end){$ts=strtotime($end.' UTC');if($ts)$events[]=[$ts,-1];}}
-        usort($events,static fn($a,$b)=>$a[0]<=>$b[0]?:$a[1]<=>$b[1]);$active=0;$peak=0;foreach($events as [, $delta]){$active=max(0,$active+$delta);$peak=max($peak,$active);}return $peak;
+        $cutoff=gmdate('Y-m-d H:i:s');
+        $q=CareerProgression::concurrentGameRows($this->core,$this->clubSlug,[$key],$cutoff);
+        return (int)CareerProgression::concurrentGameReplay($q->fetchAll(PDO::FETCH_ASSOC)?:[],$cutoff)['lower_peak'];
     }
 
     private function achievementProgress(array $m,array $league=[]): array

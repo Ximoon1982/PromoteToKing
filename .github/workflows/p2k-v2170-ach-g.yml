@@ -1,0 +1,98 @@
+name: P2K 2.17.0 ACH-G concurrent chronology and precision qualification
+on:
+  push:
+    branches: ['release/v2.17.0']
+    paths:
+      - '.github/workflows/p2k-v2170-ach-g.yml'
+      - 'tests/ach_g217_*'
+      - 'tools/achievement-concurrent-chronology-audit.php'
+      - 'tools/build-p2k-v2170-ach-g.py'
+      - 'docs/v2170-ach-g.md'
+      - 'server/team-points/src/AnalyticsBuilder.php'
+      - 'server/team-points/src/CareerProgression.php'
+      - 'server/team-points/src/ClubIntelligenceService.php'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: fixture-only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+    env:
+      MAD_DB_PASSWORD: fixture-only
+      MAD_DB_PORT: '3306'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: zip,pdo_sqlite,pdo_mysql,sodium,curl
+          coverage: none
+      - name: ACH-G bounded concurrency and unchanged canonical achievement tests
+        run: |
+          php -l server/team-points/src/AnalyticsBuilder.php
+          php -l server/team-points/src/CareerProgression.php
+          php -l server/team-points/src/ClubIntelligenceService.php
+          php -l tools/achievement-concurrent-chronology-audit.php
+          php -l server/team-points/src/Repository.php
+          php tests/ach_g217_concurrency.php
+          php tests/ach_g217_concurrency_db.php
+          php tests/ach_f217_trace.php
+          php tests/ach_f217_diagnostic_db.php
+          php tests/ach_e217_remediation_db.php
+          php tests/ach_d217_meta.php
+          php tests/ach_d217_members_db.php
+          php tests/ach_b217_result_dates.php
+          php tests/ach_b217_result_dates_db.php
+          php tests/ach_a217_eligibility.php
+          php tests/ach_a217_eligibility_db.php
+          php tests/j217_seniority.php
+          php tests/j217_seniority_db.php
+          php tests/mad_mpg_v2167.php
+          php tests/ach_c217_remediation_db.php
+          python3 -m pip install pytest
+          python3 -m pytest -q tests/test_v2151_achievement_target_scope.py tests/test_v2151_analytics_achievement_convergence.py tests/test_v2151_incremental_achievement_maintenance.py
+      - name: Ongoing analyzer and registration regression
+        run: |
+          node tests/registration_forecast_v2165.cjs
+          node tests/h217_registration.cjs
+          node tests/h1217_creation.cjs
+          node tests/i217_ongoing.cjs
+          node tests/i1217_history.cjs
+          node tests/i2217_fairplay.cjs
+          node tests/i3217_ratings.cjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: P2K-2.17.0-ACH-D-installer
+          run-id: 53214369276
+          github-token: ${{ github.token }}
+          path: abase
+      - name: Cumulative installer and signed release preview
+        run: |
+          (cd abase && sha256sum -c P2K_2170_ACH_D_SHA256SUMS.txt)
+          python3 tools/build-p2k-v2170-ach-g.py abase/P2K_2.17.0_ACH_D_RC_ddf845380743.zip
+          php tests/rcp1_release_zip.php dist/P2K_2.17.0_ACH_G_RC_*.zip
+          python3 tests/i217_preview_http.py abase/P2K_2.17.0_ACH_D_RC_ddf845380743.zip dist/P2K_2.17.0_ACH_G_RC_*.zip
+          cp tools/achievement-concurrent-chronology-audit.php dist/
+          (cd dist && sha256sum achievement-concurrent-chronology-audit.php >> P2K_2170_ACH_G_SHA256SUMS.txt && sha256sum -c P2K_2170_ACH_G_SHA256SUMS.txt)
+          cat dist/P2K_2170_ACH_G_SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P2K-2.17.0-ACH-G-installer
+          path: |
+            dist/P2K_2.17.0_ACH_G_RC_*.zip
+            dist/P2K_2170_ACH_G_SHA256SUMS.txt
+            dist/achievement-concurrent-chronology-audit.php
+          if-no-files-found: error

@@ -70,6 +70,7 @@ final class AnalyticsBuilder
         $parts = [
             'logic:achievement-v2108-canonical-counts',
             'logic:ach-d-current-roster',
+            'logic:ach-g-concurrent-interval-v1',
             'current-roster:'.hash('sha256',implode("\n",CareerProgression::currentAchievementUsers($this->core,$clubSlug))),
             'logic:mca-event-date-v2-mad',
             'logic:tournament-achievement-date-v3',
@@ -744,6 +745,9 @@ final class AnalyticsBuilder
 
             $before=$existingUnlocks[$id]??null;
             if(is_array($before)){
+                // Preserve all existing concurrent records; independent historical
+                // repairs require a reviewed plan, not routine maintenance.
+                if(in_array($key,CareerProgression::concurrentAchievementKeys(),true)){$seen[$id]=true;return;}
                 if(isset($resultKeys[$key])){
                     if($before['earned_at']!==null){$seen[$id]=true;return;}
                     if(in_array($precision,['match-result','achievement-threshold','collector-threshold','breadth-threshold-day','collector-threshold-day'],true)&&$when!==null){
@@ -875,36 +879,21 @@ final class AnalyticsBuilder
             foreach ([[5,'old-foes-5'],[10,'old-foes-10'],[25,'old-foes-25']] as $m) if ((int)$st['rematches'] >= $m[0]) $record((string)$u,$m[1],null,'threshold-reconciled','derived');
         }
 
-        // Concurrent team-game achievements are reconstructible because both games on a
-        // team-match board begin at the authoritative match start. Finished game rows
-        // provide their individual end times. Incomplete finished boards are skipped
-        // rather than guessed, while in-progress boards retain only their known live games.
+        // Independent, bounded concurrent-game chronology shared with the
+        // read-only historical audit; no inferred indefinitely-live games.
         try {
-            $q=$this->core->prepare(
-                "SELECT COALESCE(im.canonical_username_key,u.username_key) username_key,m.match_id,m.match_name,m.match_url,m.status,m.start_time,b.finished_game_count,
-                        GROUP_CONCAT(DATE_FORMAT(g.game_end_utc,'%Y-%m-%d %H:%i:%s') ORDER BY g.game_end_utc,g.sequence_no SEPARATOR '|') game_ends,
-                        COUNT(g.game_row_id) stored_games
-                 FROM p2k_tp_boards b JOIN p2k_tp_members u ON u.member_id=b.member_id
-                 LEFT JOIN p2k_miac_canonical_map im ON im.club_slug=u.club_slug AND im.username_key=u.username_key AND im.conflict=0
-                 JOIN p2k_tp_match_metadata m ON m.club_slug=u.club_slug AND m.match_id=b.match_id
-                 LEFT JOIN p2k_tp_games g ON g.board_id=b.board_id AND $completed
-                 WHERE u.club_slug=? AND m.is_void=0{$coreTargetClause} AND $started
-                 GROUP BY b.board_id,COALESCE(im.canonical_username_key,u.username_key),m.match_id,m.match_name,m.match_url,m.status,m.start_time,b.finished_game_count
-                 ORDER BY username_key,m.start_time,m.match_id"
-            );
-            $q->execute($coreArgs);$events=[];
-            foreach($q->fetchAll(PDO::FETCH_ASSOC)?:[] as $r){
-                $stored=(int)($r['stored_games']??0);$status=(string)$r['status'];
-                if($status==='finished'&&$stored<2)continue;
-                $u=(string)$r['username_key'];$start=(string)$r['start_time'];
-                $events[$u][]=[$start,2,(string)$r['match_name'],(string)$r['match_url']];
-                $ends=trim((string)($r['game_ends']??''));
-                if($ends!=='')foreach(explode('|',$ends) as $end)if($end!=='')$events[$u][]=[$end,-1,(string)$r['match_name'],(string)$r['match_url']];
+            $q=CareerProgression::concurrentGameRows($this->core,$clubSlug,$targetKeys,$cutoff);
+            $user=null;$boards=[];
+            $flush=static function()use(&$user,&$boards,$cutoff,$record):void{
+                if($user===null)return;
+                foreach(CareerProgression::concurrentGameReplay($boards,$cutoff)['awards'] as $key=>$a)
+                    $record($user,$key,$a['at'],$a['precision'],$a['source_type'],$a['source_name'],$a['source_url']);
+            };
+            while($row=$q->fetch(PDO::FETCH_ASSOC)){
+                $u=(string)$row['username_key'];
+                if($user!==$u){$flush();$user=$u;$boards=[];}$boards[]=$row;
             }
-            foreach($events as $u=>$timeline){
-                usort($timeline,static fn(array $a,array $b):int=>strcmp((string)$a[0],(string)$b[0])?:((int)$a[1]<=>(int)$b[1]));
-                $active=0;foreach($timeline as $event){$active=max(0,$active+(int)$event[1]);if((int)$event[1]<=0)continue;foreach([5,10,25,50,100] as $n)if($active>=$n)$record((string)$u,'concurrent-games-'.$n,(string)$event[0],'reconstructed-game-interval','match',(string)$event[2],(string)$event[3]);}
-            }
+            $flush();
         } catch(\Throwable) {}
 
         // Game, win, Team Point and league-scoring milestones are derived chronologically.
@@ -1038,7 +1027,7 @@ final class AnalyticsBuilder
         // awards remain untouched; new dates require sufficient chronology.
         try {
             $unstarted=CareerProgression::unstartedMatchIds($this->core,$clubSlug);
-            $q=$this->analytics->prepare("SELECT username_key,achievement_key,earned_at,earned_at_precision,source_url,first_recorded_at FROM p2k_an_achievement_unlocks WHERE club_slug=?{$analyticsTargetClause} ORDER BY username_key,achievement_key");
+            $q=$this->analytics->prepare("SELECT username_key,achievement_key,earned_at,earned_at_precision,source_type,source_url,first_recorded_at FROM p2k_an_achievement_unlocks WHERE club_slug=?{$analyticsTargetClause} ORDER BY username_key,achievement_key");
             $q->execute($analyticsArgs);$ledger=[];
             while($r=$q->fetch(PDO::FETCH_ASSOC))$ledger[$r['username_key']][]=$r;
             foreach($ledger as $u=>$rows){
